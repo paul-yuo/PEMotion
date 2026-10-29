@@ -1,0 +1,209 @@
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+} from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { Activity } from '../../types';
+import { Input } from '../../components/common/Input';
+import { FilterTabs } from '../../components/common/FilterTabs';
+import { Card } from '../../components/common/Card';
+import { Badge } from '../../components/common/Badge';
+
+interface StudentActivitiesScreenProps {
+  activities: Activity[];
+  onSelectActivity: (activity: Activity) => void;
+  onRefresh?: () => void;
+}
+
+export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = ({
+  activities,
+  onSelectActivity,
+  onRefresh,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState('All');
+
+  const filteredActivities = activities.filter((activity) => {
+    const matchesSearch =
+      activity.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      activity.targetDescription.toLowerCase().includes(searchQuery.toLowerCase());
+
+    if (!matchesSearch) return false;
+
+    if (activeFilter === 'All') return true;
+    if (activeFilter === 'Pending') return activity.status === 'Pending';
+    if (activeFilter === 'Completed') return activity.status === 'Completed';
+    return true;
+  });
+
+  return (
+    <View style={styles.container}>
+      {/* Title Row */}
+      <View style={styles.headerRow}>
+        <Text style={styles.screenTitle}>My Activities</Text>
+        {onRefresh ? (
+          <TouchableOpacity style={styles.refreshBtn} onPress={onRefresh}>
+            <Feather name="refresh-cw" size={14} color={COLORS.primaryDark} />
+            <Text style={styles.refreshBtnText}>Refresh</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      {/* Search Bar */}
+      <Input
+        placeholder="Search activities"
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        leftIcon="search"
+        containerStyle={styles.searchContainer}
+      />
+
+      {/* Filter Tabs */}
+      <FilterTabs
+        tabs={['All', 'Pending', 'Completed']}
+        activeTab={activeFilter}
+        onSelectTab={setActiveFilter}
+      />
+
+      {/* Activities List */}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+      >
+        {filteredActivities.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Feather name="inbox" size={40} color={COLORS.textMuted} />
+            <Text style={styles.emptyTitle}>No activities found</Text>
+            <Text style={styles.emptySubtitle}>
+              Try adjusting your search query or filter selection.
+            </Text>
+          </View>
+        ) : (
+          filteredActivities.map((activity) => (
+            <Card key={activity.id} style={styles.activityCard}>
+              <View style={styles.cardHeader}>
+                <View>
+                  <Text style={styles.activityTitle}>{activity.title}</Text>
+                  <Text style={styles.activityTarget}>{activity.targetDescription}</Text>
+                  <Text style={styles.activityDeadline}>Due {activity.dueDate}</Text>
+                </View>
+                <Badge status={activity.status} />
+              </View>
+
+              <TouchableOpacity
+                style={styles.detailButton}
+                onPress={() => onSelectActivity(activity)}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.detailButtonText}>View Details</Text>
+              </TouchableOpacity>
+            </Card>
+          ))
+        )}
+      </ScrollView>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 16,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: SPACING.md,
+  },
+  screenTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  refreshBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.sm,
+  },
+  refreshBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+    marginLeft: 5,
+  },
+  searchContainer: {
+    marginBottom: SPACING.sm,
+  },
+  scrollContent: {
+    paddingBottom: 24,
+  },
+  activityCard: {
+    padding: SPACING.md,
+    marginBottom: SPACING.sm,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: SPACING.md,
+  },
+  activityTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    marginBottom: 2,
+  },
+  activityTarget: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    marginBottom: 2,
+  },
+  activityDeadline: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+  },
+  detailButton: {
+    paddingVertical: 7,
+    alignItems: 'center',
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  detailButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 48,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+    marginTop: 12,
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    marginTop: 4,
+    maxWidth: 240,
+  },
+});

@@ -1,0 +1,280 @@
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Alert,
+} from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { Activity } from '../../types';
+import { Input } from '../../components/common/Input';
+import { FilterTabs } from '../../components/common/FilterTabs';
+import { Card } from '../../components/common/Card';
+import { Button } from '../../components/common/Button';
+import { Badge } from '../../components/common/Badge';
+
+interface TeacherActivitiesScreenProps {
+  activities: Activity[];
+  onCreateActivityPress: () => void;
+  onSelectActivity: (activity: Activity) => void;
+  onToggleActivityStatus?: (activity: Activity) => void;
+  onDeleteActivity?: (activity: Activity) => void;
+}
+
+export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = ({
+  activities,
+  onCreateActivityPress,
+  onSelectActivity,
+  onToggleActivityStatus,
+  onDeleteActivity,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState('All');
+
+  const filteredActivities = activities.filter((activity) => {
+    const matchesSearch =
+      activity.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      activity.section.toLowerCase().includes(searchQuery.toLowerCase());
+
+    if (!matchesSearch) return false;
+
+    if (activeFilter === 'All') return true;
+    if (activeFilter === 'Ongoing') return activity.status === 'Ongoing';
+    if (activeFilter === 'Closed') return activity.status === 'Closed';
+    return true;
+  });
+
+  const handleManageActivity = (activity: Activity) => {
+    const nextStatusLabel =
+      activity.status === 'Closed' ? 'Reopen (Ongoing)' : 'Close Activity';
+
+    Alert.alert(
+      `Manage "${activity.title}"`,
+      `Section: ${activity.section}\nCurrent Status: ${activity.status}`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        ...(onToggleActivityStatus
+          ? [
+              {
+                text: nextStatusLabel,
+                onPress: () => onToggleActivityStatus(activity),
+              },
+            ]
+          : []),
+        ...(onDeleteActivity
+          ? [
+              {
+                text: 'Delete Activity',
+                style: 'destructive' as const,
+                onPress: () => onDeleteActivity(activity),
+              },
+            ]
+          : []),
+      ]
+    );
+  };
+
+  return (
+    <View style={styles.container}>
+      {/* Title */}
+      <Text style={styles.screenTitle}>Manage Activities</Text>
+
+      {/* Search Bar */}
+      <Input
+        placeholder="Search activities"
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        leftIcon="search"
+        containerStyle={styles.searchContainer}
+      />
+
+      {/* Filter Tabs */}
+      <FilterTabs
+        tabs={['All', 'Ongoing', 'Closed']}
+        activeTab={activeFilter}
+        onSelectTab={setActiveFilter}
+      />
+
+      {/* Create Activity Button */}
+      <Button
+        title="+ Create Activity"
+        onPress={onCreateActivityPress}
+        variant="primary"
+        style={styles.createButton}
+      />
+
+      {/* Activities List */}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+      >
+        {filteredActivities.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Feather name="folder" size={40} color={COLORS.textMuted} />
+            <Text style={styles.emptyTitle}>No matching activities</Text>
+            <Text style={styles.emptySubtitle}>
+              Try adjusting your search query or create a new PE activity above.
+            </Text>
+          </View>
+        ) : (
+          filteredActivities.map((activity) => (
+            <Card key={activity.id} style={styles.activityCard}>
+              <View style={styles.cardTop}>
+                <View style={styles.titleInfo}>
+                  <View style={styles.titleBadgeRow}>
+                    <Text style={styles.activityTitle}>{activity.title}</Text>
+                    <Badge status={activity.status} />
+                  </View>
+                  <Text style={styles.sectionSubtitle}>{activity.section}</Text>
+                </View>
+                <View style={styles.targetInfo}>
+                  <Text style={styles.targetLabel}>{activity.targetDescription}</Text>
+                  <Text style={styles.deadlineLabel}>Due {activity.dueDate}</Text>
+                </View>
+              </View>
+
+              <View style={styles.counterRow}>
+                <Text style={styles.submittedCounter}>
+                  {activity.submittedCount || 0}/{activity.totalStudents || 30} submitted
+                </Text>
+                <View style={styles.buttonGroup}>
+                  <TouchableOpacity
+                    style={styles.actionBtnOutline}
+                    onPress={() => handleManageActivity(activity)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.actionBtnText}>Manage</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.actionBtnOutline, { marginLeft: SPACING.sm }]}
+                    onPress={() => onSelectActivity(activity)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.actionBtnText}>View Details</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </Card>
+          ))
+        )}
+      </ScrollView>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 16,
+  },
+  screenTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    marginBottom: SPACING.md,
+  },
+  searchContainer: {
+    marginBottom: SPACING.sm,
+  },
+  createButton: {
+    width: '100%',
+    marginBottom: SPACING.md,
+  },
+  scrollContent: {
+    paddingBottom: 24,
+  },
+  activityCard: {
+    padding: SPACING.md,
+    marginBottom: SPACING.sm,
+  },
+  cardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: SPACING.md,
+  },
+  titleInfo: {
+    flex: 1,
+  },
+  titleBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  activityTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    marginRight: 8,
+  },
+  sectionSubtitle: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  targetInfo: {
+    alignItems: 'flex-end',
+  },
+  targetLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  deadlineLabel: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    marginTop: 2,
+  },
+  counterRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  submittedCounter: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  buttonGroup: {
+    flexDirection: 'row',
+  },
+  actionBtnOutline: {
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  actionBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 48,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
+    marginTop: 12,
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    marginTop: 4,
+    maxWidth: 240,
+  },
+});

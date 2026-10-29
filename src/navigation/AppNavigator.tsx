@@ -1,0 +1,765 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Alert,
+  ActivityIndicator,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { COLORS, SPACING } from '../constants/theme';
+import {
+  UserRole,
+  Activity,
+  Submission,
+  ExerciseSessionMetrics,
+  UserProfileRecord,
+} from '../types';
+import { setupSupabaseAuthAppStateListener, checkSupabaseConfig } from '../services/supabaseClient';
+import {
+  AuthService,
+  toStudentProfileView,
+  toTeacherProfileView,
+} from '../services/authService';
+import { CloudAssessmentRepository } from '../services/cloudAssessmentRepository';
+import { LoginScreen } from '../screens/auth/LoginScreen';
+import { RegisterScreen } from '../screens/auth/RegisterScreen';
+import { ForgotPasswordScreen } from '../screens/auth/ForgotPasswordScreen';
+import { StudentDashboardScreen } from '../screens/student/StudentDashboardScreen';
+import { StudentActivitiesScreen } from '../screens/student/StudentActivitiesScreen';
+import { StudentResultsScreen } from '../screens/student/StudentResultsScreen';
+import { StudentProfileScreen } from '../screens/student/StudentProfileScreen';
+import { TeacherDashboardScreen } from '../screens/teacher/TeacherDashboardScreen';
+import { TeacherActivitiesScreen } from '../screens/teacher/TeacherActivitiesScreen';
+import { TeacherSubmissionsScreen } from '../screens/teacher/TeacherSubmissionsScreen';
+import { TeacherProfileScreen } from '../screens/teacher/TeacherProfileScreen';
+import { BottomTabBar } from '../components/common/BottomTabBar';
+import { ActivityDetailModal } from '../components/modals/ActivityDetailModal';
+import { CreateActivityModal } from '../components/modals/CreateActivityModal';
+import { ReviewSubmissionModal } from '../components/modals/ReviewSubmissionModal';
+import { CameraAssessmentPreviewModal } from '../components/modals/CameraAssessmentPreviewModal';
+
+type AuthScreenType = 'login' | 'register' | 'forgot_password';
+
+function isNetworkFailure(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('network request failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('offline') ||
+    msg.includes('timeout')
+  );
+}
+
+export const AppNavigator: React.FC = () => {
+  // Authentication & Session State
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
+  const [authenticatedProfile, setAuthenticatedProfile] =
+    useState<UserProfileRecord | null>(null);
+  const [authScreen, setAuthScreen] = useState<AuthScreenType>('login');
+  const [loginRolePreference, setLoginRolePreference] =
+    useState<UserRole>('student');
+
+  // Tab State
+  const [studentTab, setStudentTab] = useState('home');
+  const [teacherTab, setTeacherTab] = useState('home');
+
+  // Cloud & Cache Workspace State
+  const [studentActivities, setStudentActivities] = useState<Activity[]>([]);
+  const [teacherActivities, setTeacherActivities] = useState<Activity[]>([]);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [isOfflineCached, setIsOfflineCached] = useState(false);
+
+  // Modal States
+  const [selectedActivity, setSelectedActivity] = useState<Activity | null>(
+    null
+  );
+  const [isCreateActivityOpen, setIsCreateActivityOpen] = useState(false);
+  const [selectedSubmission, setSelectedSubmission] =
+    useState<Submission | null>(null);
+  const [assessmentActivity, setAssessmentActivity] = useState<Activity | null>(
+    null
+  );
+
+  // Synchronize workspace data with Supabase Cloud (or explicit offline user cache)
+  const syncWorkspaceWithCloud = useCallback(
+    async (profile: UserProfileRecord) => {
+      setIsSyncing(true);
+      setSyncError(null);
+      try {
+        const snapshot = await CloudAssessmentRepository.fetchWorkspaceData(
+          profile
+        );
+        setStudentActivities(snapshot.studentActivities);
+        setTeacherActivities(snapshot.teacherActivities);
+        setSubmissions(snapshot.submissions);
+        setPendingSyncCount(snapshot.pendingSyncCount);
+        setIsOfflineCached(false);
+      } catch (err) {
+        const errorText =
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach Supabase cloud backend.';
+        const cached = await CloudAssessmentRepository.readUserCache(profile.id);
+        const queued = await CloudAssessmentRepository.getOutboxQueueForUser(
+          profile.id
+        );
+        setPendingSyncCount(queued.length);
+
+        if (cached) {
+          setStudentActivities(cached.studentActivities);
+          setTeacherActivities(cached.teacherActivities);
+          setSubmissions(cached.submissions);
+          setIsOfflineCached(true);
+          setSyncError(
+            `${errorText} Showing last synced data from ${new Date(
+              cached.cachedAtIso
+            ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
+          );
+        } else {
+          setIsOfflineCached(false);
+          setSyncError(errorText);
+        }
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    []
+  );
+
+  // Restore Supabase session & attach AppState listener on startup
+  useEffect(() => {
+    let mounted = true;
+    setupSupabaseAuthAppStateListener();
+
+    const configStatus = checkSupabaseConfig();
+    if (!configStatus.isConfigured) {
+      setIsRestoringSession(false);
+      return;
+    }
+
+    AuthService.restoreSession()
+      .then((profile) => {
+        if (!mounted) return;
+        setAuthenticatedProfile(profile);
+        if (profile) {
+          syncWorkspaceWithCloud(profile);
+        }
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setAuthenticatedProfile(null);
+      })
+      .finally(() => {
+        if (mounted) {
+          setIsRestoringSession(false);
+        }
+      });
+
+    const unsubscribe = AuthService.onAuthStateChange((profile) => {
+      if (!mounted) return;
+      setAuthenticatedProfile(profile);
+      if (!profile) {
+        setStudentActivities([]);
+        setTeacherActivities([]);
+        setSubmissions([]);
+        setPendingSyncCount(0);
+        setSyncError(null);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [syncWorkspaceWithCloud]);
+
+  // Auth Handlers
+  const handleAuthenticated = (profile: UserProfileRecord) => {
+    setAuthenticatedProfile(profile);
+    setLoginRolePreference(profile.role);
+    if (profile.role === 'student') {
+      setStudentTab('home');
+    } else {
+      setTeacherTab('home');
+    }
+    syncWorkspaceWithCloud(profile);
+  };
+
+  const handleLoginSubmit = async (params: {
+    email: string;
+    password: string;
+    expectedRole: UserRole;
+  }) => {
+    const profile = await AuthService.signInWithPassword(
+      params.email,
+      params.password,
+      params.expectedRole
+    );
+    handleAuthenticated(profile);
+  };
+
+  const handleRegisterSubmit = async (params: {
+    fullName: string;
+    email: string;
+    password: string;
+    requestedRole: UserRole;
+  }): Promise<{ requiresEmailConfirmation: boolean; roleNotice?: string }> => {
+    const result = await AuthService.registerAccount({
+      fullName: params.fullName,
+      email: params.email,
+      password: params.password,
+      requestedRole: params.requestedRole,
+    });
+
+    const roleNotice =
+      params.requestedRole === 'teacher' &&
+      result.profile &&
+      result.profile.role !== 'teacher'
+        ? 'Your account was created with Student access because your email is not yet listed in authorized_teacher_emails.'
+        : undefined;
+
+    if (result.profile && !result.requiresEmailConfirmation) {
+      handleAuthenticated(result.profile);
+    }
+
+    return {
+      requiresEmailConfirmation: Boolean(result.requiresEmailConfirmation),
+      roleNotice,
+    };
+  };
+
+  const handleForgotPasswordSubmit = async (email: string) => {
+    await AuthService.sendPasswordResetEmail(email);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await AuthService.signOut();
+    } catch (err) {
+      Alert.alert(
+        'Sign Out Notice',
+        err instanceof Error
+          ? err.message
+          : 'Cleared local session state.'
+      );
+    } finally {
+      setAuthenticatedProfile(null);
+      setStudentActivities([]);
+      setTeacherActivities([]);
+      setSubmissions([]);
+      setPendingSyncCount(0);
+      setSyncError(null);
+      setAuthScreen('login');
+    }
+  };
+
+  const handleOpenNotifications = () => {
+    if (!authenticatedProfile) return;
+    if (authenticatedProfile.role === 'student') {
+      const pendingActs = studentActivities.filter(
+        (a) => a.status === 'Pending'
+      ).length;
+      const gradedSubs = submissions.filter(
+        (s) => s.status === 'Graded'
+      ).length;
+      Alert.alert(
+        'Student Notifications',
+        `• Pending activities: ${pendingActs}\n• Verified grades received: ${gradedSubs}\n• Pending offline sync items: ${pendingSyncCount}`
+      );
+    } else {
+      const pendingReviews = submissions.filter(
+        (s) => s.status === 'Pending Review'
+      ).length;
+      Alert.alert(
+        'Instructor Notifications',
+        `• Active activities: ${teacherActivities.length}\n• Student submissions awaiting review: ${pendingReviews}`
+      );
+    }
+  };
+
+  // Teacher Activity Management Handlers
+  const handleCreateActivity = async (newAct: Activity) => {
+    if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
+      Alert.alert('Access Denied', 'Only instructors can create activities.');
+      return;
+    }
+
+    try {
+      const created = await CloudAssessmentRepository.createActivity(
+        authenticatedProfile,
+        {
+          title: newAct.title,
+          exerciseType: newAct.exerciseType,
+          section: newAct.section,
+          targetDescription: newAct.targetDescription,
+          dueDate: newAct.dueDate,
+          instructions:
+            newAct.instructions ||
+            'Follow the posture guidelines and maintain steady form.',
+          totalStudents: newAct.totalStudents || 30,
+        }
+      );
+
+      setTeacherActivities((prev) => {
+        const updated = [created, ...prev];
+        CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
+          studentActivities,
+          teacherActivities: updated,
+          submissions,
+          cachedAtIso: new Date().toISOString(),
+        });
+        return updated;
+      });
+
+      Alert.alert(
+        'Activity Published',
+        `"${created.title}" has been saved to Supabase and assigned to ${created.section}.`
+      );
+    } catch (err) {
+      Alert.alert(
+        'Failed to Create Activity',
+        err instanceof Error
+          ? err.message
+          : 'Could not save activity to Supabase.'
+      );
+    }
+  };
+
+  const handleToggleActivityStatus = async (activity: Activity) => {
+    if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
+      return;
+    }
+    const nextStatus = activity.status === 'Closed' ? 'Ongoing' : 'Closed';
+    try {
+      const updatedAct = await CloudAssessmentRepository.updateActivityStatus(
+        activity.id,
+        nextStatus
+      );
+      setTeacherActivities((prev) =>
+        prev.map((a) => (a.id === activity.id ? updatedAct : a))
+      );
+      Alert.alert(
+        'Activity Updated',
+        `"${activity.title}" is now marked as ${nextStatus}.`
+      );
+    } catch (err) {
+      Alert.alert(
+        'Update Failed',
+        err instanceof Error
+          ? err.message
+          : 'Could not update activity status in Supabase.'
+      );
+    }
+  };
+
+  const handleDeleteActivity = async (activity: Activity) => {
+    if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
+      return;
+    }
+    try {
+      await CloudAssessmentRepository.deleteActivity(activity.id);
+      setTeacherActivities((prev) => prev.filter((a) => a.id !== activity.id));
+      Alert.alert(
+        'Activity Deleted',
+        `"${activity.title}" was removed from Supabase.`
+      );
+    } catch (err) {
+      Alert.alert(
+        'Delete Failed',
+        err instanceof Error
+          ? err.message
+          : 'Could not delete activity from Supabase.'
+      );
+    }
+  };
+
+  // Student Assessment Handlers
+  const handleStartAssessment = (activity: Activity) => {
+    setSelectedActivity(null);
+    setAssessmentActivity(activity);
+  };
+
+  const handleCompleteAssessment = async (
+    activityId: string,
+    repsOrDuration: string,
+    score: number,
+    sessionMetrics: ExerciseSessionMetrics
+  ) => {
+    if (!authenticatedProfile) return;
+
+    const act = studentActivities.find((a) => a.id === activityId);
+    if (!act) return;
+
+    const clientSubmissionUuid =
+      CloudAssessmentRepository.generateClientUuid();
+
+    try {
+      const savedSub = await CloudAssessmentRepository.persistSubmissionToCloud(
+        authenticatedProfile,
+        act,
+        repsOrDuration,
+        score,
+        sessionMetrics,
+        clientSubmissionUuid
+      );
+
+      const updatedActivities = studentActivities.map((item) =>
+        item.id === activityId
+          ? { ...item, status: 'Completed' as const }
+          : item
+      );
+      const updatedSubmissions = [
+        savedSub,
+        ...submissions.filter((s) => s.activityId !== activityId),
+      ];
+
+      setStudentActivities(updatedActivities);
+      setSubmissions(updatedSubmissions);
+
+      await CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
+        studentActivities: updatedActivities,
+        teacherActivities,
+        submissions: updatedSubmissions,
+        cachedAtIso: new Date().toISOString(),
+      });
+
+      Alert.alert(
+        'Assessment Synced to Cloud',
+        `Completed: ${repsOrDuration}\nPreliminary Score: ${score}/100 (Form Accuracy: ${sessionMetrics.formAccuracyPercent}%)\n\nSaved to Supabase and submitted for instructor grading.`
+      );
+    } catch (err) {
+      if (isNetworkFailure(err)) {
+        const queuedSub =
+          await CloudAssessmentRepository.enqueueSubmissionForSync(
+            authenticatedProfile,
+            act,
+            repsOrDuration,
+            score,
+            sessionMetrics,
+            clientSubmissionUuid
+          );
+
+        const updatedActivities = studentActivities.map((item) =>
+          item.id === activityId
+            ? { ...item, status: 'Completed' as const }
+            : item
+        );
+        const updatedSubmissions = [
+          queuedSub,
+          ...submissions.filter((s) => s.activityId !== activityId),
+        ];
+
+        setStudentActivities(updatedActivities);
+        setSubmissions(updatedSubmissions);
+        setPendingSyncCount((c) => c + 1);
+
+        await CloudAssessmentRepository.writeUserCache(
+          authenticatedProfile.id,
+          {
+            studentActivities: updatedActivities,
+            teacherActivities,
+            submissions: updatedSubmissions,
+            cachedAtIso: new Date().toISOString(),
+          }
+        );
+
+        Alert.alert(
+          'Saved to Offline Sync Queue',
+          `Completed: ${repsOrDuration}\nPreliminary Score: ${score}/100\n\nNetwork connection was unavailable. Your assessment is safely queued on this device and will upload automatically when you reconnect.`
+        );
+      } else {
+        Alert.alert(
+          'Submission Error',
+          err instanceof Error
+            ? err.message
+            : 'Could not save your exercise submission to Supabase.'
+        );
+      }
+    }
+  };
+
+  // Teacher Submission Grading Handler
+  const handleApproveGrade = async (
+    submissionId: string,
+    finalGrade: number,
+    feedback: string
+  ) => {
+    if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
+      Alert.alert('Access Denied', 'Only instructors can approve final grades.');
+      return;
+    }
+
+    try {
+      const graded = await CloudAssessmentRepository.gradeSubmission(
+        authenticatedProfile,
+        submissionId,
+        finalGrade,
+        feedback
+      );
+
+      setSubmissions((prev) => {
+        const updated = prev.map((sub) =>
+          sub.id === submissionId ? graded : sub
+        );
+        CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
+          studentActivities,
+          teacherActivities,
+          submissions: updated,
+          cachedAtIso: new Date().toISOString(),
+        });
+        return updated;
+      });
+
+      Alert.alert(
+        'Grade Approved',
+        `Official final grade of ${finalGrade}/100 saved to Supabase.`
+      );
+    } catch (err) {
+      Alert.alert(
+        'Grading Error',
+        err instanceof Error
+          ? err.message
+          : 'Could not save final grade to Supabase.'
+      );
+    }
+  };
+
+  // Render Startup Session Restore Screen
+  if (isRestoringSession) {
+    return (
+      <SafeAreaView style={styles.loadingScreen}>
+        <StatusBar style="dark" />
+        <ActivityIndicator size="large" color={COLORS.primary} />
+        <Text style={styles.loadingText}>Restoring PEMotion session...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  // Render Authentication Flow
+  const supabaseConfig = checkSupabaseConfig();
+
+  if (!authenticatedProfile) {
+    if (authScreen === 'register') {
+      return (
+        <SafeAreaView style={styles.safeArea}>
+          <StatusBar style="dark" />
+          <RegisterScreen
+            isSupabaseConfigured={supabaseConfig.isConfigured}
+            onRegister={handleRegisterSubmit}
+            onNavigateLogin={() => setAuthScreen('login')}
+          />
+        </SafeAreaView>
+      );
+    }
+
+    if (authScreen === 'forgot_password') {
+      return (
+        <SafeAreaView style={styles.safeArea}>
+          <StatusBar style="dark" />
+          <ForgotPasswordScreen
+            isSupabaseConfigured={supabaseConfig.isConfigured}
+            onRequestPasswordReset={handleForgotPasswordSubmit}
+            onBackToLogin={() => setAuthScreen('login')}
+          />
+        </SafeAreaView>
+      );
+    }
+
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar style="dark" />
+        <LoginScreen
+          initialRole={loginRolePreference}
+          isSupabaseConfigured={supabaseConfig.isConfigured}
+          configErrorMessage={supabaseConfig.errorMessage}
+          onLogin={handleLoginSubmit}
+          onNavigateRegister={() => setAuthScreen('register')}
+          onNavigateForgotPassword={() => setAuthScreen('forgot_password')}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  const activeRole: UserRole = authenticatedProfile.role;
+  const studentProfileView = toStudentProfileView(authenticatedProfile);
+  const teacherProfileView = toTeacherProfileView(authenticatedProfile);
+
+  // Render Authenticated Student Screens
+  const renderStudentScreen = () => {
+    switch (studentTab) {
+      case 'activities':
+        return (
+          <StudentActivitiesScreen
+            activities={studentActivities}
+            onSelectActivity={(act) => setSelectedActivity(act)}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+          />
+        );
+      case 'results':
+        return (
+          <StudentResultsScreen
+            submissions={submissions}
+            studentId={authenticatedProfile.id}
+            studentName={authenticatedProfile.fullName}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+          />
+        );
+      case 'profile':
+        return (
+          <StudentProfileScreen
+            profile={studentProfileView}
+            onLogout={handleLogout}
+            onChangePassword={(newPass) => AuthService.updatePassword(newPass)}
+          />
+        );
+      case 'home':
+      default:
+        return (
+          <StudentDashboardScreen
+            profile={studentProfileView}
+            activities={studentActivities}
+            loading={isSyncing}
+            errorMessage={syncError}
+            isOfflineCached={isOfflineCached}
+            pendingSyncCount={pendingSyncCount}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+            onSelectActivity={(act) => setSelectedActivity(act)}
+            onNavigateTab={setStudentTab}
+            onOpenNotifications={handleOpenNotifications}
+          />
+        );
+    }
+  };
+
+  // Render Authenticated Teacher Screens
+  const renderTeacherScreen = () => {
+    switch (teacherTab) {
+      case 'activities':
+        return (
+          <TeacherActivitiesScreen
+            activities={teacherActivities}
+            onCreateActivityPress={() => setIsCreateActivityOpen(true)}
+            onSelectActivity={(act) => setSelectedActivity(act)}
+            onToggleActivityStatus={handleToggleActivityStatus}
+            onDeleteActivity={handleDeleteActivity}
+          />
+        );
+      case 'submissions':
+        return (
+          <TeacherSubmissionsScreen
+            submissions={submissions}
+            onReviewSubmission={(sub) => setSelectedSubmission(sub)}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+          />
+        );
+      case 'profile':
+        return (
+          <TeacherProfileScreen
+            profile={teacherProfileView}
+            onLogout={handleLogout}
+            onChangePassword={(newPass) => AuthService.updatePassword(newPass)}
+          />
+        );
+      case 'home':
+      default:
+        return (
+          <TeacherDashboardScreen
+            profile={teacherProfileView}
+            activities={teacherActivities}
+            submissions={submissions}
+            loading={isSyncing}
+            errorMessage={syncError}
+            isOfflineCached={isOfflineCached}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+            onCreateActivityPress={() => setIsCreateActivityOpen(true)}
+            onReviewSubmission={(sub) => setSelectedSubmission(sub)}
+            onNavigateTab={setTeacherTab}
+            onOpenNotifications={handleOpenNotifications}
+          />
+        );
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <StatusBar style="dark" />
+
+      {/* Screen Body (Strictly Enforced by Authenticated Database Role) */}
+      <View style={styles.screenContainer}>
+        {activeRole === 'student'
+          ? renderStudentScreen()
+          : renderTeacherScreen()}
+      </View>
+
+      {/* Persistent Bottom Tab Navigation */}
+      <BottomTabBar
+        role={activeRole}
+        activeTab={activeRole === 'student' ? studentTab : teacherTab}
+        onSelectTab={(tabKey: string) => {
+          if (activeRole === 'student') {
+            setStudentTab(tabKey);
+          } else {
+            setTeacherTab(tabKey);
+          }
+        }}
+      />
+
+      {/* Global Interactive Modals */}
+      <ActivityDetailModal
+        visible={!!selectedActivity}
+        activity={selectedActivity}
+        onClose={() => setSelectedActivity(null)}
+        onStartAssessment={handleStartAssessment}
+      />
+
+      <CreateActivityModal
+        visible={isCreateActivityOpen}
+        onClose={() => setIsCreateActivityOpen(false)}
+        onCreateActivity={handleCreateActivity}
+      />
+
+      <ReviewSubmissionModal
+        visible={!!selectedSubmission}
+        submission={selectedSubmission}
+        onClose={() => setSelectedSubmission(null)}
+        onApproveGrade={handleApproveGrade}
+      />
+
+      <CameraAssessmentPreviewModal
+        visible={!!assessmentActivity}
+        activity={assessmentActivity}
+        onClose={() => setAssessmentActivity(null)}
+        onCompleteAssessment={handleCompleteAssessment}
+      />
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  screenContainer: {
+    flex: 1,
+  },
+  loadingScreen: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: SPACING.xl,
+  },
+  loadingText: {
+    marginTop: SPACING.md,
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+});

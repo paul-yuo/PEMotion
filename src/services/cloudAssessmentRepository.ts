@@ -1,0 +1,544 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { supabase, assertSupabaseConfigured } from './supabaseClient';
+import {
+  formatDisplayDate,
+  generateClientUuid,
+  mapActivityRowToModel,
+  mapSubmissionRowToModel,
+  mergeServerAndQueuedSubmissions,
+} from './backendMappers';
+import {
+  Activity,
+  ExerciseSessionMetrics,
+  QueuedOfflineSubmission,
+  Submission,
+  SyncStatus,
+  UserProfileRecord,
+} from '../types';
+
+export {
+  formatDisplayDate,
+  generateClientUuid,
+  mapActivityRowToModel,
+  mapSubmissionRowToModel,
+  mergeServerAndQueuedSubmissions,
+};
+
+const OUTBOX_STORAGE_KEY = '@pemotion/phase3/outbox_submissions_v1';
+const CACHE_PREFIX = '@pemotion/phase3/user_cache_v1:';
+
+export interface CloudWorkspaceSnapshot {
+  studentActivities: Activity[];
+  teacherActivities: Activity[];
+  submissions: Submission[];
+  pendingSyncCount: number;
+  isFromOfflineCache: boolean;
+}
+
+export interface UserLocalCachePayload {
+  studentActivities: Activity[];
+  teacherActivities: Activity[];
+  submissions: Submission[];
+  cachedAtIso: string;
+}
+
+export const CloudAssessmentRepository = {
+  generateClientUuid,
+
+  async getOutboxQueue(): Promise<QueuedOfflineSubmission[]> {
+    try {
+      const raw = await AsyncStorage.getItem(OUTBOX_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveOutboxQueue(queue: QueuedOfflineSubmission[]): Promise<void> {
+    try {
+      await AsyncStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(queue));
+    } catch {
+      // Ignore storage write failure
+    }
+  },
+
+  async getOutboxQueueForUser(
+    studentId: string
+  ): Promise<QueuedOfflineSubmission[]> {
+    const queue = await this.getOutboxQueue();
+    return queue.filter((item) => item.studentId === studentId);
+  },
+
+  async readUserCache(userId: string): Promise<UserLocalCachePayload | null> {
+    try {
+      const raw = await AsyncStorage.getItem(`${CACHE_PREFIX}${userId}`);
+      if (!raw) return null;
+      return JSON.parse(raw) as UserLocalCachePayload;
+    } catch {
+      return null;
+    }
+  },
+
+  async writeUserCache(
+    userId: string,
+    payload: UserLocalCachePayload
+  ): Promise<void> {
+    try {
+      await AsyncStorage.setItem(
+        `${CACHE_PREFIX}${userId}`,
+        JSON.stringify(payload)
+      );
+    } catch {
+      // Ignore cache write errors
+    }
+  },
+
+  /**
+   * Flushes any queued offline student submissions to Supabase using idempotent upsert
+   * on `(activity_id, student_id)`.
+   * Protects already-graded records on the server from being overwritten.
+   */
+  async flushOutboxQueueForUser(
+    studentId: string
+  ): Promise<{ syncedCount: number; remainingCount: number }> {
+    assertSupabaseConfigured();
+    const fullQueue = await this.getOutboxQueue();
+    const userItems = fullQueue.filter((i) => i.studentId === studentId);
+    const otherUserItems = fullQueue.filter((i) => i.studentId !== studentId);
+
+    if (userItems.length === 0) {
+      return { syncedCount: 0, remainingCount: 0 };
+    }
+
+    const remainingUserItems: QueuedOfflineSubmission[] = [];
+    let syncedCount = 0;
+
+    for (const item of userItems) {
+      try {
+        // Check if a submission for this activity + student is already graded on the server
+        const { data: existingServerRow } = await supabase
+          .from('submissions')
+          .select('id, status')
+          .eq('activity_id', item.activityId)
+          .eq('student_id', item.studentId)
+          .maybeSingle();
+
+        if (existingServerRow && existingServerRow.status === 'Graded') {
+          // Server already has an official instructor grade; discard stale local outbox item
+          syncedCount += 1;
+          continue;
+        }
+
+        const { error } = await supabase.from('submissions').upsert(
+          {
+            client_submission_uuid: item.clientSubmissionUuid,
+            activity_id: item.activityId,
+            student_id: item.studentId,
+            student_name: item.studentName,
+            student_initials: item.studentInitials,
+            section: item.section,
+            exercise_type: item.exercise,
+            reps_completed: item.sessionMetrics.completedReps,
+            hold_duration_seconds: item.sessionMetrics.validHoldSeconds,
+            completed_reps_or_duration: item.completedRepsOrDuration,
+            target_completion_percentage: Math.min(
+              100,
+              Math.round(
+                (item.sessionMetrics.exerciseType === 'Plank'
+                  ? item.sessionMetrics.validHoldSeconds /
+                    Math.max(1, item.sessionMetrics.targetCount)
+                  : item.sessionMetrics.completedReps /
+                    Math.max(1, item.sessionMetrics.targetCount)) * 100
+              )
+            ),
+            form_accuracy_percentage: item.sessionMetrics.formAccuracyPercent,
+            preliminary_score: item.preliminaryScore,
+            computed_score: item.preliminaryScore,
+            data_source: 'live_mediapipe_pose',
+            session_metrics: item.sessionMetrics,
+            assessment_data: item.sessionMetrics,
+            status: 'Pending Review',
+            submitted_at: item.createdAtIso,
+          },
+          { onConflict: 'activity_id,student_id' }
+        );
+
+        if (error) {
+          remainingUserItems.push(item);
+        } else {
+          syncedCount += 1;
+        }
+      } catch {
+        remainingUserItems.push(item);
+      }
+    }
+
+    await this.saveOutboxQueue([...otherUserItems, ...remainingUserItems]);
+    return {
+      syncedCount,
+      remainingCount: remainingUserItems.length,
+    };
+  },
+
+  /**
+   * Fetches activities and submissions from Supabase for the authenticated user.
+   * Also flushes any pending offline outbox items first.
+   */
+  async fetchWorkspaceData(
+    profile: UserProfileRecord
+  ): Promise<CloudWorkspaceSnapshot> {
+    assertSupabaseConfigured();
+
+    if (profile.role === 'student') {
+      await this.flushOutboxQueueForUser(profile.id);
+    }
+
+    // 1. Fetch activities ordered by creation date descending
+    const { data: activityRows, error: activitiesError } = await supabase
+      .from('activities')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (activitiesError) {
+      throw new Error(`Failed to load activities: ${activitiesError.message}`);
+    }
+
+    // 2. Fetch submissions visible to this user (RLS automatically filters student vs teacher)
+    const { data: submissionRows, error: submissionsError } = await supabase
+      .from('submissions')
+      .select('*')
+      .order('submitted_at', { ascending: false });
+
+    if (submissionsError) {
+      throw new Error(
+        `Failed to load submissions: ${submissionsError.message}`
+      );
+    }
+
+    const serverSubmissions = (submissionRows || []).map((row) =>
+      mapSubmissionRowToModel(row as Record<string, unknown>, 'synced')
+    );
+
+    const queuedUserItems =
+      profile.role === 'student'
+        ? await this.getOutboxQueueForUser(profile.id)
+        : [];
+
+    // Merge any unsynced outbox items with server submissions without duplicating
+    const allSubmissions = mergeServerAndQueuedSubmissions(
+      serverSubmissions,
+      queuedUserItems
+    );
+
+    const studentCompletedActivityIds = new Set<string>();
+    const submissionCountByActivityId = new Map<string, number>();
+
+    for (const sub of allSubmissions) {
+      if (!sub.activityId) continue;
+      submissionCountByActivityId.set(
+        sub.activityId,
+        (submissionCountByActivityId.get(sub.activityId) || 0) + 1
+      );
+      if (sub.studentId === profile.id) {
+        studentCompletedActivityIds.add(sub.activityId);
+      }
+    }
+
+    const studentActivities = (activityRows || []).map((row) =>
+      mapActivityRowToModel(
+        row as Record<string, unknown>,
+        'student',
+        studentCompletedActivityIds,
+        submissionCountByActivityId
+      )
+    );
+
+    const teacherActivities = (activityRows || []).map((row) =>
+      mapActivityRowToModel(
+        row as Record<string, unknown>,
+        'teacher',
+        studentCompletedActivityIds,
+        submissionCountByActivityId
+      )
+    );
+
+    await this.writeUserCache(profile.id, {
+      studentActivities,
+      teacherActivities,
+      submissions: allSubmissions,
+      cachedAtIso: new Date().toISOString(),
+    });
+
+    return {
+      studentActivities,
+      teacherActivities,
+      submissions: allSubmissions,
+      pendingSyncCount: queuedUserItems.length,
+      isFromOfflineCache: false,
+    };
+  },
+
+  /**
+   * Teacher action: Creates a new PE activity in Supabase.
+   */
+  async createActivity(
+    profile: UserProfileRecord,
+    input: {
+      title: string;
+      exerciseType: Activity['exerciseType'];
+      section: string;
+      targetDescription: string;
+      dueDate: string;
+      instructions: string;
+      totalStudents?: number;
+    }
+  ): Promise<Activity> {
+    assertSupabaseConfigured();
+
+    const { data, error } = await supabase
+      .from('activities')
+      .insert({
+        title: input.title.trim(),
+        exercise_type: input.exerciseType,
+        section: input.section.trim(),
+        target_description: input.targetDescription.trim(),
+        due_date: input.dueDate.trim(),
+        status: 'Ongoing',
+        total_students: input.totalStudents || 30,
+        instructions: input.instructions.trim(),
+        created_by: profile.id,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Could not create activity: ${error?.message || 'Unknown database error'}`
+      );
+    }
+
+    return mapActivityRowToModel(
+      data as Record<string, unknown>,
+      'teacher',
+      new Set(),
+      new Map()
+    );
+  },
+
+  /**
+   * Teacher action: Updates an existing PE activity status ('Ongoing' or 'Closed') in Supabase.
+   */
+  async updateActivityStatus(
+    activityId: string,
+    status: 'Ongoing' | 'Closed'
+  ): Promise<Activity> {
+    assertSupabaseConfigured();
+
+    const { data, error } = await supabase
+      .from('activities')
+      .update({ status })
+      .eq('id', activityId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Could not update activity status: ${error?.message || 'Unknown error'}`
+      );
+    }
+
+    return mapActivityRowToModel(
+      data as Record<string, unknown>,
+      'teacher',
+      new Set(),
+      new Map()
+    );
+  },
+
+  /**
+   * Teacher action: Deletes an activity in Supabase.
+   */
+  async deleteActivity(activityId: string): Promise<void> {
+    assertSupabaseConfigured();
+
+    const { error } = await supabase
+      .from('activities')
+      .delete()
+      .eq('id', activityId);
+
+    if (error) {
+      throw new Error(`Could not delete activity: ${error.message}`);
+    }
+  },
+
+  /**
+   * Student action: Persists a completed pose assessment to Supabase.
+   * If a network failure occurs, queues the submission in the local outbox with a unique
+   * `clientSubmissionUuid` so it can be synced later without duplication.
+   */
+  async persistSubmissionToCloud(
+    profile: UserProfileRecord,
+    activity: Activity,
+    completedRepsOrDuration: string,
+    preliminaryScore: number,
+    sessionMetrics: ExerciseSessionMetrics,
+    clientSubmissionUuid = generateClientUuid()
+  ): Promise<Submission> {
+    assertSupabaseConfigured();
+
+    const nowIso = new Date().toISOString();
+
+    const { data, error } = await supabase
+      .from('submissions')
+      .upsert(
+        {
+          client_submission_uuid: clientSubmissionUuid,
+          activity_id: activity.id,
+          student_id: profile.id,
+          student_name: profile.fullName,
+          student_initials: profile.initials,
+          section: profile.section || activity.section,
+          exercise_type: activity.exerciseType,
+          reps_completed: sessionMetrics.completedReps,
+          hold_duration_seconds: sessionMetrics.validHoldSeconds,
+          completed_reps_or_duration: completedRepsOrDuration,
+          target_completion_percentage: Math.min(
+            100,
+            Math.round(
+              (sessionMetrics.exerciseType === 'Plank'
+                ? sessionMetrics.validHoldSeconds /
+                  Math.max(1, sessionMetrics.targetCount)
+                : sessionMetrics.completedReps /
+                  Math.max(1, sessionMetrics.targetCount)) * 100
+            )
+          ),
+          form_accuracy_percentage: sessionMetrics.formAccuracyPercent,
+          preliminary_score: preliminaryScore,
+          computed_score: preliminaryScore,
+          data_source: 'live_mediapipe_pose',
+          session_metrics: sessionMetrics,
+          assessment_data: sessionMetrics,
+          status: 'Pending Review',
+          submitted_at: nowIso,
+        },
+        { onConflict: 'activity_id,student_id' }
+      )
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message || 'Failed to save submission to cloud.');
+    }
+
+    return mapSubmissionRowToModel(data as Record<string, unknown>, 'synced');
+  },
+
+  /**
+   * Queues a student submission into the local offline outbox when network connectivity fails.
+   */
+  async enqueueSubmissionForSync(
+    profile: UserProfileRecord,
+    activity: Activity,
+    completedRepsOrDuration: string,
+    preliminaryScore: number,
+    sessionMetrics: ExerciseSessionMetrics,
+    clientSubmissionUuid = generateClientUuid()
+  ): Promise<Submission> {
+    const nowIso = new Date().toISOString();
+    const queue = await this.getOutboxQueue();
+
+    // Deduplicate by (activityId, studentId) or clientSubmissionUuid in local outbox
+    const filteredQueue = queue.filter(
+      (item) =>
+        item.clientSubmissionUuid !== clientSubmissionUuid &&
+        !(item.activityId === activity.id && item.studentId === profile.id)
+    );
+
+    const queuedRecord: QueuedOfflineSubmission = {
+      clientSubmissionUuid,
+      activityId: activity.id,
+      studentId: profile.id,
+      studentName: profile.fullName,
+      studentInitials: profile.initials,
+      section: profile.section || activity.section,
+      exercise: activity.exerciseType,
+      preliminaryScore,
+      completedRepsOrDuration,
+      sessionMetrics,
+      createdAtIso: nowIso,
+    };
+
+    filteredQueue.push(queuedRecord);
+    await this.saveOutboxQueue(filteredQueue);
+
+    return {
+      id: `local-${clientSubmissionUuid}`,
+      activityId: activity.id,
+      studentId: profile.id,
+      studentName: profile.fullName,
+      studentInitials: profile.initials,
+      section: profile.section || activity.section,
+      exercise: activity.exerciseType,
+      submittedDate: formatDisplayDate(nowIso),
+      status: 'Pending Review',
+      preliminaryScore,
+      completedRepsOrDuration,
+      dataSource: 'live_mediapipe_pose',
+      sessionMetrics,
+      clientSubmissionUuid,
+      syncStatus: 'pending_sync',
+    };
+  },
+
+  /**
+   * Teacher action: Approves a final grade and qualitative feedback for a student submission.
+   */
+  async gradeSubmission(
+    teacherProfile: UserProfileRecord,
+    submissionId: string,
+    finalGrade: number,
+    teacherFeedback: string
+  ): Promise<Submission> {
+    assertSupabaseConfigured();
+
+    if (teacherProfile.role !== 'teacher') {
+      throw new Error(
+        'Unauthorized: Only teacher accounts can approve final grades.'
+      );
+    }
+
+    if (
+      !Number.isFinite(finalGrade) ||
+      finalGrade < 0 ||
+      finalGrade > 100
+    ) {
+      throw new Error('Final grade must be an integer between 0 and 100.');
+    }
+
+    const nowIso = new Date().toISOString();
+
+    const { data, error } = await supabase
+      .from('submissions')
+      .update({
+        status: 'Graded',
+        final_grade: Math.round(finalGrade),
+        teacher_feedback: teacherFeedback.trim(),
+        graded_by: teacherProfile.id,
+        graded_by_name: teacherProfile.fullName,
+        graded_at: nowIso,
+      })
+      .eq('id', submissionId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Failed to save grade: ${error?.message || 'Submission could not be updated.'}`
+      );
+    }
+
+    return mapSubmissionRowToModel(data as Record<string, unknown>, 'synced');
+  },
+};
