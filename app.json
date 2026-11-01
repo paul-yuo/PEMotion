@@ -36,6 +36,12 @@
           "recordAudioAndroid": false
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "7b194a06-ed84-4995-8d37-c7ed504d3ade"
+      }
+    },
+    "owner": "paul_yuo"
   }
 }
