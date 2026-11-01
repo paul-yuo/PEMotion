@@ -9,9 +9,10 @@ import {
   ScrollView,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
+import { AnimatedWaveBackground } from '../../components/auth/AnimatedWaveBackground';
 
 interface ForgotPasswordScreenProps {
   isSupabaseConfigured?: boolean;
@@ -52,87 +53,95 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
+    <View style={styles.container}>
+      {/* Background Animated Green Waves */}
+      <AnimatedWaveBackground testID="forgot-password-animated-waves" />
+
+      <KeyboardAvoidingView
+        style={styles.keyboardContainer}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.brandHeader}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoBadgeText}>PEMotion</Text>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.brandHeader}>
+            <View style={styles.logoBadge}>
+              <Text style={styles.logoBadgeText}>PEMotion</Text>
+            </View>
+            <Text style={styles.appTitle}>PE Activity & Assessment</Text>
+            <Text style={styles.appSubtitle}>
+              Your activities, progress and assessments. All in one place.
+            </Text>
           </View>
-          <Text style={styles.appTitle}>PE Activity & Assessment</Text>
-          <Text style={styles.appSubtitle}>
-            Your activities, progress and assessments. All in one place.
-          </Text>
-        </View>
 
-        <View style={styles.card}>
-          <Text style={styles.formTitle}>Forgot Password?</Text>
-          <Text style={styles.instructions}>
-            Enter your campus email and Supabase Auth will send you a password recovery link.
-          </Text>
+          <View style={styles.card}>
+            <Text style={styles.formTitle}>Forgot Password?</Text>
+            <Text style={styles.instructions}>
+              Enter your campus email and Supabase Auth will send you a password recovery link.
+            </Text>
 
-          {errorMsg ? (
-            <View style={styles.errorBanner}>
-              <Feather
-                name="alert-circle"
-                size={16}
-                color={COLORS.error}
-                style={{ marginRight: 8 }}
-              />
-              <Text style={styles.errorBannerText}>{errorMsg}</Text>
-            </View>
-          ) : null}
+            {errorMsg ? (
+              <View style={styles.errorBanner}>
+                <Feather
+                  name="alert-circle"
+                  size={16}
+                  color={COLORS.error}
+                  style={{ marginRight: 8 }}
+                />
+                <Text style={styles.errorBannerText}>{errorMsg}</Text>
+              </View>
+            ) : null}
 
-          {sent ? (
-            <View style={styles.successBox}>
-              <Feather name="check-circle" size={20} color={COLORS.success} />
-              <Text style={styles.successText}>
-                Password reset email requested for {email.trim()}. Please check your campus inbox.
-              </Text>
-            </View>
-          ) : (
-            <>
-              <Input
-                label="Email"
-                placeholder="Enter your campus email"
-                value={email}
-                onChangeText={setEmail}
-                leftIcon="mail"
-                autoCapitalize="none"
-                keyboardType="email-address"
-              />
+            {sent ? (
+              <View style={styles.successBox}>
+                <Feather name="check-circle" size={20} color={COLORS.success} />
+                <Text style={styles.successText}>
+                  Password reset email requested for {email.trim()}. Please check your campus inbox.
+                </Text>
+              </View>
+            ) : (
+              <>
+                <Input
+                  label="Email"
+                  placeholder="Enter your campus email"
+                  value={email}
+                  onChangeText={(text) => {
+                    setEmail(text);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  leftIcon="mail"
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                />
 
-              <Button
-                title="Send Reset Link"
-                onPress={handleSendReset}
-                loading={loading}
-                disabled={!isSupabaseConfigured}
-                style={styles.actionButton}
-              />
-            </>
-          )}
+                <Button
+                  title="Send Reset Link"
+                  onPress={handleSendReset}
+                  loading={loading}
+                  disabled={!isSupabaseConfigured}
+                  style={styles.actionButton}
+                />
+              </>
+            )}
 
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={onBackToLogin}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.backText}>Back to Login</Text>
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={styles.backButton}
+              onPress={onBackToLogin}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.backText}>Back to Login</Text>
+            </TouchableOpacity>
+          </View>
 
-        <View style={styles.footerContainer}>
-          <Text style={styles.campusTitle}>CvSU-CCAT Campus</Text>
-          <Text style={styles.departmentSubtitle}>Physical Education</Text>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+          <View style={styles.footerContainer}>
+            <Text style={styles.campusTitle}>CvSU-CCAT Campus</Text>
+            <Text style={styles.departmentSubtitle}>Physical Education</Text>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 };
 
@@ -141,52 +150,57 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  keyboardContainer: {
+    flex: 1,
+  },
   scrollContent: {
     flexGrow: 1,
-    paddingHorizontal: SPACING.xl,
-    paddingTop: 48,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 36,
     paddingBottom: SPACING.xl,
     justifyContent: 'center',
   },
   brandHeader: {
     alignItems: 'center',
-    marginBottom: SPACING.lg,
-  },
-  logoBadge: {
-    backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
     marginBottom: SPACING.md,
   },
+  logoBadge: {
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    borderRadius: RADIUS.full,
+    borderWidth: 1.5,
+    borderColor: COLORS.border,
+    marginBottom: SPACING.sm,
+    ...SHADOWS.card,
+  },
   logoBadgeText: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '800',
-    color: COLORS.primaryDark,
-    letterSpacing: 0.5,
+    color: COLORS.primary,
+    letterSpacing: 0.8,
   },
   appTitle: {
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: '700',
     color: COLORS.textPrimary,
-    marginBottom: 6,
+    marginBottom: 4,
     textAlign: 'center',
   },
   appSubtitle: {
     fontSize: 13,
     color: COLORS.textSecondary,
     textAlign: 'center',
-    maxWidth: 260,
+    maxWidth: 270,
   },
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.xl,
     padding: SPACING.xl,
     borderWidth: 1,
     borderColor: COLORS.border,
-    marginVertical: SPACING.md,
+    ...SHADOWS.card,
+    marginVertical: SPACING.sm,
   },
   formTitle: {
     fontSize: 18,
@@ -227,7 +241,7 @@ const styles = StyleSheet.create({
   backText: {
     fontSize: 13,
     fontWeight: '600',
-    color: COLORS.textSecondary,
+    color: COLORS.primary,
   },
   successBox: {
     backgroundColor: COLORS.successLight,
@@ -244,11 +258,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 8,
     lineHeight: 18,
+    fontWeight: '500',
   },
   footerContainer: {
     alignItems: 'center',
     marginTop: 'auto',
-    paddingTop: SPACING.xl,
+    paddingTop: SPACING.lg,
   },
   campusTitle: {
     fontSize: 13,

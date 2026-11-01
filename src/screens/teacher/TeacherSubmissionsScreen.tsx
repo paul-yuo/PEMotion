@@ -26,7 +26,16 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
 }) => {
   const [activeFilter, setActiveFilter] = useState('All');
 
+  // Derive unique sections from available submissions dynamically
+  const availableSections = Array.from(
+    new Set(submissions.map((s) => s.section).filter(Boolean))
+  );
+  const [selectedSection, setSelectedSection] = useState<string>('All');
+
   const filteredSubmissions = submissions.filter((sub) => {
+    if (selectedSection !== 'All' && sub.section !== selectedSection) {
+      return false;
+    }
     if (activeFilter === 'All') return true;
     if (activeFilter === 'Pending Review') return sub.status === 'Pending Review';
     if (activeFilter === 'Graded') return sub.status === 'Graded';
@@ -46,11 +55,56 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
         ) : null}
       </View>
 
-      {/* Section Filter Pill */}
-      <View style={styles.sectionPill}>
-        <Feather name="book-open" size={14} color={COLORS.primary} style={{ marginRight: 6 }} />
-        <Text style={styles.sectionPillText}>BSIT 1A - PE 1</Text>
-      </View>
+      {/* Dynamic Section Filter Pill / Multi-Section Selector */}
+      {availableSections.length > 1 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.sectionScroll}
+        >
+          {['All', ...availableSections].map((sec) => {
+            const isSelected = selectedSection === sec;
+            return (
+              <TouchableOpacity
+                key={sec}
+                style={[
+                  styles.sectionPill,
+                  isSelected && styles.sectionPillActive,
+                  { marginRight: SPACING.sm },
+                ]}
+                onPress={() => setSelectedSection(sec)}
+              >
+                <Feather
+                  name="book-open"
+                  size={12}
+                  color={isSelected ? '#FFFFFF' : COLORS.primary}
+                  style={{ marginRight: 5 }}
+                />
+                <Text
+                  style={[
+                    styles.sectionPillText,
+                    isSelected && styles.sectionPillTextActive,
+                  ]}
+                >
+                  {sec === 'All' ? 'All Sections' : sec}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      ) : (
+        <View style={styles.sectionPill}>
+          <Feather
+            name="book-open"
+            size={14}
+            color={COLORS.primary}
+            style={{ marginRight: 6 }}
+          />
+          <Text style={styles.sectionPillText}>
+            {availableSections[0] || 'BSIT 1A - PE 1'}
+          </Text>
+        </View>
+      )}
 
       {/* Filter Tabs */}
       <FilterTabs
@@ -194,6 +248,10 @@ const styles = StyleSheet.create({
     color: COLORS.primaryDark,
     marginLeft: 5,
   },
+  sectionScroll: {
+    paddingBottom: SPACING.xs,
+    marginBottom: SPACING.sm,
+  },
   sectionPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -206,10 +264,17 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primaryBorder,
     marginBottom: SPACING.md,
   },
+  sectionPillActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
   sectionPillText: {
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.primaryDark,
+  },
+  sectionPillTextActive: {
+    color: '#FFFFFF',
   },
   listHeading: {
     fontSize: 14,
@@ -315,14 +380,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: RADIUS.sm,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primarySoft,
     marginTop: 4,
   },
   reviewButtonText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   guidanceBox: {
     flexDirection: 'row',

@@ -8,6 +8,8 @@ import {
   ActivityIndicator,
   Alert,
   LayoutChangeEvent,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
@@ -61,9 +63,13 @@ export const CameraAssessmentPreviewModal: React.FC<
   const webViewRef = useRef<WebView<{}> | null>(null);
   const analyzerRef = useRef<ExercisePoseAnalyzer | null>(null);
 
-  // Single-loop synchronization guards
+  // Single-loop synchronization guards & dedicated frame watchdog
   const isLoopActiveRef = useRef(false);
   const isFrameInFlightRef = useRef(false);
+  const isTakingPictureRef = useRef(false);
+  const frameSequenceRef = useRef(0);
+  const lastProcessedFrameIdRef = useRef(0);
+  const watchdogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const captureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedInModalRef = useRef(false);
 
@@ -76,11 +82,27 @@ export const CameraAssessmentPreviewModal: React.FC<
   const stopCaptureLoop = useCallback(() => {
     isLoopActiveRef.current = false;
     isFrameInFlightRef.current = false;
+    isTakingPictureRef.current = false;
     if (captureTimerRef.current) {
       clearTimeout(captureTimerRef.current);
       captureTimerRef.current = null;
     }
+    if (watchdogTimerRef.current) {
+      clearTimeout(watchdogTimerRef.current);
+      watchdogTimerRef.current = null;
+    }
   }, []);
+
+  // Pause capture loop when mobile app enters background or is inactive
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState !== 'active') {
+        stopCaptureLoop();
+        setIsAssessmentActive(false);
+      }
+    });
+    return () => sub.remove();
+  }, [stopCaptureLoop]);
 
   // Initialize or reset analyzer when modal opens or activity changes
   useEffect(() => {
@@ -96,6 +118,8 @@ export const CameraAssessmentPreviewModal: React.FC<
       setIsCameraReady(false);
       setIsAssessmentActive(false);
       setElapsedSessionSeconds(0);
+      frameSequenceRef.current = 0;
+      lastProcessedFrameIdRef.current = 0;
 
       if (!permission?.granted && permission?.canAskAgain !== false) {
         requestPermission();
@@ -131,12 +155,14 @@ export const CameraAssessmentPreviewModal: React.FC<
         !isLoopActiveRef.current ||
         !isMountedInModalRef.current ||
         isFrameInFlightRef.current ||
+        isTakingPictureRef.current ||
         !cameraRef.current
       ) {
         return;
       }
 
       isFrameInFlightRef.current = true;
+      isTakingPictureRef.current = true;
       try {
         const photo = await cameraRef.current.takePictureAsync({
           quality: 0.25,
@@ -145,6 +171,8 @@ export const CameraAssessmentPreviewModal: React.FC<
           shutterSound: false,
         });
 
+        isTakingPictureRef.current = false;
+
         if (
           photo?.base64 &&
           isLoopActiveRef.current &&
@@ -152,16 +180,33 @@ export const CameraAssessmentPreviewModal: React.FC<
           webViewRef.current
         ) {
           const ts = Date.now();
+          const frameId = ++frameSequenceRef.current;
+
+          // Dedicated frame watchdog: if worker fails to respond within 2500ms, recover
+          if (watchdogTimerRef.current) {
+            clearTimeout(watchdogTimerRef.current);
+          }
+          watchdogTimerRef.current = setTimeout(() => {
+            isFrameInFlightRef.current = false;
+            webViewRef.current?.injectJavaScript(
+              'window.resetFrameProcessing && window.resetFrameProcessing(); true;'
+            );
+            if (isLoopActiveRef.current && isMountedInModalRef.current) {
+              scheduleNextFrameCapture();
+            }
+          }, 2500);
+
           webViewRef.current.injectJavaScript(
             `window.processBase64Frame && window.processBase64Frame(${JSON.stringify(
               photo.base64
-            )}, ${ts}); true;`
+            )}, ${ts}, ${frameId}); true;`
           );
         } else {
           isFrameInFlightRef.current = false;
           scheduleNextFrameCapture();
         }
       } catch {
+        isTakingPictureRef.current = false;
         isFrameInFlightRef.current = false;
         if (isLoopActiveRef.current && isMountedInModalRef.current) {
           scheduleNextFrameCapture();
@@ -200,6 +245,14 @@ export const CameraAssessmentPreviewModal: React.FC<
 
   const handleWebViewMessage = useCallback(
     (event: WebViewMessageEvent) => {
+      // Clear dedicated watchdog timer whenever worker responds
+      if (watchdogTimerRef.current) {
+        clearTimeout(watchdogTimerRef.current);
+        watchdogTimerRef.current = null;
+      }
+      isFrameInFlightRef.current = false;
+      isTakingPictureRef.current = false;
+
       try {
         const payload = JSON.parse(event.nativeEvent.data);
         if (payload.type === 'MODEL_READY') {
@@ -212,7 +265,18 @@ export const CameraAssessmentPreviewModal: React.FC<
           );
           stopCaptureLoop();
         } else if (payload.type === 'POSE_RESULT') {
-          isFrameInFlightRef.current = false;
+          const incomingFrameId = Number(payload.frameId || 0);
+          // Reject stale frames that completed after a subsequent frame was already processed
+          if (incomingFrameId > 0 && incomingFrameId < lastProcessedFrameIdRef.current) {
+            if (isLoopActiveRef.current) {
+              scheduleNextFrameCapture();
+            }
+            return;
+          }
+          if (incomingFrameId > 0) {
+            lastProcessedFrameIdRef.current = incomingFrameId;
+          }
+
           const detected: PoseLandmark[] = Array.isArray(payload.landmarks)
             ? payload.landmarks
             : [];
@@ -233,13 +297,14 @@ export const CameraAssessmentPreviewModal: React.FC<
           payload.type === 'FRAME_SKIPPED' ||
           payload.type === 'DETECT_ERROR'
         ) {
-          isFrameInFlightRef.current = false;
           if (isLoopActiveRef.current) {
             scheduleNextFrameCapture();
           }
         }
       } catch {
-        isFrameInFlightRef.current = false;
+        if (isLoopActiveRef.current) {
+          scheduleNextFrameCapture();
+        }
       }
     },
     [scheduleNextFrameCapture, stopCaptureLoop]
@@ -249,13 +314,23 @@ export const CameraAssessmentPreviewModal: React.FC<
     setFacing((prev) => (prev === 'front' ? 'back' : 'front'));
   };
 
+  const handleRetryModelInit = () => {
+    setModelStatus('loading');
+    setModelErrorMessage(null);
+    if (webViewRef.current) {
+      webViewRef.current.reload();
+    }
+  };
+
   const handleStartOrPauseSession = () => {
+    if (modelStatus === 'error') {
+      handleRetryModelInit();
+      return;
+    }
     if (modelStatus !== 'ready') {
       Alert.alert(
         'Pose Model Not Ready',
-        modelStatus === 'error'
-          ? 'MediaPipe Pose Landmarker failed to load. Check your network connection and retry.'
-          : 'Please wait for MediaPipe Pose Landmarker to finish initializing.'
+        'Please wait for MediaPipe Pose Landmarker to finish initializing. An active internet connection is required for initial model download.'
       );
       return;
     }
@@ -385,15 +460,32 @@ export const CameraAssessmentPreviewModal: React.FC<
         <View style={styles.hiddenWorkerContainer} pointerEvents="none">
           <WebView
             ref={webViewRef}
-            originWhitelist={['*']}
-            source={{ html: MEDIAPIPE_POSE_WORKER_HTML, baseUrl: 'https://cdn.jsdelivr.net' }}
+            originWhitelist={[
+              'https://cdn.jsdelivr.net*',
+              'https://storage.googleapis.com*',
+              'about:blank',
+            ]}
+            source={{
+              html: MEDIAPIPE_POSE_WORKER_HTML,
+              baseUrl: 'https://cdn.jsdelivr.net',
+            }}
             javaScriptEnabled
             domStorageEnabled
-            mixedContentMode="always"
+            mixedContentMode="never"
+            onShouldStartLoadWithRequest={(request) => {
+              return (
+                request.url.startsWith('https://cdn.jsdelivr.net') ||
+                request.url.startsWith('https://storage.googleapis.com') ||
+                request.url === 'about:blank' ||
+                request.url.startsWith('data:')
+              );
+            }}
             onMessage={handleWebViewMessage}
             onError={() => {
               setModelStatus('error');
-              setModelErrorMessage('MediaPipe WebView worker encountered an initialization error.');
+              setModelErrorMessage(
+                'MediaPipe Pose Landmarker model failed to initialize. Please check your internet connection and retry.'
+              );
             }}
           />
         </View>
@@ -684,8 +776,20 @@ export const CameraAssessmentPreviewModal: React.FC<
 
           <View style={styles.controlButtonsRow}>
             <Button
-              title={isAssessmentActive ? 'Pause' : 'Start Pose Tracking'}
-              variant={isAssessmentActive ? 'outline' : 'primary'}
+              title={
+                modelStatus === 'error'
+                  ? 'Retry Pose Model'
+                  : isAssessmentActive
+                  ? 'Pause'
+                  : 'Start Pose Tracking'
+              }
+              variant={
+                modelStatus === 'error'
+                  ? 'secondary'
+                  : isAssessmentActive
+                  ? 'outline'
+                  : 'primary'
+              }
               onPress={handleStartOrPauseSession}
               disabled={!permission?.granted || modelStatus === 'loading'}
               style={{ flex: 1.3, marginRight: SPACING.sm }}
@@ -715,7 +819,7 @@ export const CameraAssessmentPreviewModal: React.FC<
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#07120B', // Deep athletic dark green-slate camera backdrop
+    backgroundColor: COLORS.darkBackground, // Deep athletic dark green camera backdrop (#071309)
   },
   hiddenWorkerContainer: {
     width: 1,
@@ -753,7 +857,7 @@ const styles = StyleSheet.create({
   },
   hudTarget: {
     fontSize: 12,
-    color: '#A7F3D0',
+    color: COLORS.accent,
     marginTop: 1,
   },
   statusStrip: {
@@ -945,7 +1049,7 @@ const styles = StyleSheet.create({
   statLabel: {
     fontSize: 10,
     fontWeight: '700',
-    color: '#86EFAC',
+    color: COLORS.accent,
     marginBottom: 2,
   },
   statValue: {

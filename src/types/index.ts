@@ -47,6 +47,8 @@ export interface Activity {
   totalStudents?: number;
   instructions?: string;
   syncStatus?: SyncStatus;
+  isCompletedByStudent?: boolean;
+  studentSubmissionStatus?: SubmissionStatus;
 }
 
 export interface Submission {

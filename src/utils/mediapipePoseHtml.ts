@@ -81,9 +81,13 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
       }
     }
 
-    window.processBase64Frame = function(base64Data, timestampMs) {
+    window.resetFrameProcessing = function() {
+      isBusy = false;
+    };
+
+    window.processBase64Frame = function(base64Data, timestampMs, frameId) {
       if (!poseLandmarker || isBusy) {
-        sendToRN({ type: "FRAME_SKIPPED", timestampMs });
+        sendToRN({ type: "FRAME_SKIPPED", timestampMs, frameId: frameId || 0 });
         return;
       }
       isBusy = true;
@@ -111,11 +115,13 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
           sendToRN({
             type: "POSE_RESULT",
             timestampMs: timestampMs || Date.now(),
+            frameId: frameId || 0,
             landmarks: poseLandmarks
           });
         } catch (detectErr) {
           sendToRN({
             type: "DETECT_ERROR",
+            frameId: frameId || 0,
             error: detectErr && detectErr.message ? detectErr.message : String(detectErr)
           });
         } finally {
@@ -126,6 +132,7 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
         isBusy = false;
         sendToRN({
           type: "DETECT_ERROR",
+          frameId: frameId || 0,
           error: "Failed to decode camera frame image"
         });
       };

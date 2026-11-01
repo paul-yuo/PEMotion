@@ -2,6 +2,7 @@
   "expo": {
     "name": "PEMotion",
     "slug": "PEMotion",
+    "scheme": "pemotion",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -10,6 +11,8 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.pemotion.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#ECFDF5",
         "foregroundImage": "./assets/android-icon-foreground.png",

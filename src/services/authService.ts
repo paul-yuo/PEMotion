@@ -10,6 +10,10 @@ import {
   mapRowToProfileRecord,
   toStudentProfileView,
   toTeacherProfileView,
+  parseRecoveryUrl,
+  ParsedRecoveryParams,
+  determineAssessmentEligibility,
+  AssessmentEligibility,
 } from './backendMappers';
 import {
   StudentProfile,
@@ -18,13 +22,23 @@ import {
   UserRole,
 } from '../types';
 
+export function getPasswordResetRedirectUrl(): string {
+  if (process.env.EXPO_PUBLIC_RESET_REDIRECT_URL) {
+    return process.env.EXPO_PUBLIC_RESET_REDIRECT_URL;
+  }
+  return 'pemotion://reset-password';
+}
+
 export {
   computeInitials,
   sanitizeAuthErrorMessage,
   mapRowToProfileRecord,
   toStudentProfileView,
   toTeacherProfileView,
+  parseRecoveryUrl,
+  determineAssessmentEligibility,
 };
+export type { ParsedRecoveryParams, AssessmentEligibility };
 
 export interface SignUpInput {
   fullName: string;
@@ -221,9 +235,13 @@ export const AuthService = {
   },
 
   /**
-   * Sends a password reset email via Supabase Auth.
+   * Sends a password reset email via Supabase Auth with mobile deep-link redirection.
+   * Supports runtime-aware overrides (via EXPO_PUBLIC_RESET_REDIRECT_URL or explicit argument).
    */
-  async sendPasswordResetEmail(email: string): Promise<void> {
+  async sendPasswordResetEmail(
+    email: string,
+    customRedirectUrl?: string
+  ): Promise<void> {
     assertSupabaseConfigured();
 
     const trimmedEmail = email.trim().toLowerCase();
@@ -231,10 +249,45 @@ export const AuthService = {
       throw new Error('Please enter a valid registered email address.');
     }
 
-    const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail);
+    const redirectTo = customRedirectUrl || getPasswordResetRedirectUrl();
+    const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+      redirectTo,
+    });
     if (error) {
       throw new Error(sanitizeAuthErrorMessage(error.message));
     }
+  },
+
+  /**
+   * Establishes an authenticated session from a parsed recovery link (PKCE code or session tokens).
+   */
+  async establishRecoverySession(params: ParsedRecoveryParams): Promise<boolean> {
+    assertSupabaseConfigured();
+    if (params.type === 'pkce' && params.code) {
+      const { error } = await supabase.auth.exchangeCodeForSession(params.code);
+      if (error) {
+        throw new Error(
+          `Recovery session exchange failed: ${sanitizeAuthErrorMessage(error.message)}`
+        );
+      }
+      return true;
+    } else if (
+      params.type === 'token' &&
+      params.accessToken &&
+      params.refreshToken
+    ) {
+      const { error } = await supabase.auth.setSession({
+        access_token: params.accessToken,
+        refresh_token: params.refreshToken,
+      });
+      if (error) {
+        throw new Error(
+          `Recovery session restoration failed: ${sanitizeAuthErrorMessage(error.message)}`
+        );
+      }
+      return true;
+    }
+    return false;
   },
 
   /**

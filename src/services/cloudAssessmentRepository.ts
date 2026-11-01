@@ -6,6 +6,7 @@ import {
   mapActivityRowToModel,
   mapSubmissionRowToModel,
   mergeServerAndQueuedSubmissions,
+  parseTargetValue,
 } from './backendMappers';
 import {
   Activity,
@@ -297,13 +298,20 @@ export const CloudAssessmentRepository = {
   ): Promise<Activity> {
     assertSupabaseConfigured();
 
+    const targetDesc = input.targetDescription.trim();
+    const parsedTarget = parseTargetValue(input.exerciseType, targetDesc);
+    const targetReps = input.exerciseType === 'Plank' ? null : parsedTarget;
+    const targetDurationSeconds = input.exerciseType === 'Plank' ? parsedTarget : null;
+
     const { data, error } = await supabase
       .from('activities')
       .insert({
         title: input.title.trim(),
         exercise_type: input.exerciseType,
         section: input.section.trim(),
-        target_description: input.targetDescription.trim(),
+        target_description: targetDesc,
+        target_reps: targetReps,
+        target_duration_seconds: targetDurationSeconds,
         due_date: input.dueDate.trim(),
         status: 'Ongoing',
         total_students: input.totalStudents || 30,

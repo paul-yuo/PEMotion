@@ -36,8 +36,8 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
     if (!matchesSearch) return false;
 
     if (activeFilter === 'All') return true;
-    if (activeFilter === 'Pending') return activity.status === 'Pending';
-    if (activeFilter === 'Completed') return activity.status === 'Completed';
+    if (activeFilter === 'Pending') return !activity.isCompletedByStudent && activity.status !== 'Closed';
+    if (activeFilter === 'Completed') return Boolean(activity.isCompletedByStudent || activity.status === 'Completed');
     return true;
   });
 
@@ -92,7 +92,7 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
                   <Text style={styles.activityTarget}>{activity.targetDescription}</Text>
                   <Text style={styles.activityDeadline}>Due {activity.dueDate}</Text>
                 </View>
-                <Badge status={activity.status} />
+                <Badge status={activity.isCompletedByStudent ? 'Completed' : activity.status} />
               </View>
 
               <TouchableOpacity
@@ -180,13 +180,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: RADIUS.sm,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primarySoft,
   },
   detailButtonText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   emptyContainer: {
     alignItems: 'center',

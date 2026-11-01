@@ -14,6 +14,9 @@ import {
   mapSubmissionRowToModel,
   mergeServerAndQueuedSubmissions,
   generateClientUuid,
+  parseRecoveryUrl,
+  parseTargetValue,
+  determineAssessmentEligibility,
 } from '../backendMappers.ts';
 import type { QueuedOfflineSubmission, Submission } from '../../types/index.ts';
 
@@ -194,8 +197,13 @@ console.log(
   );
   assertEqual(
     studentAct.status,
-    'Completed',
-    'Activity with student submission must show Completed for student'
+    'Ongoing',
+    'Canonical activity status remains Ongoing and is not corrupted by student completion'
+  );
+  assertEqual(
+    studentAct.isCompletedByStudent,
+    true,
+    'Student completion state tracked cleanly on isCompletedByStudent flag'
   );
   assertEqual(studentAct.submittedCount, 14, 'Submission count mapped');
 
@@ -564,4 +572,195 @@ console.log(
   console.log('✓ Test 10 passed: Cross-student result filter isolation verified');
 }
 
-console.log('ALL 10 PHASE 3 BACKEND, SECURITY & SYNC TESTS PASSED!');
+// Test 11: Password Recovery Deep-Link Parsing (DEF-01 Verification)
+{
+  // 11.1 PKCE authorization code recovery URL
+  const pkceUrl = 'pemotion://reset-password?code=3f91a27e-8c4b-4a52-b883-7c3e561a0092';
+  const parsedPkce = parseRecoveryUrl(pkceUrl);
+  assertEqual(parsedPkce.type, 'pkce', 'Must detect PKCE flow');
+  assertEqual(
+    parsedPkce.code,
+    '3f91a27e-8c4b-4a52-b883-7c3e561a0092',
+    'PKCE code must be extracted accurately'
+  );
+  assertEqual(parsedPkce.isRecovery, true, 'isRecovery must be true for reset-password path');
+
+  // 11.2 Implicit token hash recovery URL
+  const tokenUrl =
+    'pemotion://auth/callback#access_token=mock_access_jwt&refresh_token=mock_refresh_token&type=recovery';
+  const parsedToken = parseRecoveryUrl(tokenUrl);
+  assertEqual(parsedToken.type, 'token', 'Must detect token flow');
+  assertEqual(parsedToken.accessToken, 'mock_access_jwt', 'Access token must be extracted');
+  assertEqual(parsedToken.refreshToken, 'mock_refresh_token', 'Refresh token must be extracted');
+  assertEqual(parsedToken.isRecovery, true, 'isRecovery must be true for type=recovery hash');
+
+  // 11.3 Failed/expired recovery link with Supabase error params
+  const errorUrl =
+    'pemotion://reset-password?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired';
+  const parsedError = parseRecoveryUrl(errorUrl);
+  assertEqual(parsedError.error, 'access_denied', 'Extracts error code from query');
+  assertEqual(
+    parsedError.errorDescription,
+    'Email link is invalid or has expired',
+    'Extracts sanitized error description'
+  );
+  assertEqual(parsedError.type, null, 'Error URL must not provide credentials');
+
+  // 11.4 Standard non-recovery link
+  const normalUrl = 'pemotion://home';
+  const parsedNormal = parseRecoveryUrl(normalUrl);
+  assertEqual(parsedNormal.isRecovery, false, 'Non-recovery URL must have isRecovery = false');
+  assertEqual(parsedNormal.type, null, 'No recovery credentials in normal URL');
+  console.log('✓ Test 11 passed: Password recovery deep-link parser verified (DEF-01)');
+}
+
+// Test 12: Activity Availability vs Student Completion Decoupling (DEF-04 Verification)
+{
+  const openActivity = {
+    id: 'act-ongoing-1',
+    title: 'Squat' as const,
+    exerciseType: 'Squat' as const,
+    section: 'BSIT 1A - PE 1',
+    targetDescription: '20 repetitions',
+    dueDate: '25 Oct 2026',
+    status: 'Ongoing' as const,
+  };
+
+  const closedActivity = {
+    ...openActivity,
+    id: 'act-closed-1',
+    status: 'Closed' as const,
+  };
+
+  const pendingSubmission = {
+    id: 'sub-p1',
+    activityId: 'act-ongoing-1',
+    studentId: 'student-1',
+    studentName: 'Juan Dela Cruz',
+    studentInitials: 'JD',
+    section: 'BSIT 1A - PE 1',
+    exercise: 'Squat' as const,
+    submittedDate: '29 Oct 2026',
+    status: 'Pending Review' as const,
+    preliminaryScore: 88,
+    completedRepsOrDuration: '20 repetitions',
+  };
+
+  const gradedSubmission = {
+    ...pendingSubmission,
+    id: 'sub-g1',
+    status: 'Graded' as const,
+    finalGrade: 92,
+  };
+
+  // Case 1: Ongoing activity with no student submission permits assessment
+  const case1 = determineAssessmentEligibility(openActivity, null, 'student');
+  assertEqual(case1.canStart, true, 'Ongoing activity with no submission must permit assessment');
+  assertEqual(case1.buttonTitle, 'Start Assessment', 'Button title is Start Assessment');
+  assertEqual(case1.buttonDisabled, false, 'Button is not disabled');
+
+  // Case 2: Closed activity blocks assessment regardless of student submission state
+  const case2 = determineAssessmentEligibility(closedActivity, null, 'student');
+  assertEqual(case2.canStart, false, 'Closed activity must block assessment');
+  assertEqual(case2.buttonTitle, 'Activity Closed', 'Button title is Activity Closed');
+  assertEqual(case2.buttonDisabled, true, 'Button is disabled');
+
+  // Case 3: Student with existing Pending Review submission cannot re-submit while under review
+  const case3 = determineAssessmentEligibility(openActivity, pendingSubmission, 'student');
+  assertEqual(case3.canStart, false, 'Pending Review submission prevents duplicate submission');
+  assertEqual(case3.buttonTitle, 'Already Submitted', 'Button title reflects Pending Review');
+  assertEqual(case3.buttonDisabled, true, 'Button is disabled');
+
+  // Case 4: Student with existing Graded submission cannot overwrite finalized grade
+  const case4 = determineAssessmentEligibility(openActivity, gradedSubmission, 'student');
+  assertEqual(case4.canStart, false, 'Graded submission cannot be overwritten');
+  assertEqual(case4.buttonTitle, 'Graded (Completed)', 'Button title reflects Graded');
+  assertEqual(case4.buttonDisabled, true, 'Button is disabled');
+
+  // Case 5: Teacher role viewing activity is in preview mode
+  const case5 = determineAssessmentEligibility(openActivity, null, 'teacher');
+  assertEqual(case5.canStart, false, 'Teachers cannot submit student assessments');
+  assertEqual(case5.buttonTitle, 'Teacher Preview', 'Button shows Teacher Preview');
+
+  // Case 6: Null activity
+  const case6 = determineAssessmentEligibility(null, null, 'student');
+  assertEqual(case6.canStart, false, 'Null activity cannot start');
+  assertEqual(case6.buttonTitle, 'Unavailable', 'Unavailable button');
+
+  console.log('✓ Test 12 passed: Activity availability vs student completion decoupling verified (DEF-04)');
+}
+
+// Test 13: Structured Target Storage & Backward Compatibility for All 5 Exercises (DEF-06 Verification)
+{
+  // 13.1 Pure target parsing across reasonable variations
+  assertEqual(parseTargetValue('Squat', '25 repetitions'), 25, 'Squat: Repetition target from text');
+  assertEqual(parseTargetValue('Push-up', '18 reps'), 18, 'Push-up: Repetition target from text');
+  assertEqual(parseTargetValue('Jumping Jack', '30 repetitions'), 30, 'Jumping Jack: Repetition target from text');
+  assertEqual(parseTargetValue('Lunges', '16 reps'), 16, 'Lunges: Repetition target from text');
+  assertEqual(parseTargetValue('Plank', 'Hold for 45 seconds'), 45, 'Plank: Duration target from text');
+  assertEqual(parseTargetValue('Plank', 'Hold 60s'), 60, 'Plank: Duration target with shorthand s');
+  assertEqual(parseTargetValue('Plank', 'Standard plank'), 30, 'Plank: Safe default fallback');
+  assertEqual(parseTargetValue('Squat', 'Invalid target string'), 15, 'Squat: Safe default fallback');
+
+  // 13.2 Repetition exercises (Squat, Push-up, Jumping Jack, Lunges) prefer target_reps
+  const repExercises = ['Squat', 'Push-up', 'Jumping Jack', 'Lunges'] as const;
+  for (const ex of repExercises) {
+    const row = {
+      id: `act-${ex}`,
+      exercise_type: ex,
+      section: 'BSIT 1A - PE 1',
+      target_description: '20 repetitions',
+      target_reps: 22,
+      target_duration_seconds: null,
+      status: 'Ongoing',
+    };
+    const mapped = mapActivityRowToModel(row, 'student', new Set(), new Map());
+    assertEqual(mapped.targetValue, 22, `${ex}: Explicit target_reps must map to targetValue`);
+  }
+
+  // 13.3 Duration exercise (Plank) prefers target_duration_seconds
+  const plankRow = {
+    id: 'act-plank-1',
+    exercise_type: 'Plank',
+    section: 'BSIT 1A - PE 1',
+    target_description: 'Hold for 45 seconds',
+    target_reps: null,
+    target_duration_seconds: 45,
+    status: 'Ongoing',
+  };
+  const mappedPlank = mapActivityRowToModel(plankRow, 'student', new Set(), new Map());
+  assertEqual(mappedPlank.targetValue, 45, 'Plank: Explicit target_duration_seconds must map to targetValue');
+
+  // 13.4 Contradictory target defense: Plank with extraneous target_reps ignores reps and prefers duration
+  const contradictoryPlank = {
+    id: 'act-plank-contra',
+    exercise_type: 'Plank',
+    section: 'BSIT 1A - PE 1',
+    target_description: 'Hold for 45 seconds',
+    target_reps: 20, // Erroneous rep count on a duration exercise
+    target_duration_seconds: 45,
+    status: 'Ongoing',
+  };
+  const mappedContra = mapActivityRowToModel(contradictoryPlank, 'student', new Set(), new Map());
+  assertEqual(mappedContra.targetValue, 45, 'Plank must strictly prefer duration target over rep target');
+
+  // 13.5 Legacy row where target columns are null (backward compatibility)
+  const legacyRow = {
+    id: 'act-leg-1',
+    exercise_type: 'Squat',
+    section: 'BSIT 1A - PE 1',
+    target_description: '30 repetitions',
+    target_reps: null,
+    target_duration_seconds: null,
+    status: 'Ongoing',
+  };
+  const mappedLegacy = mapActivityRowToModel(legacyRow, 'student', new Set(), new Map());
+  assertEqual(
+    mappedLegacy.targetValue,
+    30,
+    'Legacy row with null target columns must safely fallback to parsed target_description'
+  );
+  console.log('✓ Test 13 passed: Structured target columns and backward compatibility verified for all 5 exercises (DEF-06)');
+}
+
+console.log('ALL 13 PHASE 3 BACKEND, SECURITY & SYNC TESTS PASSED!');

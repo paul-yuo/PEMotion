@@ -9,13 +9,16 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
-import { Activity } from '../../types';
+import { Activity, Submission, UserRole } from '../../types';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
+import { determineAssessmentEligibility } from '../../services/backendMappers';
 
 interface ActivityDetailModalProps {
   visible: boolean;
   activity: Activity | null;
+  studentSubmission?: Submission | null;
+  userRole?: UserRole;
   onClose: () => void;
   onStartAssessment?: (activity: Activity) => void;
 }
@@ -23,10 +26,18 @@ interface ActivityDetailModalProps {
 export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
   visible,
   activity,
+  studentSubmission,
+  userRole = 'student',
   onClose,
   onStartAssessment,
 }) => {
   if (!activity) return null;
+
+  const eligibility = determineAssessmentEligibility(
+    activity,
+    studentSubmission,
+    userRole
+  );
 
   return (
     <Modal
@@ -40,7 +51,12 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
           {/* Header */}
           <View style={styles.header}>
             <View>
-              <Badge status={activity.status} />
+              <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginBottom: 4 }}>
+                <Badge status={activity.status} />
+                {studentSubmission ? (
+                  <Badge status={studentSubmission.status} />
+                ) : null}
+              </View>
               <Text style={styles.title}>{activity.title}</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -49,6 +65,16 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
           </View>
 
           <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
+            {/* Eligibility / Status Notice */}
+            {eligibility.statusNotice && !eligibility.canStart ? (
+              <View style={[styles.tipBox, { backgroundColor: COLORS.surfaceSecondary, borderColor: COLORS.border, marginBottom: SPACING.md }]}>
+                <Feather name="info" size={16} color={COLORS.primary} style={{ marginRight: 8 }} />
+                <Text style={[styles.tipText, { color: COLORS.textPrimary }]}>
+                  {eligibility.statusNotice}
+                </Text>
+              </View>
+            ) : null}
+
             {/* Meta Info Box */}
             <View style={styles.infoBox}>
               <View style={styles.infoRow}>
@@ -92,9 +118,9 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
               onPress={onClose}
               style={{ flex: 1, marginRight: SPACING.sm }}
             />
-            {activity.status !== 'Completed' ? (
+            {eligibility.canStart ? (
               <Button
-                title="Start Assessment"
+                title={eligibility.buttonTitle}
                 variant="secondary"
                 onPress={() => {
                   onClose();
@@ -102,7 +128,15 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
                 }}
                 style={{ flex: 1.5 }}
               />
-            ) : null}
+            ) : (
+              <Button
+                title={eligibility.buttonTitle}
+                variant="outline"
+                disabled
+                onPress={() => {}}
+                style={{ flex: 1.5, opacity: 0.6 }}
+              />
+            )}
           </View>
         </View>
       </View>

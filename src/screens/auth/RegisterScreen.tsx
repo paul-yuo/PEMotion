@@ -10,11 +10,12 @@ import {
   Alert,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { UserRole } from '../../types';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
 import { RoleToggle } from '../../components/common/RoleToggle';
+import { AnimatedWaveBackground } from '../../components/auth/AnimatedWaveBackground';
 
 interface RegisterScreenProps {
   isSupabaseConfigured?: boolean;
@@ -87,114 +88,136 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
+    <View style={styles.container}>
+      {/* Background Animated Green Waves */}
+      <AnimatedWaveBackground testID="register-animated-waves" />
+
+      <KeyboardAvoidingView
+        style={styles.keyboardContainer}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.brandHeader}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoBadgeText}>PEMotion</Text>
-          </View>
-          <Text style={styles.appTitle}>PE Activity & Assessment</Text>
-          <Text style={styles.appSubtitle}>
-            Your activities, progress and assessments. All in one place.
-          </Text>
-        </View>
-
-        {errorMsg ? (
-          <View style={styles.errorBanner}>
-            <Feather
-              name="alert-circle"
-              size={16}
-              color={COLORS.error}
-              style={{ marginRight: 8 }}
-            />
-            <Text style={styles.errorBannerText}>{errorMsg}</Text>
-          </View>
-        ) : null}
-
-        <RoleToggle
-          selectedRole={role}
-          onSelectRole={setRole}
-          labelPrefix="Register as"
-        />
-
-        {role === 'teacher' ? (
-          <View style={styles.roleNoticeBox}>
-            <Feather
-              name="shield"
-              size={14}
-              color={COLORS.info}
-              style={{ marginRight: 6, marginTop: 1 }}
-            />
-            <Text style={styles.roleNoticeText}>
-              Instructor privileges are restricted to emails pre-authorized in Supabase (`authorized_teacher_emails`). Unlisted emails register as Student until approved by an admin.
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* App Logo & Header */}
+          <View style={styles.brandHeader}>
+            <View style={styles.logoBadge}>
+              <Text style={styles.logoBadgeText}>PEMotion</Text>
+            </View>
+            <Text style={styles.appTitle}>PE Activity & Assessment</Text>
+            <Text style={styles.appSubtitle}>
+              Your activities, progress and assessments. All in one place.
             </Text>
           </View>
-        ) : null}
 
-        <Input
-          label="Full Name"
-          placeholder="Enter your full name"
-          value={fullName}
-          onChangeText={setFullName}
-          leftIcon="user"
-        />
+          {/* Form Card */}
+          <View style={styles.authCard}>
+            {errorMsg ? (
+              <View style={styles.errorBanner}>
+                <Feather
+                  name="alert-circle"
+                  size={16}
+                  color={COLORS.error}
+                  style={{ marginRight: 8 }}
+                />
+                <Text style={styles.errorBannerText}>{errorMsg}</Text>
+              </View>
+            ) : null}
 
-        <Input
-          label="Campus Email"
-          placeholder="Enter your campus email"
-          value={email}
-          onChangeText={setEmail}
-          leftIcon="mail"
-          autoCapitalize="none"
-          keyboardType="email-address"
-        />
+            <RoleToggle
+              selectedRole={role}
+              onSelectRole={setRole}
+              labelPrefix="Register as"
+            />
 
-        <Input
-          label="Password"
-          placeholder="At least 6 characters"
-          value={password}
-          onChangeText={setPassword}
-          leftIcon="lock"
-          isPassword
-        />
+            {role === 'teacher' ? (
+              <View style={styles.roleNoticeBox}>
+                <Feather
+                  name="shield"
+                  size={14}
+                  color={COLORS.info}
+                  style={{ marginRight: 6, marginTop: 1 }}
+                />
+                <Text style={styles.roleNoticeText}>
+                  Instructor privileges are restricted to emails pre-authorized in Supabase (`authorized_teacher_emails`). Unlisted emails register as Student until approved by an admin.
+                </Text>
+              </View>
+            ) : null}
 
-        <Input
-          label="Confirm Password"
-          placeholder="Re-enter your password"
-          value={confirmPassword}
-          onChangeText={setConfirmPassword}
-          leftIcon="lock"
-          isPassword
-        />
+            <Input
+              label="Full Name"
+              placeholder="Enter your full name"
+              value={fullName}
+              onChangeText={(text) => {
+                setFullName(text);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              leftIcon="user"
+            />
 
-        <Button
-          title="Register"
-          onPress={handleRegister}
-          loading={loading}
-          disabled={!isSupabaseConfigured}
-          style={styles.registerButton}
-        />
+            <Input
+              label="Campus Email"
+              placeholder="Enter your campus email"
+              value={email}
+              onChangeText={(text) => {
+                setEmail(text);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              leftIcon="mail"
+              autoCapitalize="none"
+              keyboardType="email-address"
+            />
 
-        <View style={styles.loginPrompt}>
-          <Text style={styles.promptText}>Already have an account? </Text>
-          <TouchableOpacity onPress={onNavigateLogin}>
-            <Text style={styles.loginLink}>Log In</Text>
-          </TouchableOpacity>
-        </View>
+            <Input
+              label="Password"
+              placeholder="At least 6 characters"
+              value={password}
+              onChangeText={(text) => {
+                setPassword(text);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              leftIcon="lock"
+              isPassword
+            />
 
-        <View style={styles.footerContainer}>
-          <Text style={styles.campusTitle}>CvSU-CCAT Campus</Text>
-          <Text style={styles.departmentSubtitle}>Physical Education</Text>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+            <Input
+              label="Confirm Password"
+              placeholder="Re-enter your password"
+              value={confirmPassword}
+              onChangeText={(text) => {
+                setConfirmPassword(text);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              leftIcon="lock"
+              isPassword
+            />
+
+            <Button
+              title="Register"
+              onPress={handleRegister}
+              loading={loading}
+              disabled={!isSupabaseConfigured}
+              style={styles.registerButton}
+            />
+
+            <View style={styles.loginPrompt}>
+              <Text style={styles.promptText}>Already have an account? </Text>
+              <TouchableOpacity onPress={onNavigateLogin}>
+                <Text style={styles.loginLink}>Log In</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Campus Affiliation Footer */}
+          <View style={styles.footerContainer}>
+            <Text style={styles.campusTitle}>CvSU-CCAT Campus</Text>
+            <Text style={styles.departmentSubtitle}>Physical Education</Text>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 };
 
@@ -203,44 +226,57 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  keyboardContainer: {
+    flex: 1,
+  },
   scrollContent: {
     flexGrow: 1,
-    paddingHorizontal: SPACING.xl,
-    paddingTop: 48,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 36,
     paddingBottom: SPACING.xl,
     justifyContent: 'center',
   },
   brandHeader: {
     alignItems: 'center',
-    marginBottom: SPACING.lg,
-  },
-  logoBadge: {
-    backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
     marginBottom: SPACING.md,
   },
+  logoBadge: {
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    borderRadius: RADIUS.full,
+    borderWidth: 1.5,
+    borderColor: COLORS.border,
+    marginBottom: SPACING.sm,
+    ...SHADOWS.card,
+  },
   logoBadgeText: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '800',
-    color: COLORS.primaryDark,
-    letterSpacing: 0.5,
+    color: COLORS.primary,
+    letterSpacing: 0.8,
   },
   appTitle: {
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: '700',
     color: COLORS.textPrimary,
-    marginBottom: 6,
+    marginBottom: 4,
     textAlign: 'center',
   },
   appSubtitle: {
     fontSize: 13,
     color: COLORS.textSecondary,
     textAlign: 'center',
-    maxWidth: 260,
+    maxWidth: 270,
+  },
+  authCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.xl,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    ...SHADOWS.card,
+    marginVertical: SPACING.sm,
   },
   errorBanner: {
     flexDirection: 'row',
@@ -268,19 +304,21 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.md,
   },
   roleNoticeText: {
-    fontSize: 11,
+    fontSize: 12,
     color: COLORS.info,
-    flex: 1,
     lineHeight: 16,
+    flex: 1,
+    fontWeight: '500',
   },
   registerButton: {
     width: '100%',
-    marginVertical: SPACING.lg,
+    marginTop: SPACING.sm,
+    marginBottom: SPACING.md,
   },
   loginPrompt: {
     flexDirection: 'row',
     justifyContent: 'center',
-    marginBottom: SPACING.xl,
+    paddingTop: SPACING.xs,
   },
   promptText: {
     fontSize: 13,

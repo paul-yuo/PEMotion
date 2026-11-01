@@ -40,8 +40,12 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
   onOpenNotifications,
 }) => {
   const assignedCount = activities.length;
-  const completedCount = activities.filter((a) => a.status === 'Completed').length;
-  const pendingCount = activities.filter((a) => a.status === 'Pending').length;
+  const completedCount = activities.filter(
+    (a) => a.isCompletedByStudent || a.status === 'Completed'
+  ).length;
+  const pendingCount = activities.filter(
+    (a) => !a.isCompletedByStudent && a.status !== 'Closed'
+  ).length;
 
   return (
     <View style={styles.container}>
@@ -146,7 +150,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
                 <View style={styles.activityLeft}>
                   <View style={styles.titleRow}>
                     <Text style={styles.activityTitle}>{activity.title}</Text>
-                    <Badge status={activity.status} />
+                    <Badge status={activity.isCompletedByStudent ? 'Completed' : activity.status} />
                   </View>
                   <Text style={styles.activityMeta}>
                     {activity.targetDescription}
@@ -352,13 +356,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderRadius: RADIUS.sm,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primarySoft,
   },
   viewButtonText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   offlineBanner: {
     flexDirection: 'row',

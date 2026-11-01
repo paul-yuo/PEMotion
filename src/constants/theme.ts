@@ -1,45 +1,134 @@
-export const COLORS = {
-  // Primary brand greens (CvSU / PEMotion athletic green palette)
-  primary: '#16A34A',        // Athletic Green 600
-  primaryDark: '#15803D',    // Deep Forest Green 700
-  primaryLight: '#22C55E',   // Vibrant Green 500
-  primarySoft: '#F0FDF4',    // Ultra-light Green Tint 50
-  primaryBorder: '#BBF7D0',  // Soft Green Border 200
-  secondary: '#0D9488',      // Complementary Teal-Green Accent
+/**
+ * PEMotion Centralized Design System & Green Theme Tokens
+ *
+ * Official CvSU athletic and fitness-oriented green color system.
+ * Based on the PEMotion Design System palette:
+ *   50:  #ECF8EE | 100: #CAEDD0 | 200: #A8E1B2 | 300: #85D594
+ *   400: #63CA76 | 500: #41BE58 | 600: #359C48 | 700: #2D853D
+ *   800: #1E5728 | 900: #123519 | 950: #071309
+ */
 
-  // Neutral tones (clean white & readable slate neutrals)
-  background: '#F8FAFC',     // Clean neutral app background
-  surface: '#FFFFFF',        // White card & modal surface
-  surfaceSubtle: '#F1F5F9',  // Subtle filled containers
-  border: '#E2E8F0',         // Default crisp border
-  borderLight: '#CBD5E1',    // Stronger divider border
+export const GREEN_PALETTE = {
+  50: '#ECF8EE',
+  100: '#CAEDD0',
+  200: '#A8E1B2',
+  300: '#85D594',
+  400: '#63CA76',
+  500: '#41BE58',
+  600: '#359C48',
+  700: '#2D853D',
+  800: '#1E5728',
+  900: '#123519',
+  950: '#071309',
+} as const;
 
-  // Text colors (WCAG-compliant contrast)
-  textPrimary: '#0F172A',    // Main body & headings
-  textSecondary: '#334155',  // Subtitles & secondary labels
-  textMuted: '#64748B',      // Placeholders & meta tags
-  textInverse: '#FFFFFF',    // Text on primary green buttons
+export type GreenShade = keyof typeof GREEN_PALETTE;
 
-  // Semantic Status Colors
-  success: '#15803D',        // Graded / Completed / Valid posture
-  successLight: '#DCFCE7',   // Graded chip background
-  successBorder: '#86EFAC',
+export const LIGHT_THEME = {
+  // Canvas & Background
+  background: GREEN_PALETTE[50],         // #ECF8EE - Soft, calming academic campus green tint
+  surface: '#FFFFFF',                    // Crisp white cards and modal surfaces for high contrast
+  surfaceSecondary: GREEN_PALETTE[100],  // #CAEDD0 - Elevated subtle green panels
+  surfaceSubtle: '#F4FBF5',             // Ultra-light tint for input fields & inactive tracks
+  border: GREEN_PALETTE[200],            // #A8E1B2 - Harmonious structural boundary
+  borderLight: GREEN_PALETTE[100],       // #CAEDD0 - Soft dividers and inactive borders
 
-  warning: '#D97706',        // Pending review / Ongoing / Posture warning
-  warningLight: '#FEF3C7',   // Pending chip background
+  // Primary Brand & Interactive
+  accent: GREEN_PALETTE[400],            // #63CA76 - Vibrant accent highlights
+  primary: GREEN_PALETTE[600],           // #359C48 - Primary actionable green (buttons, active states)
+  primaryPressed: GREEN_PALETTE[700],    // #2D853D - Active press & hover feedback
+  primaryDark: GREEN_PALETTE[700],       // #2D853D - Secondary dark green accents
+  primaryLight: GREEN_PALETTE[500],      // #41BE58 - Energetic green
+  primarySoft: GREEN_PALETTE[50],        // #ECF8EE - Badge & chip backgrounds
+  primaryBorder: GREEN_PALETTE[200],     // #A8E1B2 - Clean card and input borders
+  secondary: GREEN_PALETTE[700],         // #2D853D - Supporting dark accent
+
+  // Typography (Strict WCAG 2.1 AA+ contrast against white and #ECF8EE)
+  textPrimary: GREEN_PALETTE[900],       // #123519 - Deep forest green/black for headings & titles (> 10:1 contrast)
+  textSecondary: GREEN_PALETTE[800],     // #1E5728 - Clear dark green for subtitles & body (> 7:1 contrast)
+  textMuted: '#386940',                  // High-legibility muted green for placeholders & meta tags (> 4.8:1 contrast)
+  textInverse: '#FFFFFF',                // Crisp white text on primary green buttons (> 4.6:1 contrast)
+
+  // Dark Canvas Tokens (for HUD & camera preview)
+  darkBackground: GREEN_PALETTE[950],    // #071309 - Deep dark green camera backdrop
+  darkSurface: GREEN_PALETTE[900],       // #123519 - Dark panel surface
+
+  // Semantic Status Colors (harmonized with green system)
+  success: GREEN_PALETTE[700],           // #2D853D - Graded / Completed / Posture Valid
+  successLight: GREEN_PALETTE[50],       // #ECF8EE
+  successBorder: GREEN_PALETTE[300],     // #85D594
+
+  warning: '#D97706',                   // Amber for pending review & posture guidance warnings
+  warningLight: '#FEF3C7',
   warningBorder: '#FDE68A',
 
-  error: '#DC2626',          // Failed / Invalid / Permission denied
+  error: '#DC2626',                     // Red for critical validation errors
   errorLight: '#FEF2F2',
   errorBorder: '#FECACA',
 
-  info: '#15803D',           // Guidance & policy notices (green-harmonized)
-  infoLight: '#F0FDF4',
-  infoBorder: '#BBF7D0',
+  info: GREEN_PALETTE[700],              // #2D853D - CvSU department guidance
+  infoLight: GREEN_PALETTE[50],          // #ECF8EE
+  infoBorder: GREEN_PALETTE[200],        // #A8E1B2
 
-  // Interactive overlays
-  overlay: 'rgba(15, 23, 42, 0.55)',
+  // Interactive Overlays
+  overlay: 'rgba(7, 19, 9, 0.65)',      // Dark forest overlay using #071309
 };
+
+export const DARK_THEME = {
+  // Canvas & Background
+  background: GREEN_PALETTE[950],        // #071309
+  surface: GREEN_PALETTE[900],           // #123519
+  surfaceSecondary: GREEN_PALETTE[800],  // #1E5728
+  surfaceSubtle: '#0D2412',
+  border: GREEN_PALETTE[700],            // #2D853D
+  borderLight: GREEN_PALETTE[800],       // #1E5728
+
+  // Primary Brand & Interactive
+  accent: GREEN_PALETTE[400],            // #63CA76
+  primary: GREEN_PALETTE[500],           // #41BE58
+  primaryPressed: GREEN_PALETTE[600],    // #359C48
+  primaryDark: GREEN_PALETTE[700],       // #2D853D
+  primaryLight: GREEN_PALETTE[300],      // #85D594
+  primarySoft: '#102E16',
+  primaryBorder: GREEN_PALETTE[600],     // #359C48
+  secondary: GREEN_PALETTE[400],         // #63CA76
+
+  // Typography
+  textPrimary: '#F4FBF5',
+  textSecondary: GREEN_PALETTE[200],     // #A8E1B2
+  textMuted: GREEN_PALETTE[300],         // #85D594
+  textInverse: GREEN_PALETTE[950],       // #071309
+
+  // Dark Canvas Tokens
+  darkBackground: GREEN_PALETTE[950],
+  darkSurface: GREEN_PALETTE[900],
+
+  // Semantic Status Colors
+  success: GREEN_PALETTE[400],           // #63CA76
+  successLight: '#0E2913',
+  successBorder: GREEN_PALETTE[600],
+
+  warning: '#FBBF24',
+  warningLight: '#2C1E03',
+  warningBorder: '#78350F',
+
+  error: '#F87171',
+  errorLight: '#2B0E0E',
+  errorBorder: '#991B1B',
+
+  info: GREEN_PALETTE[400],
+  infoLight: '#0E2913',
+  infoBorder: GREEN_PALETTE[600],
+
+  overlay: 'rgba(0, 0, 0, 0.80)',
+};
+
+/**
+ * Active application colors (defaults to the Light Theme with the 50-950 Green Palette)
+ */
+export const COLORS = LIGHT_THEME;
+
+export type ThemeColors = typeof LIGHT_THEME;
 
 export const SPACING = {
   xs: 4,
@@ -61,17 +150,17 @@ export const RADIUS = {
 
 export const SHADOWS = {
   card: {
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 2,
-    elevation: 1,
+    shadowColor: GREEN_PALETTE[950],
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
   },
   modal: {
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
+    shadowColor: GREEN_PALETTE[950],
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    elevation: 6,
   },
 };

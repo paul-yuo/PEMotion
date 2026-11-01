@@ -18,6 +18,95 @@ export interface SupabaseConfigStatus {
   errorMessage: string | null;
 }
 
+export interface ParsedRecoveryParams {
+  type: 'pkce' | 'token' | null;
+  code?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  isRecovery: boolean;
+  error?: string;
+  errorCode?: string;
+  errorDescription?: string;
+}
+
+/**
+ * Extracts authentication recovery parameters from incoming deep-link URLs.
+ * Supports both modern PKCE authorization codes (?code=...) and token hashes (#access_token=...).
+ * Also extracts error responses from Supabase (e.g. expired or invalid reset links).
+ */
+export function parseRecoveryUrl(url: string): ParsedRecoveryParams {
+  if (!url) return { type: null, isRecovery: false };
+
+  const queryIdx = url.indexOf('?');
+  const hashIdx = url.indexOf('#');
+
+  const queryPart =
+    queryIdx !== -1
+      ? hashIdx !== -1
+        ? url.substring(queryIdx + 1, hashIdx)
+        : url.substring(queryIdx + 1)
+      : '';
+  const hashPart = hashIdx !== -1 ? url.substring(hashIdx + 1) : '';
+
+  const parseParams = (str: string) => {
+    const params: Record<string, string> = {};
+    str.split('&').forEach((pair) => {
+      const [k, v] = pair.split('=');
+      if (k && v) {
+        try {
+          params[decodeURIComponent(k)] = decodeURIComponent(v.replace(/\+/g, ' '));
+        } catch {
+          params[k] = v;
+        }
+      }
+    });
+    return params;
+  };
+
+  const queryParams = parseParams(queryPart);
+  const hashParams = parseParams(hashPart);
+
+  const error = queryParams['error'] || hashParams['error'];
+  const errorCode = queryParams['error_code'] || hashParams['error_code'];
+  const errorDescription =
+    queryParams['error_description'] || hashParams['error_description'];
+
+  const isRecovery =
+    url.includes('reset-password') ||
+    queryParams['type'] === 'recovery' ||
+    hashParams['type'] === 'recovery' ||
+    Boolean(error && (url.includes('reset') || queryParams['type'] === 'recovery'));
+
+  if (error || errorDescription) {
+    return {
+      type: null,
+      isRecovery,
+      error,
+      errorCode,
+      errorDescription,
+    };
+  }
+
+  if (queryParams['code']) {
+    return {
+      type: 'pkce',
+      code: queryParams['code'],
+      isRecovery,
+    };
+  }
+
+  if (hashParams['access_token'] && hashParams['refresh_token']) {
+    return {
+      type: 'token',
+      accessToken: hashParams['access_token'],
+      refreshToken: hashParams['refresh_token'],
+      isRecovery,
+    };
+  }
+
+  return { type: null, isRecovery };
+}
+
 /**
  * Pure validation helper for Supabase environment variables.
  * Never falls back to hardcoded keys or mock authentication.
@@ -192,6 +281,115 @@ export function generateClientUuid(): string {
   });
 }
 
+export function parseTargetValue(
+  exerciseType: ExerciseType,
+  targetDescription: string
+): number {
+  if (typeof targetDescription !== 'string') {
+    return exerciseType === 'Plank' ? 30 : 15;
+  }
+  const match = targetDescription.match(/(\d+)/);
+  if (match) {
+    const parsed = parseInt(match[1], 10);
+    if (exerciseType === 'Plank') {
+      if (parsed >= 5 && parsed <= 600) return parsed;
+    } else {
+      if (parsed >= 1 && parsed <= 300) return parsed;
+    }
+  }
+  return exerciseType === 'Plank' ? 30 : 15;
+}
+
+export interface AssessmentEligibility {
+  canStart: boolean;
+  reason:
+    | 'available'
+    | 'activity_closed'
+    | 'already_graded'
+    | 'pending_review'
+    | 'teacher_preview'
+    | 'not_found';
+  buttonTitle: string;
+  buttonDisabled: boolean;
+  statusNotice?: string;
+}
+
+/**
+ * Pure business rule evaluator decoupling canonical activity availability from student completion state:
+ *  1. Ongoing activity + no submission -> permits assessment.
+ *  2. Closed activity -> blocks assessment regardless of student state.
+ *  3. Student submission exists + Graded -> blocks assessment (immutable grade).
+ *  4. Student submission exists + Pending Review -> blocks resubmission while under review.
+ *  5. Teacher role -> preview only (teachers do not take student assessments).
+ */
+export function determineAssessmentEligibility(
+  activity: Activity | null,
+  studentSubmission?: Submission | null,
+  userRole: UserRole = 'student'
+): AssessmentEligibility {
+  if (!activity) {
+    return {
+      canStart: false,
+      reason: 'not_found',
+      buttonTitle: 'Unavailable',
+      buttonDisabled: true,
+      statusNotice: 'Activity not found.',
+    };
+  }
+
+  if (userRole === 'teacher') {
+    return {
+      canStart: false,
+      reason: 'teacher_preview',
+      buttonTitle: 'Teacher Preview',
+      buttonDisabled: true,
+      statusNotice: 'Teachers can view activity details but cannot submit student assessments.',
+    };
+  }
+
+  // 1. Canonical activity status check: Closed activities block all submissions
+  if (activity.status === 'Closed') {
+    return {
+      canStart: false,
+      reason: 'activity_closed',
+      buttonTitle: 'Activity Closed',
+      buttonDisabled: true,
+      statusNotice: 'This activity has been closed by your instructor and is no longer accepting submissions.',
+    };
+  }
+
+  // 2. Student submission state check (decoupled from activity availability)
+  if (studentSubmission) {
+    if (studentSubmission.status === 'Graded') {
+      return {
+        canStart: false,
+        reason: 'already_graded',
+        buttonTitle: 'Graded (Completed)',
+        buttonDisabled: true,
+        statusNotice: `Your submission has been graded (${studentSubmission.finalGrade ?? studentSubmission.preliminaryScore}%). Graded submissions cannot be overwritten.`,
+      };
+    }
+
+    if (studentSubmission.status === 'Pending Review') {
+      return {
+        canStart: false,
+        reason: 'pending_review',
+        buttonTitle: 'Already Submitted',
+        buttonDisabled: true,
+        statusNotice: 'Your assessment is currently pending instructor review.',
+      };
+    }
+  }
+
+  // 3. Ongoing activity with no submission permits assessment
+  return {
+    canStart: true,
+    reason: 'available',
+    buttonTitle: 'Start Assessment',
+    buttonDisabled: false,
+  };
+}
+
 export function mapActivityRowToModel(
   row: Record<string, unknown>,
   role: 'student' | 'teacher',
@@ -200,33 +398,53 @@ export function mapActivityRowToModel(
 ): Activity {
   const id = String(row.id);
   const rawStatus = String(row.status || 'Ongoing');
-  let status: Activity['status'];
+  const isCompletedByStudent = studentCompletedActivityIds.has(id);
 
-  if (role === 'student') {
-    if (studentCompletedActivityIds.has(id)) {
-      status = 'Completed';
-    } else if (rawStatus === 'Closed') {
-      status = 'Closed';
-    } else {
-      status = 'Pending';
-    }
-  } else {
-    status = rawStatus === 'Closed' ? 'Closed' : 'Ongoing';
-  }
+  // Canonical activity status represents whether the assignment is active or closed in the database
+  const status: Activity['status'] =
+    rawStatus === 'Closed' ? 'Closed' : rawStatus === 'Pending' ? 'Pending' : 'Ongoing';
 
   const exerciseType =
     (row.exercise_type as ExerciseType) ||
     (row.title as ExerciseType) ||
     'Squat';
 
+  const targetDescription = String(row.target_description || '20 repetitions');
+  const rawReps =
+    row.target_reps !== null && row.target_reps !== undefined
+      ? Number(row.target_reps)
+      : null;
+  const rawDuration =
+    row.target_duration_seconds !== null &&
+    row.target_duration_seconds !== undefined
+      ? Number(row.target_duration_seconds)
+      : null;
+
+  // Repetition exercises (Squat, Push-up, Jumping Jack, Lunges) prefer rawReps;
+  // Duration exercises (Plank) prefer rawDuration. Avoids contradictory cross-assignment targets.
+  let targetValue: number;
+  if (exerciseType === 'Plank') {
+    targetValue =
+      rawDuration !== null && rawDuration > 0
+        ? rawDuration
+        : parseTargetValue(exerciseType, targetDescription);
+  } else {
+    targetValue =
+      rawReps !== null && rawReps > 0
+        ? rawReps
+        : parseTargetValue(exerciseType, targetDescription);
+  }
+
   return {
     id,
     title: exerciseType,
     exerciseType,
     section: String(row.section || 'BSIT 1A - PE 1'),
-    targetDescription: String(row.target_description || '20 repetitions'),
+    targetDescription,
+    targetValue,
     dueDate: String(row.due_date || '25 Oct 2026'),
     status,
+    isCompletedByStudent,
     submittedCount: submissionCountByActivityId.get(id) ?? 0,
     totalStudents: Number(row.total_students || 30),
     instructions: String(

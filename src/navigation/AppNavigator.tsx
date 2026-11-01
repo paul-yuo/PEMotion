@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Alert,
   ActivityIndicator,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -21,11 +22,13 @@ import {
   AuthService,
   toStudentProfileView,
   toTeacherProfileView,
+  parseRecoveryUrl,
 } from '../services/authService';
 import { CloudAssessmentRepository } from '../services/cloudAssessmentRepository';
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
 import { ForgotPasswordScreen } from '../screens/auth/ForgotPasswordScreen';
+import { ResetPasswordScreen } from '../screens/auth/ResetPasswordScreen';
 import { StudentDashboardScreen } from '../screens/student/StudentDashboardScreen';
 import { StudentActivitiesScreen } from '../screens/student/StudentActivitiesScreen';
 import { StudentResultsScreen } from '../screens/student/StudentResultsScreen';
@@ -40,7 +43,7 @@ import { CreateActivityModal } from '../components/modals/CreateActivityModal';
 import { ReviewSubmissionModal } from '../components/modals/ReviewSubmissionModal';
 import { CameraAssessmentPreviewModal } from '../components/modals/CameraAssessmentPreviewModal';
 
-type AuthScreenType = 'login' | 'register' | 'forgot_password';
+type AuthScreenType = 'login' | 'register' | 'forgot_password' | 'reset_password';
 
 function isNetworkFailure(err: unknown): boolean {
   const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
@@ -61,6 +64,7 @@ export const AppNavigator: React.FC = () => {
   const [authScreen, setAuthScreen] = useState<AuthScreenType>('login');
   const [loginRolePreference, setLoginRolePreference] =
     useState<UserRole>('student');
+  const [isRecoveryFlow, setIsRecoveryFlow] = useState(false);
 
   // Tab State
   const [studentTab, setStudentTab] = useState('home');
@@ -173,9 +177,64 @@ export const AppNavigator: React.FC = () => {
       }
     });
 
+    // Deep-link recovery listener for mobile password reset links
+    const handleDeepLink = async (urlEvent: { url: string } | null) => {
+      const url = urlEvent?.url;
+      if (!url) return;
+      const parsed = parseRecoveryUrl(url);
+
+      if (parsed.error || parsed.errorDescription) {
+        Alert.alert(
+          'Password Recovery Error',
+          parsed.errorDescription ||
+            parsed.error ||
+            'The password recovery link is invalid or has expired. Please request a new link.'
+        );
+        return;
+      }
+
+      if (parsed.isRecovery) {
+        if (parsed.code || (parsed.accessToken && parsed.refreshToken)) {
+          setIsRestoringSession(true);
+          try {
+            const ok = await AuthService.establishRecoverySession(parsed);
+            if (ok && mounted) {
+              setIsRecoveryFlow(true);
+              setAuthScreen('reset_password');
+            }
+          } catch (err) {
+            Alert.alert(
+              'Password Recovery Error',
+              err instanceof Error
+                ? err.message
+                : 'Unable to restore password recovery session. The link may have expired.'
+            );
+          } finally {
+            if (mounted) {
+              setIsRestoringSession(false);
+            }
+          }
+        } else {
+          Alert.alert(
+            'Incomplete Recovery Link',
+            'The password recovery link does not contain valid security tokens. Please request a new password reset.'
+          );
+        }
+      }
+    };
+
+    Linking.getInitialURL().then((initialUrl) => {
+      if (initialUrl && mounted) {
+        handleDeepLink({ url: initialUrl });
+      }
+    });
+
+    const linkingSub = Linking.addEventListener('url', handleDeepLink);
+
     return () => {
       mounted = false;
       unsubscribe();
+      linkingSub.remove();
     };
   }, [syncWorkspaceWithCloud]);
 
@@ -236,6 +295,29 @@ export const AppNavigator: React.FC = () => {
 
   const handleForgotPasswordSubmit = async (email: string) => {
     await AuthService.sendPasswordResetEmail(email);
+  };
+
+  const handleUpdateRecoveryPassword = async (newPassword: string) => {
+    await AuthService.updatePassword(newPassword);
+    setIsRecoveryFlow(false);
+    try {
+      await AuthService.signOut();
+    } catch {}
+    setAuthenticatedProfile(null);
+    setAuthScreen('login');
+    Alert.alert(
+      'Password Updated',
+      'Your password has been changed successfully. Please sign in with your new credentials.'
+    );
+  };
+
+  const handleCancelRecovery = async () => {
+    setIsRecoveryFlow(false);
+    try {
+      await AuthService.signOut();
+    } catch {}
+    setAuthenticatedProfile(null);
+    setAuthScreen('login');
   };
 
   const handleLogout = async () => {
@@ -544,6 +626,18 @@ export const AppNavigator: React.FC = () => {
   // Render Authentication Flow
   const supabaseConfig = checkSupabaseConfig();
 
+  if (isRecoveryFlow || authScreen === 'reset_password') {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar style="dark" />
+        <ResetPasswordScreen
+          onUpdatePassword={handleUpdateRecoveryPassword}
+          onCancel={handleCancelRecovery}
+        />
+      </SafeAreaView>
+    );
+  }
+
   if (!authenticatedProfile) {
     if (authScreen === 'register') {
       return (
@@ -714,6 +808,12 @@ export const AppNavigator: React.FC = () => {
       <ActivityDetailModal
         visible={!!selectedActivity}
         activity={selectedActivity}
+        studentSubmission={
+          selectedActivity
+            ? submissions.find((s) => s.activityId === selectedActivity.id) || null
+            : null
+        }
+        userRole={authenticatedProfile?.role}
         onClose={() => setSelectedActivity(null)}
         onStartAssessment={handleStartAssessment}
       />

@@ -251,13 +251,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: RADIUS.sm,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primarySoft,
   },
   actionBtnText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   emptyContainer: {
     alignItems: 'center',
