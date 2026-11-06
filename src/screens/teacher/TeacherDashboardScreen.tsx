@@ -119,7 +119,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
               ) : (
                 <>
                   <Feather name="refresh-cw" size={12} color={colors.primary} />
-                  <Text style={[styles.refreshBtnText, { color: colors.primaryDark }]}>Sync</Text>
+                  <Text style={[styles.refreshBtnText, { color: colors.primaryDark }]}>Refresh</Text>
                 </>
               )}
             </TouchableOpacity>

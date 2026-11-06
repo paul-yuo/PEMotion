@@ -64,7 +64,7 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
             onPress={onRefresh}
           >
             <Feather name="refresh-cw" size={14} color={colors.primary} />
-            <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Sync</Text>
+            <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
           </TouchableOpacity>
         ) : null}
       </View>
