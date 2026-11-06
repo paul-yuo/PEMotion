@@ -14,6 +14,7 @@ import {
   formatAvatarStoragePath,
   buildAvatarPublicUrl,
   resolveDisplayAvatar,
+  base64ToUint8Array,
 } from '../avatarUtils.ts';
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
@@ -211,6 +212,17 @@ assertEqual(inMemoryCache.get(key), testUrl, 'Cache must store avatar URL');
 // Simulate removing avatar
 inMemoryCache.delete(key);
 assertEqual(inMemoryCache.get(key), undefined, 'Cache must be cleared on removeAvatar');
-console.log('✓ Test 7 passed: Local cache store lifecycle (set, get, remove) verified');
+// =========================================================================
+// TEST 8: Base64 to Uint8Array Binary Buffer Conversion (Android Fix)
+// =========================================================================
+const sampleBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const bytes = base64ToUint8Array(sampleBase64);
+assertOk(bytes instanceof Uint8Array, 'Result must be a Uint8Array');
+assertEqual(bytes.length > 0, true, 'Binary buffer must contain decoded bytes');
 
-console.log('\nALL 7 PROFILE PICTURE & AVATAR SERVICE TESTS PASSED SUCCESSFULLY!\n');
+const withPrefix = 'data:image/png;base64,' + sampleBase64;
+const bytesFromDataUrl = base64ToUint8Array(withPrefix);
+assertEqual(bytesFromDataUrl.length, bytes.length, 'Data URL prefix must be stripped cleanly');
+console.log('✓ Test 8 passed: In-memory Base64 to Uint8Array binary conversion verified');
+
+console.log('\nALL 8 PROFILE PICTURE & AVATAR SERVICE TESTS PASSED SUCCESSFULLY!\n');

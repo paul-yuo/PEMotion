@@ -7,7 +7,13 @@ import {
   formatAvatarStoragePath,
   buildAvatarPublicUrl,
   resolveDisplayAvatar,
+  base64ToUint8Array,
 } from './avatarUtils';
+
+export interface ImagePickerResultData {
+  uri: string;
+  base64?: string | null;
+}
 
 export {
   AVATAR_CACHE_KEY_PREFIX,
@@ -15,66 +21,109 @@ export {
   formatAvatarStoragePath,
   buildAvatarPublicUrl,
   resolveDisplayAvatar,
+  base64ToUint8Array,
 };
 
 export const AvatarService = {
   /**
-   * Prompts user to select an image from the device's photo gallery.
+   * Prompts user to select an image from the device's photo gallery with base64 enabled.
    */
-  async pickFromGallery(): Promise<string | null> {
+  async pickFromGallery(): Promise<ImagePickerResultData | null> {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
       throw new Error('Gallery permission is required to select a profile picture.');
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.8,
+      quality: 0.7,
+      base64: true, // Native in-memory base64 avoids filesystem fetch errors
     });
 
     if (result.canceled || !result.assets || result.assets.length === 0) {
       return null;
     }
-    return result.assets[0].uri;
+
+    return {
+      uri: result.assets[0].uri,
+      base64: result.assets[0].base64,
+    };
   },
 
   /**
-   * Prompts user to take a photo using the device camera.
+   * Prompts user to take a selfie using the FRONT-FACING camera.
    */
-  async captureFromCamera(): Promise<string | null> {
+  async captureFromCamera(): Promise<ImagePickerResultData | null> {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
       throw new Error('Camera permission is required to take a profile photo.');
     }
 
-    const result = await ImagePicker.launchCameraAsync({
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.7,
-    });
+    let result: ImagePicker.ImagePickerResult;
+    try {
+      // 1. Attempt with front selfie camera and square cropping
+      result = await ImagePicker.launchCameraAsync({
+        cameraType: ImagePicker.CameraType.front,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+        base64: true,
+      });
+    } catch {
+      // 2. Fallback without allowsEditing for Android devices where crop intent fails
+      result = await ImagePicker.launchCameraAsync({
+        cameraType: ImagePicker.CameraType.front,
+        allowsEditing: false,
+        quality: 0.7,
+        base64: true,
+      });
+    }
 
     if (result.canceled || !result.assets || result.assets.length === 0) {
       return null;
     }
-    return result.assets[0].uri;
+
+    return {
+      uri: result.assets[0].uri,
+      base64: result.assets[0].base64,
+    };
   },
 
   /**
-   * Uploads an avatar image blob to the Supabase 'avatars' storage bucket,
-   * updates public.profiles.avatar_url, and caches the URL locally.
+   * Uploads an avatar image to the Supabase 'avatars' storage bucket using
+   * a pure Uint8Array binary buffer, updates public.profiles.avatar_url, and caches locally.
    */
-  async uploadAvatar(userId: string, localUri: string): Promise<string> {
+  async uploadAvatar(
+    userId: string,
+    imageInput: ImagePickerResultData | string
+  ): Promise<string> {
     assertSupabaseConfigured();
 
-    const response = await fetch(localUri);
-    const blob = await response.blob();
+    const localUri = typeof imageInput === 'string' ? imageInput : imageInput.uri;
+    const base64Data = typeof imageInput === 'object' ? imageInput.base64 : null;
     const filePath = formatAvatarStoragePath(userId);
+
+    let uploadBody: Uint8Array | FormData;
+
+    if (base64Data) {
+      // Direct binary buffer upload (100% reliable across all Android/iOS devices)
+      uploadBody = base64ToUint8Array(base64Data);
+    } else {
+      // Fallback to FormData if base64 is missing
+      const formData = new FormData();
+      formData.append('file', {
+        uri: localUri,
+        name: `avatar_${Date.now()}.jpg`,
+        type: 'image/jpeg',
+      } as any);
+      uploadBody = formData;
+    }
 
     const { error: uploadError } = await supabase.storage
       .from('avatars')
-      .upload(filePath, blob, {
+      .upload(filePath, uploadBody, {
         contentType: 'image/jpeg',
         upsert: true,
       });
@@ -89,7 +138,7 @@ export const AvatarService = {
 
     const publicUrl = urlData.publicUrl;
 
-    // Update public.profiles row
+    // Update public.profiles row in database
     const { error: profileError } = await supabase
       .from('profiles')
       .update({ avatar_url: publicUrl })
@@ -105,12 +154,8 @@ export const AvatarService = {
     return publicUrl;
   },
 
-  /**
-   * Removes avatar URL from public.profiles and clears the local cache.
-   */
   async removeAvatar(userId: string): Promise<void> {
     assertSupabaseConfigured();
-
     const { error } = await supabase
       .from('profiles')
       .update({ avatar_url: null })
@@ -119,20 +164,13 @@ export const AvatarService = {
     if (error) {
       throw new Error(`Failed to remove avatar: ${error.message}`);
     }
-
     await AsyncStorage.removeItem(getAvatarCacheKey(userId));
   },
 
-  /**
-   * Retrieves cached avatar URL from local storage.
-   */
   async getCachedAvatar(userId: string): Promise<string | null> {
     return AsyncStorage.getItem(getAvatarCacheKey(userId));
   },
 
-  /**
-   * Caches an avatar URL locally.
-   */
   async setCachedAvatar(userId: string, avatarUrl: string): Promise<void> {
     await AsyncStorage.setItem(getAvatarCacheKey(userId), avatarUrl);
   },

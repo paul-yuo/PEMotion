@@ -36,13 +36,13 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
 
   const handleTakePhoto = async () => {
     try {
-      const localUri = await AvatarService.captureFromCamera();
-      if (!localUri) return;
+      const imageResult = await AvatarService.captureFromCamera();
+      if (!imageResult) return;
       setIsUploadingAvatar(true);
       if (adminProfile.id) {
-        const publicUrl = await AvatarService.uploadAvatar(adminProfile.id, localUri);
+        const publicUrl = await AvatarService.uploadAvatar(adminProfile.id, imageResult);
         onUpdateAvatar?.(publicUrl);
-        Alert.alert('Profile Photo Updated', 'Your new photo has been saved to your administrator profile.');
+        Alert.alert('Profile Photo Updated', 'Your new selfie has been saved.');
       }
     } catch (err) {
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
@@ -54,13 +54,13 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
 
   const handleChooseGallery = async () => {
     try {
-      const localUri = await AvatarService.pickFromGallery();
-      if (!localUri) return;
+      const imageResult = await AvatarService.pickFromGallery();
+      if (!imageResult) return;
       setIsUploadingAvatar(true);
       if (adminProfile.id) {
-        const publicUrl = await AvatarService.uploadAvatar(adminProfile.id, localUri);
+        const publicUrl = await AvatarService.uploadAvatar(adminProfile.id, imageResult);
         onUpdateAvatar?.(publicUrl);
-        Alert.alert('Profile Photo Updated', 'Your new photo has been saved to your administrator profile.');
+        Alert.alert('Profile Photo Updated', 'Your new photo has been saved.');
       }
     } catch (err) {
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');

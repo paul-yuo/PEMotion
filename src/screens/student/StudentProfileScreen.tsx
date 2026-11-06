@@ -43,13 +43,13 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
 
   const handleTakePhoto = async () => {
     try {
-      const localUri = await AvatarService.captureFromCamera();
-      if (!localUri) return;
+      const imageResult = await AvatarService.captureFromCamera();
+      if (!imageResult) return;
       setIsUploadingAvatar(true);
       if (profile.id) {
-        const publicUrl = await AvatarService.uploadAvatar(profile.id, localUri);
+        const publicUrl = await AvatarService.uploadAvatar(profile.id, imageResult);
         onUpdateAvatar?.(publicUrl);
-        Alert.alert('Profile Photo Updated', 'Your new photo has been saved to your institutional profile.');
+        Alert.alert('Profile Photo Updated', 'Your new selfie has been saved.');
       }
     } catch (err) {
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
@@ -61,13 +61,13 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
 
   const handleChooseGallery = async () => {
     try {
-      const localUri = await AvatarService.pickFromGallery();
-      if (!localUri) return;
+      const imageResult = await AvatarService.pickFromGallery();
+      if (!imageResult) return;
       setIsUploadingAvatar(true);
       if (profile.id) {
-        const publicUrl = await AvatarService.uploadAvatar(profile.id, localUri);
+        const publicUrl = await AvatarService.uploadAvatar(profile.id, imageResult);
         onUpdateAvatar?.(publicUrl);
-        Alert.alert('Profile Photo Updated', 'Your new photo has been saved to your institutional profile.');
+        Alert.alert('Profile Photo Updated', 'Your new photo has been saved.');
       }
     } catch (err) {
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');

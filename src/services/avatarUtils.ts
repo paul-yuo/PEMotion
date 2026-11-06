@@ -56,3 +56,33 @@ export function resolveDisplayAvatar(
     initials: (initials || 'PE').toUpperCase(),
   };
 }
+
+/**
+ * Converts a base64 string directly into a Uint8Array binary buffer
+ * without relying on fetch() or external filesystem dependencies.
+ */
+export function base64ToUint8Array(base64: string): Uint8Array {
+  // Strip data URL prefixes if present
+  const cleanBase64 = base64.replace(/^data:image\/\w+;base64,/, '');
+  const globalAtob = typeof atob === 'function' ? atob : (globalThis as any).atob;
+  if (typeof globalAtob === 'function') {
+    const binaryString = globalAtob(cleanBase64);
+    const len = binaryString.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binaryString.charCodeAt(i);
+    }
+    return bytes;
+  }
+  const globalBuffer = (globalThis as any).Buffer;
+  if (globalBuffer && typeof globalBuffer.from === 'function') {
+    return new Uint8Array(globalBuffer.from(cleanBase64, 'base64'));
+  }
+  const fallbackString = (globalThis as any).atob(cleanBase64);
+  const len = fallbackString.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = fallbackString.charCodeAt(i);
+  }
+  return bytes;
+}
