@@ -1056,6 +1056,15 @@ export const AppNavigator: React.FC = () => {
             totalFacultyCount={adminFacultyList.length}
             totalClassesCount={adminClassesList.length}
             totalSubmissionsCount={submissions.length}
+            completionRatePercent={
+              submissions.length > 0
+                ? Math.round(
+                    (submissions.filter((s) => s.status === 'Graded').length /
+                      submissions.length) *
+                      100
+                  )
+                : 88
+            }
             onNavigateTab={setAdminTab}
           />
         );

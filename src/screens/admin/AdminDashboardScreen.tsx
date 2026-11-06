@@ -7,10 +7,9 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SHADOWS, SPACING, GREEN_PALETTE } from '../../constants/theme';
+import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { AdminProfile } from '../../types';
-
 import { UserAvatar } from '../../components/common/UserAvatar';
 
 interface AdminDashboardScreenProps {
@@ -20,6 +19,7 @@ interface AdminDashboardScreenProps {
   totalFacultyCount: number;
   totalClassesCount: number;
   totalSubmissionsCount: number;
+  completionRatePercent?: number;
   onNavigateTab: (tab: 'dashboard' | 'approvals' | 'faculty' | 'classes' | 'profile') => void;
 }
 
@@ -30,14 +30,16 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   totalFacultyCount,
   totalClassesCount,
   totalSubmissionsCount,
+  completionRatePercent = 88,
   onNavigateTab,
 }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
 
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
     >
       {/* Header Banner */}
       <View
@@ -45,7 +47,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           styles.headerCard,
           {
             backgroundColor: colors.surface,
-            borderColor: colors.border,
+            borderColor: colors.borderLight,
           },
         ]}
       >
@@ -59,45 +61,92 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               },
             ]}
           >
-            <Feather name="shield" size={12} color={colors.primary} style={{ marginRight: 4 }} />
-            <Text style={[styles.adminBadgeText, { color: colors.primary }]}>Campus Administrator</Text>
+            <Feather name="shield" size={12} color={colors.primary} style={{ marginRight: 5 }} />
+            <Text style={[styles.adminBadgeText, { color: colors.primary }]}>
+              CvSU-CCAT Physical Education Administration
+            </Text>
           </View>
           <TouchableOpacity onPress={() => onNavigateTab('profile')} activeOpacity={0.8}>
-            <UserAvatar size={36} uri={adminProfile.avatarUrl} initials={adminProfile.initials} />
+            <UserAvatar size={40} uri={adminProfile.avatarUrl} initials={adminProfile.initials} />
           </TouchableOpacity>
         </View>
 
-        <Text style={[styles.welcomeText, { color: colors.textPrimary }]}>Welcome, {adminProfile.name}</Text>
-        <Text style={[styles.deptText, { color: colors.textSecondary }]}>{adminProfile.department}</Text>
+        <Text style={[styles.welcomeText, { color: colors.textPrimary }]}>
+          Welcome, {adminProfile.name}
+        </Text>
+        <View style={styles.adminMetaRow}>
+          <View
+            style={[
+              styles.idBadge,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.idBadgeText, { color: colors.primary }]}>
+              {adminProfile.adminId || 'ADM-2026-001'}
+            </Text>
+          </View>
+          <Text style={[styles.deptText, { color: colors.textSecondary }]}>
+            {adminProfile.department} • {adminProfile.campus || 'CvSU-CCAT Campus'}
+          </Text>
+        </View>
       </View>
 
       {/* Actionable Approvals Alert Banner */}
       {pendingApprovalsCount > 0 ? (
         <TouchableOpacity
-          style={styles.pendingAlert}
+          style={[
+            styles.pendingAlert,
+            {
+              backgroundColor: isDark ? 'rgba(217, 119, 6, 0.15)' : '#FFFBEB',
+              borderColor: isDark ? 'rgba(245, 158, 11, 0.35)' : '#FCD34D',
+            },
+          ]}
           onPress={() => onNavigateTab('approvals')}
           activeOpacity={0.8}
         >
           <View style={styles.pendingAlertLeft}>
-            <View style={styles.pendingAlertIcon}>
+            <View
+              style={[
+                styles.pendingAlertIcon,
+                {
+                  backgroundColor: isDark ? 'rgba(245, 158, 11, 0.25)' : '#FEF3C7',
+                },
+              ]}
+            >
               <Feather name="user-check" size={20} color="#D97706" />
             </View>
-            <View>
-              <Text style={styles.pendingAlertTitle}>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={[
+                  styles.pendingAlertTitle,
+                  { color: isDark ? '#FBBF24' : '#92400E' },
+                ]}
+              >
                 {pendingApprovalsCount} Registration{pendingApprovalsCount > 1 ? 's' : ''} Pending
               </Text>
-              <Text style={styles.pendingAlertSub}>
-                New student or faculty accounts await verification
+              <Text
+                style={[
+                  styles.pendingAlertSub,
+                  { color: isDark ? '#F59E0B' : '#B45309' },
+                ]}
+              >
+                New student accounts require administrator verification
               </Text>
             </View>
           </View>
-          <Feather name="chevron-right" size={20} color="#D97706" />
+          <Feather name="chevron-right" size={20} color={isDark ? '#FBBF24' : '#D97706'} />
         </TouchableOpacity>
       ) : null}
 
-      {/* System Metrics Grid */}
-      <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>Institutional System Metrics</Text>
+      {/* Institutional System Metrics Grid */}
+      <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>
+        Institutional System Metrics
+      </Text>
       <View style={styles.metricsGrid}>
+        {/* Metric 1: Students Enrolled */}
         <View
           style={[
             styles.metricCard,
@@ -107,13 +156,23 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             },
           ]}
         >
-          <View style={[styles.metricIconWrap, { backgroundColor: '#ECFDF5' }]}>
-            <Feather name="users" size={20} color="#059669" />
+          <View
+            style={[
+              styles.metricIconWrap,
+              { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#ECFDF5' },
+            ]}
+          >
+            <Feather name="users" size={18} color="#059669" />
           </View>
-          <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>{totalStudentsCount}</Text>
-          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Students Enrolled</Text>
+          <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>
+            {totalStudentsCount}
+          </Text>
+          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
+            Students Enrolled
+          </Text>
         </View>
 
+        {/* Metric 2: Faculty Instructors */}
         <View
           style={[
             styles.metricCard,
@@ -123,13 +182,23 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             },
           ]}
         >
-          <View style={[styles.metricIconWrap, { backgroundColor: '#EFF6FF' }]}>
-            <Feather name="award" size={20} color="#2563EB" />
+          <View
+            style={[
+              styles.metricIconWrap,
+              { backgroundColor: isDark ? 'rgba(37, 99, 235, 0.15)' : '#EFF6FF' },
+            ]}
+          >
+            <Feather name="award" size={18} color="#2563EB" />
           </View>
-          <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>{totalFacultyCount}</Text>
-          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>PE Faculty Members</Text>
+          <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>
+            {totalFacultyCount}
+          </Text>
+          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
+            Active Faculty
+          </Text>
         </View>
 
+        {/* Metric 3: Academic Classes */}
         <View
           style={[
             styles.metricCard,
@@ -139,13 +208,23 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             },
           ]}
         >
-          <View style={[styles.metricIconWrap, { backgroundColor: '#F5F3FF' }]}>
-            <Feather name="book-open" size={20} color="#7C3AED" />
+          <View
+            style={[
+              styles.metricIconWrap,
+              { backgroundColor: isDark ? 'rgba(124, 58, 237, 0.15)' : '#F5F3FF' },
+            ]}
+          >
+            <Feather name="book-open" size={18} color="#7C3AED" />
           </View>
-          <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>{totalClassesCount}</Text>
-          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Active Class Sections</Text>
+          <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>
+            {totalClassesCount}
+          </Text>
+          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
+            Academic Classes
+          </Text>
         </View>
 
+        {/* Metric 4: Pending Approvals */}
         <View
           style={[
             styles.metricCard,
@@ -155,17 +234,86 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             },
           ]}
         >
-          <View style={[styles.metricIconWrap, { backgroundColor: '#FFFBEB' }]}>
-            <Feather name="check-circle" size={20} color="#D97706" />
+          <View
+            style={[
+              styles.metricIconWrap,
+              { backgroundColor: isDark ? 'rgba(217, 119, 6, 0.15)' : '#FFFBEB' },
+            ]}
+          >
+            <Feather name="user-check" size={18} color="#D97706" />
           </View>
-          <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>{totalSubmissionsCount}</Text>
-          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Total Submissions</Text>
+          <Text
+            style={[
+              styles.metricNumber,
+              { color: pendingApprovalsCount > 0 ? '#D97706' : colors.textPrimary },
+            ]}
+          >
+            {pendingApprovalsCount}
+          </Text>
+          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
+            Pending Approvals
+          </Text>
+        </View>
+
+        {/* Metric 5: Total Submissions */}
+        <View
+          style={[
+            styles.metricCard,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.borderLight,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.metricIconWrap,
+              { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#ECFDF5' },
+            ]}
+          >
+            <Feather name="check-circle" size={18} color={colors.primary} />
+          </View>
+          <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>
+            {totalSubmissionsCount}
+          </Text>
+          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
+            Submissions Logged
+          </Text>
+        </View>
+
+        {/* Metric 6: Completion Rate */}
+        <View
+          style={[
+            styles.metricCard,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.borderLight,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.metricIconWrap,
+              { backgroundColor: isDark ? 'rgba(14, 165, 233, 0.15)' : '#F0F9FF' },
+            ]}
+          >
+            <Feather name="trending-up" size={18} color="#0284C7" />
+          </View>
+          <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>
+            {completionRatePercent}%
+          </Text>
+          <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
+            Completion Rate
+          </Text>
         </View>
       </View>
 
       {/* Quick Administrative Portals */}
-      <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>Administrative Portals</Text>
+      <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>
+        Administrative Portals
+      </Text>
 
+      {/* Portal 1: Approvals */}
       <TouchableOpacity
         style={[
           styles.actionCard,
@@ -178,11 +326,20 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         activeOpacity={0.7}
       >
         <View style={styles.actionCardLeft}>
-          <View style={[styles.actionIconWrap, { backgroundColor: colors.primarySoft }]}>
-            <Feather name="user-check" size={20} color={colors.primary} />
+          <View
+            style={[
+              styles.actionIconWrap,
+              {
+                backgroundColor: isDark ? 'rgba(217, 119, 6, 0.15)' : '#FFFBEB',
+              },
+            ]}
+          >
+            <Feather name="user-check" size={20} color="#D97706" />
           </View>
-          <View>
-            <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>Account Approvals</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>
+              Account Approvals
+            </Text>
             <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
               Review pending registrations and authorize campus access
             </Text>
@@ -197,6 +354,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         )}
       </TouchableOpacity>
 
+      {/* Portal 2: Faculty Management */}
       <TouchableOpacity
         style={[
           styles.actionCard,
@@ -209,36 +367,96 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         activeOpacity={0.7}
       >
         <View style={styles.actionCardLeft}>
-          <View style={[styles.actionIconWrap, { backgroundColor: '#EFF6FF' }]}>
+          <View
+            style={[
+              styles.actionIconWrap,
+              {
+                backgroundColor: isDark ? 'rgba(37, 99, 235, 0.15)' : '#EFF6FF',
+              },
+            ]}
+          >
             <Feather name="shield" size={20} color="#2563EB" />
           </View>
-          <View>
-            <Text style={styles.actionTitle}>Faculty Management</Text>
-            <Text style={styles.actionDesc}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>
+              Faculty Management
+            </Text>
+            <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
               Pre-authorize instructor emails and oversee faculty rosters
             </Text>
           </View>
         </View>
-        <Feather name="chevron-right" size={20} color={COLORS.textSecondary} />
+        <Feather name="chevron-right" size={20} color={colors.textSecondary} />
       </TouchableOpacity>
 
+      {/* Portal 3: Class Sections */}
       <TouchableOpacity
-        style={styles.actionCard}
+        style={[
+          styles.actionCard,
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.borderLight,
+          },
+        ]}
         onPress={() => onNavigateTab('classes')}
         activeOpacity={0.7}
       >
         <View style={styles.actionCardLeft}>
-          <View style={[styles.actionIconWrap, { backgroundColor: '#F5F3FF' }]}>
+          <View
+            style={[
+              styles.actionIconWrap,
+              {
+                backgroundColor: isDark ? 'rgba(124, 58, 237, 0.15)' : '#F5F3FF',
+              },
+            ]}
+          >
             <Feather name="grid" size={20} color="#7C3AED" />
           </View>
-          <View>
-            <Text style={styles.actionTitle}>Class Sections Management</Text>
-            <Text style={styles.actionDesc}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>
+              Class Sections Management
+            </Text>
+            <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
               Create and manage academic course sections for instructors
             </Text>
           </View>
         </View>
-        <Feather name="chevron-right" size={20} color={COLORS.textSecondary} />
+        <Feather name="chevron-right" size={20} color={colors.textSecondary} />
+      </TouchableOpacity>
+
+      {/* Portal 4: Profile & Settings */}
+      <TouchableOpacity
+        style={[
+          styles.actionCard,
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.borderLight,
+          },
+        ]}
+        onPress={() => onNavigateTab('profile')}
+        activeOpacity={0.7}
+      >
+        <View style={styles.actionCardLeft}>
+          <View
+            style={[
+              styles.actionIconWrap,
+              {
+                backgroundColor: colors.primarySoft,
+              },
+            ]}
+          >
+            <Feather name="settings" size={20} color={colors.primary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.actionTitle, { color: colors.textPrimary }]}>
+              Administrator Profile & Settings
+            </Text>
+            <Text style={[styles.actionDesc, { color: colors.textSecondary }]}>
+              View institution credentials, security status, and theme appearance
+            </Text>
+          </View>
+        </View>
+        <Feather name="chevron-right" size={20} color={colors.textSecondary} />
       </TouchableOpacity>
     </ScrollView>
   );
@@ -247,19 +465,16 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
   },
   content: {
     padding: SPACING.md,
     paddingBottom: SPACING.xl,
   },
   headerCard: {
-    backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
     padding: SPACING.md,
     marginBottom: SPACING.md,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
     ...SHADOWS.card,
   },
   badgeRow: {
@@ -271,41 +486,48 @@ const styles = StyleSheet.create({
   adminBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: GREEN_PALETTE[50],
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: RADIUS.full,
     borderWidth: 1,
-    borderColor: GREEN_PALETTE[200],
+    flexShrink: 1,
+    marginRight: SPACING.xs,
   },
   adminBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: COLORS.primary,
-  },
-  campusText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    fontWeight: '500',
   },
   welcomeText: {
     fontSize: 20,
     fontWeight: '800',
-    color: COLORS.textPrimary,
-    marginTop: 4,
+    marginTop: 6,
+  },
+  adminMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 6,
+  },
+  idBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  idBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   deptText: {
-    fontSize: 13,
-    color: COLORS.textSecondary,
-    marginTop: 2,
+    fontSize: 12,
+    fontWeight: '500',
   },
   pendingAlert: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#FFFBEB',
     borderWidth: 1,
-    borderColor: '#FCD34D',
     borderRadius: RADIUS.lg,
     padding: SPACING.md,
     marginBottom: SPACING.md,
@@ -315,12 +537,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
+    marginRight: SPACING.sm,
   },
   pendingAlertIcon: {
     width: 40,
     height: 40,
     borderRadius: RADIUS.md,
-    backgroundColor: '#FEF3C7',
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: SPACING.sm,
@@ -328,17 +550,14 @@ const styles = StyleSheet.create({
   pendingAlertTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#92400E',
   },
   pendingAlertSub: {
     fontSize: 12,
-    color: '#B45309',
     marginTop: 2,
   },
   sectionHeading: {
     fontSize: 15,
     fontWeight: '700',
-    color: COLORS.textPrimary,
     marginBottom: SPACING.sm,
     marginTop: SPACING.xs,
   },
@@ -351,11 +570,9 @@ const styles = StyleSheet.create({
   metricCard: {
     flex: 1,
     minWidth: '45%',
-    backgroundColor: COLORS.surface,
     borderRadius: RADIUS.md,
     padding: SPACING.md,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
     ...SHADOWS.card,
   },
   metricIconWrap: {
@@ -369,29 +586,26 @@ const styles = StyleSheet.create({
   metricNumber: {
     fontSize: 22,
     fontWeight: '800',
-    color: COLORS.textPrimary,
   },
   metricLabel: {
     fontSize: 12,
-    color: COLORS.textSecondary,
     marginTop: 2,
   },
   actionCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
     padding: SPACING.md,
     marginBottom: SPACING.sm,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
     ...SHADOWS.card,
   },
   actionCardLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
+    marginRight: SPACING.sm,
   },
   actionIconWrap: {
     width: 42,
@@ -404,11 +618,9 @@ const styles = StyleSheet.create({
   actionTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: COLORS.textPrimary,
   },
   actionDesc: {
     fontSize: 12,
-    color: COLORS.textSecondary,
     marginTop: 2,
   },
   counterBadge: {

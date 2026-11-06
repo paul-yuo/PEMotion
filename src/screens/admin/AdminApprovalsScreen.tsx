@@ -10,7 +10,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SHADOWS, SPACING, GREEN_PALETTE } from '../../constants/theme';
+import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { ApprovalStatus, UserProfileRecord } from '../../types';
 
@@ -27,7 +27,7 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
   onRefresh,
   onUpdateApproval,
 }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [selectedTab, setSelectedTab] = useState<ApprovalStatus>('pending');
   const [searchQuery, setSearchQuery] = useState('');
   const [processingId, setProcessingId] = useState<string | null>(null);
@@ -47,12 +47,20 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
         p.email.toLowerCase().includes(q) ||
         (p.studentNumber && p.studentNumber.toLowerCase().includes(q)) ||
         (p.instructorId && p.instructorId.toLowerCase().includes(q)) ||
-        (p.section && p.section.toLowerCase().includes(q))
+        (p.adminId && p.adminId.toLowerCase().includes(q)) ||
+        (p.section && p.section.toLowerCase().includes(q)) ||
+        (p.program && p.program.toLowerCase().includes(q))
       );
     });
 
   const handleAction = async (profile: UserProfileRecord, status: ApprovalStatus) => {
-    const actionLabel = status === 'approved' ? 'Approve' : 'Reject';
+    const actionLabel =
+      status === 'approved'
+        ? selectedTab === 'rejected'
+          ? 'Re-Approve'
+          : 'Approve'
+        : 'Reject';
+
     Alert.alert(
       `${actionLabel} Account`,
       `Are you sure you want to mark ${profile.fullName} as ${status}?`,
@@ -79,12 +87,47 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
     );
   };
 
+  const formatRegistrationDate = (isoString?: string) => {
+    if (!isoString) return 'Recently registered';
+    try {
+      const d = new Date(isoString);
+      return d.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    } catch {
+      return 'Recently registered';
+    }
+  };
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Search Header */}
-      <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.borderLight }]}>
-        <View style={[styles.searchBar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
-          <Feather name="search" size={16} color={colors.textSecondary} style={{ marginRight: 8 }} />
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: colors.surface,
+            borderBottomColor: colors.borderLight,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.searchBar,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Feather
+            name="search"
+            size={16}
+            color={colors.textSecondary}
+            style={{ marginRight: 8 }}
+          />
           <TextInput
             placeholder="Search by name, email, ID number, section..."
             placeholderTextColor={colors.textMuted}
@@ -104,12 +147,25 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
           <TouchableOpacity
             style={[
               styles.tabBtn,
-              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderLight },
-              selectedTab === 'pending' && [styles.tabBtnActive, { backgroundColor: colors.primary, borderColor: colors.primary }],
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderLight,
+              },
+              selectedTab === 'pending' && [
+                styles.tabBtnActive,
+                { backgroundColor: colors.primary, borderColor: colors.primary },
+              ],
             ]}
             onPress={() => setSelectedTab('pending')}
+            activeOpacity={0.7}
           >
-            <Text style={[styles.tabBtnText, { color: colors.textSecondary }, selectedTab === 'pending' && styles.tabBtnTextActive]}>
+            <Text
+              style={[
+                styles.tabBtnText,
+                { color: colors.textSecondary },
+                selectedTab === 'pending' && styles.tabBtnTextActive,
+              ]}
+            >
               Pending ({pendingCount})
             </Text>
           </TouchableOpacity>
@@ -117,12 +173,25 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
           <TouchableOpacity
             style={[
               styles.tabBtn,
-              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderLight },
-              selectedTab === 'approved' && [styles.tabBtnActive, { backgroundColor: colors.primary, borderColor: colors.primary }],
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderLight,
+              },
+              selectedTab === 'approved' && [
+                styles.tabBtnActive,
+                { backgroundColor: colors.primary, borderColor: colors.primary },
+              ],
             ]}
             onPress={() => setSelectedTab('approved')}
+            activeOpacity={0.7}
           >
-            <Text style={[styles.tabBtnText, { color: colors.textSecondary }, selectedTab === 'approved' && styles.tabBtnTextActive]}>
+            <Text
+              style={[
+                styles.tabBtnText,
+                { color: colors.textSecondary },
+                selectedTab === 'approved' && styles.tabBtnTextActive,
+              ]}
+            >
               Approved ({approvedCount})
             </Text>
           </TouchableOpacity>
@@ -130,12 +199,25 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
           <TouchableOpacity
             style={[
               styles.tabBtn,
-              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderLight },
-              selectedTab === 'rejected' && [styles.tabBtnActive, { backgroundColor: colors.primary, borderColor: colors.primary }],
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderLight,
+              },
+              selectedTab === 'rejected' && [
+                styles.tabBtnActive,
+                { backgroundColor: colors.primary, borderColor: colors.primary },
+              ],
             ]}
             onPress={() => setSelectedTab('rejected')}
+            activeOpacity={0.7}
           >
-            <Text style={[styles.tabBtnText, { color: colors.textSecondary }, selectedTab === 'rejected' && styles.tabBtnTextActive]}>
+            <Text
+              style={[
+                styles.tabBtnText,
+                { color: colors.textSecondary },
+                selectedTab === 'rejected' && styles.tabBtnTextActive,
+              ]}
+            >
               Rejected ({rejectedCount})
             </Text>
           </TouchableOpacity>
@@ -149,14 +231,23 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
       >
         {loading ? (
           <View style={styles.emptyContainer}>
-            <ActivityIndicator size="large" color={COLORS.primary} />
-            <Text style={styles.emptyText}>Loading campus account records...</Text>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+              Loading campus account records...
+            </Text>
           </View>
         ) : filteredProfiles.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Feather name="check-circle" size={40} color={GREEN_PALETTE[400]} style={{ marginBottom: 12 }} />
-            <Text style={styles.emptyTitle}>No {selectedTab} registrations</Text>
-            <Text style={styles.emptyText}>
+            <Feather
+              name="check-circle"
+              size={42}
+              color={colors.primary}
+              style={{ marginBottom: 12 }}
+            />
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+              No {selectedTab} registrations
+            </Text>
+            <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
               {selectedTab === 'pending'
                 ? 'All student and staff accounts are verified and up to date.'
                 : `No account records with ${selectedTab} status were found.`}
@@ -165,7 +256,8 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
         ) : (
           filteredProfiles.map((p) => {
             const isProcessing = processingId === p.id;
-            const idNumberDisplay = p.studentNumber || p.instructorId || p.adminId || 'N/A';
+            const idNumberDisplay =
+              p.studentNumber || p.instructorId || p.adminId || 'N/A';
 
             return (
               <View
@@ -188,30 +280,59 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
                       },
                     ]}
                   >
-                    <Text style={[styles.avatarText, { color: colors.primaryDark }]}>{p.initials}</Text>
+                    <Text
+                      style={[
+                        styles.avatarText,
+                        { color: colors.primaryDark },
+                      ]}
+                    >
+                      {p.initials}
+                    </Text>
                   </View>
                   <View style={{ flex: 1, marginLeft: SPACING.sm }}>
-                    <Text style={[styles.profileName, { color: colors.textPrimary }]}>{p.fullName}</Text>
-                    <Text style={[styles.profileEmail, { color: colors.textSecondary }]}>{p.email}</Text>
+                    <Text style={[styles.profileName, { color: colors.textPrimary }]}>
+                      {p.fullName}
+                    </Text>
+                    <Text style={[styles.profileEmail, { color: colors.textSecondary }]}>
+                      {p.email}
+                    </Text>
                   </View>
                   <View
                     style={[
                       styles.statusPill,
                       p.approvalStatus === 'approved'
-                        ? styles.statusApproved
+                        ? {
+                            backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#ECFDF5',
+                            borderColor: isDark ? 'rgba(16, 185, 129, 0.4)' : '#A7F3D0',
+                          }
                         : p.approvalStatus === 'rejected'
-                        ? styles.statusRejected
-                        : styles.statusPending,
+                        ? {
+                            backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : '#FEF2F2',
+                            borderColor: isDark ? 'rgba(239, 68, 68, 0.4)' : '#FECACA',
+                          }
+                        : {
+                            backgroundColor: isDark ? 'rgba(217, 119, 6, 0.15)' : '#FFFBEB',
+                            borderColor: isDark ? 'rgba(217, 119, 6, 0.4)' : '#FCD34D',
+                          },
                     ]}
                   >
                     <Text
                       style={[
                         styles.statusPillText,
-                        p.approvalStatus === 'approved'
-                          ? styles.statusApprovedText
-                          : p.approvalStatus === 'rejected'
-                          ? styles.statusRejectedText
-                          : styles.statusPendingText,
+                        {
+                          color:
+                            p.approvalStatus === 'approved'
+                              ? isDark
+                                ? '#34D399'
+                                : '#065F46'
+                              : p.approvalStatus === 'rejected'
+                              ? isDark
+                                ? '#F87171'
+                                : '#991B1B'
+                              : isDark
+                              ? '#FBBF24'
+                              : '#B45309',
+                        },
                       ]}
                     >
                       {p.approvalStatus || 'pending'}
@@ -220,31 +341,78 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
                 </View>
 
                 {/* Details Grid */}
-                <View style={styles.detailsGrid}>
+                <View
+                  style={[
+                    styles.detailsGrid,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.borderLight,
+                    },
+                  ]}
+                >
                   <View style={styles.detailRow}>
-                    <Feather name="credit-card" size={13} color={COLORS.textSecondary} style={{ marginRight: 6 }} />
-                    <Text style={styles.detailLabel}>ID Number: </Text>
-                    <Text style={styles.detailValue}>{idNumberDisplay}</Text>
+                    <Feather
+                      name="credit-card"
+                      size={13}
+                      color={colors.textSecondary}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={[styles.detailLabel, { color: colors.textSecondary }]}>
+                      ID Number:{' '}
+                    </Text>
+                    <Text style={[styles.detailValue, { color: colors.textPrimary }]}>
+                      {idNumberDisplay}
+                    </Text>
                   </View>
 
                   <View style={styles.detailRow}>
-                    <Feather name="users" size={13} color={COLORS.textSecondary} style={{ marginRight: 6 }} />
-                    <Text style={styles.detailLabel}>Section: </Text>
-                    <Text style={styles.detailValue}>{p.section || 'N/A'}</Text>
+                    <Feather
+                      name="users"
+                      size={13}
+                      color={colors.textSecondary}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={[styles.detailLabel, { color: colors.textSecondary }]}>
+                      Section:{' '}
+                    </Text>
+                    <Text style={[styles.detailValue, { color: colors.textPrimary }]}>
+                      {p.section || 'BSIT 1A - PE 1'}
+                    </Text>
                   </View>
 
                   <View style={styles.detailRow}>
-                    <Feather name="tag" size={13} color={COLORS.textSecondary} style={{ marginRight: 6 }} />
-                    <Text style={styles.detailLabel}>Role: </Text>
-                    <Text style={[styles.detailValue, { textTransform: 'capitalize' }]}>
+                    <Feather
+                      name="tag"
+                      size={13}
+                      color={colors.textSecondary}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={[styles.detailLabel, { color: colors.textSecondary }]}>
+                      Role:{' '}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.detailValue,
+                        { color: colors.textPrimary, textTransform: 'capitalize' },
+                      ]}
+                    >
                       {p.role}
                     </Text>
                   </View>
 
                   <View style={styles.detailRow}>
-                    <Feather name="calendar" size={13} color={COLORS.textSecondary} style={{ marginRight: 6 }} />
-                    <Text style={styles.detailLabel}>Department: </Text>
-                    <Text style={styles.detailValue}>{p.department || 'Physical Education'}</Text>
+                    <Feather
+                      name="calendar"
+                      size={13}
+                      color={colors.textSecondary}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={[styles.detailLabel, { color: colors.textSecondary }]}>
+                      Registered:{' '}
+                    </Text>
+                    <Text style={[styles.detailValue, { color: colors.textPrimary }]}>
+                      {formatRegistrationDate(p.createdAt)}
+                    </Text>
                   </View>
                 </View>
 
@@ -252,33 +420,104 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
                 {selectedTab === 'pending' ? (
                   <View style={styles.actionButtonsRow}>
                     <TouchableOpacity
-                      style={[styles.rejectBtn, isProcessing && { opacity: 0.6 }]}
+                      style={[
+                        styles.rejectBtn,
+                        {
+                          backgroundColor: isDark ? 'rgba(239, 68, 68, 0.15)' : '#FEF2F2',
+                          borderColor: isDark ? 'rgba(239, 68, 68, 0.4)' : '#FECACA',
+                        },
+                        isProcessing && { opacity: 0.6 },
+                      ]}
                       onPress={() => handleAction(p, 'rejected')}
                       disabled={isProcessing}
                     >
-                      <Feather name="x" size={14} color="#DC2626" style={{ marginRight: 4 }} />
-                      <Text style={styles.rejectBtnText}>Reject</Text>
+                      <Feather
+                        name="x"
+                        size={14}
+                        color={isDark ? '#F87171' : '#DC2626'}
+                        style={{ marginRight: 4 }}
+                      />
+                      <Text
+                        style={[
+                          styles.rejectBtnText,
+                          { color: isDark ? '#F87171' : '#DC2626' },
+                        ]}
+                      >
+                        Reject
+                      </Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
-                      style={[styles.approveBtn, isProcessing && { opacity: 0.6 }]}
+                      style={[
+                        styles.approveBtn,
+                        { backgroundColor: colors.primary },
+                        isProcessing && { opacity: 0.6 },
+                      ]}
                       onPress={() => handleAction(p, 'approved')}
                       disabled={isProcessing}
                     >
-                      <Feather name="check" size={14} color="#FFFFFF" style={{ marginRight: 4 }} />
+                      <Feather
+                        name="check"
+                        size={14}
+                        color="#FFFFFF"
+                        style={{ marginRight: 4 }}
+                      />
                       <Text style={styles.approveBtnText}>Approve Account</Text>
                     </TouchableOpacity>
                   </View>
                 ) : selectedTab === 'rejected' ? (
                   <TouchableOpacity
-                    style={[styles.reApproveBtn, isProcessing && { opacity: 0.6 }]}
+                    style={[
+                      styles.reApproveBtn,
+                      {
+                        backgroundColor: colors.primarySoft,
+                        borderColor: colors.primaryBorder,
+                      },
+                      isProcessing && { opacity: 0.6 },
+                    ]}
                     onPress={() => handleAction(p, 'approved')}
                     disabled={isProcessing}
                   >
-                    <Feather name="rotate-ccw" size={14} color={COLORS.primary} style={{ marginRight: 4 }} />
-                    <Text style={styles.reApproveBtnText}>Re-Approve Account</Text>
+                    <Feather
+                      name="rotate-ccw"
+                      size={14}
+                      color={colors.primary}
+                      style={{ marginRight: 4 }}
+                    />
+                    <Text style={[styles.reApproveBtnText, { color: colors.primary }]}>
+                      Re-Approve Account
+                    </Text>
                   </TouchableOpacity>
-                ) : null}
+                ) : (
+                  <TouchableOpacity
+                    style={[
+                      styles.rejectBtn,
+                      {
+                        backgroundColor: isDark ? 'rgba(239, 68, 68, 0.1)' : '#FEF2F2',
+                        borderColor: isDark ? 'rgba(239, 68, 68, 0.3)' : '#FECACA',
+                        marginTop: 4,
+                      },
+                      isProcessing && { opacity: 0.6 },
+                    ]}
+                    onPress={() => handleAction(p, 'rejected')}
+                    disabled={isProcessing}
+                  >
+                    <Feather
+                      name="user-x"
+                      size={14}
+                      color={isDark ? '#F87171' : '#DC2626'}
+                      style={{ marginRight: 4 }}
+                    />
+                    <Text
+                      style={[
+                        styles.rejectBtnText,
+                        { color: isDark ? '#F87171' : '#DC2626' },
+                      ]}
+                    >
+                      Revoke Approval
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
             );
           })
@@ -291,29 +530,23 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
   },
   header: {
     padding: SPACING.md,
-    backgroundColor: COLORS.surface,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceSubtle,
     borderRadius: RADIUS.md,
     paddingHorizontal: SPACING.sm,
     paddingVertical: 8,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
     marginBottom: SPACING.sm,
   },
   searchInput: {
     flex: 1,
     fontSize: 13,
-    color: COLORS.textPrimary,
   },
   tabRow: {
     flexDirection: 'row',
@@ -324,21 +557,15 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     alignItems: 'center',
     borderRadius: RADIUS.md,
-    backgroundColor: COLORS.surfaceSubtle,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
   },
-  tabBtnActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
+  tabBtnActive: {},
   tabBtnText: {
     fontSize: 12,
     fontWeight: '600',
-    color: COLORS.textSecondary,
   },
   tabBtnTextActive: {
-    color: COLORS.textInverse,
+    color: '#FFFFFF',
     fontWeight: '700',
   },
   scrollList: {
@@ -346,12 +573,10 @@ const styles = StyleSheet.create({
     paddingBottom: SPACING.xl,
   },
   profileCard: {
-    backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
     padding: SPACING.md,
     marginBottom: SPACING.sm,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
     ...SHADOWS.card,
   },
   cardHeader: {
@@ -363,23 +588,20 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: RADIUS.full,
-    backgroundColor: GREEN_PALETTE[100],
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
   avatarText: {
     fontSize: 14,
     fontWeight: '800',
-    color: COLORS.primary,
   },
   profileName: {
     fontSize: 14,
     fontWeight: '700',
-    color: COLORS.textPrimary,
   },
   profileEmail: {
     fontSize: 12,
-    color: COLORS.textSecondary,
   },
   statusPill: {
     paddingHorizontal: 8,
@@ -392,42 +614,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textTransform: 'uppercase',
   },
-  statusPending: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#FCD34D',
-  },
-  statusPendingText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#B45309',
-    textTransform: 'uppercase',
-  },
-  statusApproved: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
-  },
-  statusApprovedText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#065F46',
-    textTransform: 'uppercase',
-  },
-  statusRejected: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
-  },
-  statusRejectedText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#991B1B',
-    textTransform: 'uppercase',
-  },
   detailsGrid: {
-    backgroundColor: COLORS.surfaceSubtle,
     borderRadius: RADIUS.md,
     padding: SPACING.sm,
-    gap: 4,
+    gap: 5,
     marginBottom: SPACING.sm,
+    borderWidth: 1,
   },
   detailRow: {
     flexDirection: 'row',
@@ -435,12 +627,10 @@ const styles = StyleSheet.create({
   },
   detailLabel: {
     fontSize: 11,
-    color: COLORS.textSecondary,
     fontWeight: '500',
   },
   detailValue: {
     fontSize: 11,
-    color: COLORS.textPrimary,
     fontWeight: '600',
   },
   actionButtonsRow: {
@@ -451,27 +641,23 @@ const styles = StyleSheet.create({
   rejectBtn: {
     flex: 1,
     flexDirection: 'row',
-    justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 9,
+    justifyContent: 'center',
+    paddingVertical: 8,
     borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: '#FCA5A5',
-    backgroundColor: '#FEF2F2',
   },
   rejectBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#DC2626',
   },
   approveBtn: {
     flex: 1.6,
     flexDirection: 'row',
-    justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 9,
+    justifyContent: 'center',
+    paddingVertical: 8,
     borderRadius: RADIUS.md,
-    backgroundColor: COLORS.primary,
   },
   approveBtnText: {
     fontSize: 12,
@@ -480,18 +666,16 @@ const styles = StyleSheet.create({
   },
   reApproveBtn: {
     flexDirection: 'row',
-    justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 9,
+    justifyContent: 'center',
+    paddingVertical: 8,
     borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: COLORS.primary,
-    backgroundColor: GREEN_PALETTE[50],
+    marginTop: 4,
   },
   reApproveBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: COLORS.primary,
   },
   emptyContainer: {
     alignItems: 'center',
@@ -501,12 +685,10 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: COLORS.textPrimary,
     marginBottom: 4,
   },
   emptyText: {
     fontSize: 13,
-    color: COLORS.textSecondary,
     textAlign: 'center',
     paddingHorizontal: SPACING.lg,
   },

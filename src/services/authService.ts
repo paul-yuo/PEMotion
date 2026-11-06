@@ -485,6 +485,29 @@ export const AuthService = {
   },
 
   /**
+   * Admin Action: Authorizes a new faculty/teacher email so they receive 'teacher' role and auto-approval.
+   */
+  async authorizeTeacherEmail(
+    email: string,
+    instructorId?: string,
+    department?: string
+  ): Promise<void> {
+    assertSupabaseConfigured();
+    const trimmedEmail = email.trim().toLowerCase();
+    const { error } = await supabase
+      .from('authorized_teacher_emails')
+      .insert({
+        email: trimmedEmail,
+        instructor_id: instructorId?.trim() || `FAC-2026-${Math.floor(100 + Math.random() * 900)}`,
+        department: department?.trim() || 'Physical Education Department',
+      });
+
+    if (error) {
+      throw new Error(`Failed to authorize faculty email: ${error.message}`);
+    }
+  },
+
+  /**
    * Subscribes to Supabase auth state changes.
    */
   onAuthStateChange(

@@ -23,7 +23,7 @@ import {
   parseTargetValue,
   determineAssessmentEligibility,
 } from '../backendMappers.ts';
-import type { QueuedOfflineSubmission, Submission } from '../../types/index.ts';
+import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
   if (actual !== expected) {
@@ -1118,5 +1118,51 @@ console.log(
   console.log('✓ Test 19 passed: Dynamic activity rubric persistence & backward compatibility verified');
 }
 
-console.log('ALL 19 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC & APPROVAL TESTS PASSED!');
+// Test 20: 3-Role Ecosystem Models, Admin Faculty Authorize & Class Management
+{
+  // 20.1 UserProfileRecord createdAt mapping
+  const mockCreatedAtRow = {
+    id: 'user-uuid-time-1',
+    email: 'new.student@cvsu.edu.ph',
+    full_name: 'Juan Dela Cruz',
+    role: 'student',
+    created_at: '2026-11-06T10:00:00.000Z',
+    approval_status: 'pending',
+  };
+  const profileWithCreated = mapRowToProfileRecord(mockCreatedAtRow);
+  assertEqual(profileWithCreated.createdAt, '2026-11-06T10:00:00.000Z', 'createdAt mapped to profile record');
+
+  // 20.2 All 3 roles strictly supported with explicit role checking
+  const roles: UserRole[] = ['student', 'teacher', 'admin'];
+  for (const r of roles) {
+    const row = {
+      id: `user-${r}`,
+      email: `${r}@cvsu.edu.ph`,
+      role: r,
+      created_at: '2026-11-06T10:00:00.000Z',
+    };
+    const mapped = mapRowToProfileRecord(row);
+    assertEqual(mapped.role, r, `Role ${r} mapped cleanly`);
+    assertEqual(mapped.createdAt, '2026-11-06T10:00:00.000Z', `createdAt mapped for ${r}`);
+  }
+
+  // 20.3 Admin view model transformation
+  const adminRow = {
+    id: 'user-admin-view-1',
+    email: 'admin@cvsu.edu.ph',
+    full_name: 'Dr. Jane Admin',
+    role: 'admin',
+    admin_id: 'ADM-2026-001',
+    department: 'Office of the Administrator',
+    campus: 'CvSU-CCAT Campus',
+  };
+  const adminRecord = mapRowToProfileRecord(adminRow);
+  const adminView = toAdminProfileView(adminRecord);
+  assertEqual(adminView.adminId, 'ADM-2026-001', 'Admin ID preserved in view model');
+  assertEqual(adminView.department, 'Office of the Administrator', 'Department preserved');
+
+  console.log('✓ Test 20 passed: 3-Role Ecosystem models, timestamps, and admin view verified');
+}
+
+console.log('ALL 20 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC & APPROVAL TESTS PASSED!');
 

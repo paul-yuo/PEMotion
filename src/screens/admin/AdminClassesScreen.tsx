@@ -10,7 +10,7 @@ import {
   TextInput,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SHADOWS, SPACING, GREEN_PALETTE } from '../../constants/theme';
+import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
@@ -39,7 +39,7 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
   classes,
   onCreateClass,
 }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [code, setCode] = useState('PE 1');
@@ -54,27 +54,31 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
     return (
       c.section.toLowerCase().includes(q) ||
       c.name.toLowerCase().includes(q) ||
-      c.code.toLowerCase().includes(q)
+      c.code.toLowerCase().includes(q) ||
+      c.department.toLowerCase().includes(q)
     );
   });
 
   const handleCreate = async () => {
     if (!code.trim() || !name.trim() || !section.trim()) {
-      Alert.alert('Missing Fields', 'Please fill in Course Code, Subject Name, and Section Name.');
+      Alert.alert(
+        'Missing Required Fields',
+        'Please fill in Course Code, Subject Title, and Section Designation.'
+      );
       return;
     }
 
     setSubmitting(true);
     try {
       await onCreateClass({
-        code: code.trim(),
+        code: code.trim().toUpperCase(),
         name: name.trim(),
         section: section.trim(),
-        department: department.trim(),
+        department: department.trim() || 'Physical Education Department',
       });
       Alert.alert(
-        'Class Section Created',
-        `Section "${section.trim()}" has been published and is immediately available in teacher activity assignment dropdowns.`
+        'Class Section Published',
+        `Section "${section.trim()}" is now created and will immediately appear in instructor activity assignment dropdowns.`
       );
       setSection('');
       setIsModalOpen(false);
@@ -91,9 +95,30 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Search and Action Bar */}
-      <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.borderLight }]}>
-        <View style={[styles.searchBar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
-          <Feather name="search" size={16} color={colors.textSecondary} style={{ marginRight: 8 }} />
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: colors.surface,
+            borderBottomColor: colors.borderLight,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.searchBar,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Feather
+            name="search"
+            size={16}
+            color={colors.textSecondary}
+            style={{ marginRight: 8 }}
+          />
           <TextInput
             placeholder="Search class sections, course codes..."
             placeholderTextColor={colors.textMuted}
@@ -101,44 +126,104 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
             onChangeText={setSearch}
             style={[styles.searchInput, { color: colors.textPrimary }]}
           />
+          {search ? (
+            <TouchableOpacity onPress={() => setSearch('')}>
+              <Feather name="x" size={16} color={colors.textSecondary} />
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         <TouchableOpacity
-          style={styles.addBtn}
+          style={[styles.addBtn, { backgroundColor: colors.primary }]}
           onPress={() => setIsModalOpen(true)}
           activeOpacity={0.8}
         >
           <Feather name="plus-circle" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-          <Text style={styles.addBtnText}>Add Class Section</Text>
+          <Text style={styles.addBtnText}>Add Academic Section</Text>
         </TouchableOpacity>
       </View>
 
       {/* Classes List */}
-      <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+      >
         {filtered.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Feather name="book-open" size={40} color={GREEN_PALETTE[400]} style={{ marginBottom: 12 }} />
-            <Text style={styles.emptyTitle}>No Class Sections Found</Text>
-            <Text style={styles.emptyText}>
+            <Feather
+              name="book-open"
+              size={42}
+              color={colors.primary}
+              style={{ marginBottom: 12 }}
+            />
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+              No Class Sections Found
+            </Text>
+            <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
               Add course sections above so PE instructors can assign activities directly to student cohorts.
             </Text>
           </View>
         ) : (
           filtered.map((c) => (
-            <View key={c.id} style={styles.classCard}>
+            <View
+              key={c.id}
+              style={[
+                styles.classCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.borderLight,
+                },
+              ]}
+            >
               <View style={styles.classHeader}>
-                <View style={styles.courseBadge}>
-                  <Text style={styles.courseBadgeText}>{c.code}</Text>
+                <View
+                  style={[
+                    styles.courseBadge,
+                    {
+                      backgroundColor: colors.primarySoft,
+                      borderColor: colors.primaryBorder,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.courseBadgeText, { color: colors.primary }]}>
+                    {c.code}
+                  </Text>
                 </View>
-                <View style={styles.studentsBadge}>
-                  <Feather name="users" size={12} color={COLORS.primary} style={{ marginRight: 4 }} />
-                  <Text style={styles.studentsBadgeText}>{c.totalStudents} Students</Text>
+                <View
+                  style={[
+                    styles.studentsBadge,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.borderLight,
+                    },
+                  ]}
+                >
+                  <Feather
+                    name="users"
+                    size={12}
+                    color={colors.primary}
+                    style={{ marginRight: 4 }}
+                  />
+                  <Text
+                    style={[
+                      styles.studentsBadgeText,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {c.totalStudents} Students
+                  </Text>
                 </View>
               </View>
 
-              <Text style={styles.sectionTitle}>{c.section}</Text>
-              <Text style={styles.courseName}>{c.name}</Text>
-              <Text style={styles.deptName}>{c.department}</Text>
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+                {c.section}
+              </Text>
+              <Text style={[styles.courseName, { color: colors.textSecondary }]}>
+                {c.name}
+              </Text>
+              <Text style={[styles.deptName, { color: colors.textMuted }]}>
+                {c.department}
+              </Text>
             </View>
           ))
         )}
@@ -152,14 +237,26 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
         onRequestClose={() => setIsModalOpen(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
+          <View
+            style={[
+              styles.modalCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
             <View style={styles.modalHeader}>
               <View>
-                <Text style={styles.modalTitle}>Add New Class Section</Text>
-                <Text style={styles.modalSubtitle}>Creates section for student enrollment and activities</Text>
+                <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
+                  Add Academic Class Section
+                </Text>
+                <Text style={[styles.modalSubtitle, { color: colors.textSecondary }]}>
+                  Creates section for student enrollment and instructor assignments
+                </Text>
               </View>
               <TouchableOpacity onPress={() => setIsModalOpen(false)}>
-                <Feather name="x" size={20} color={COLORS.textSecondary} />
+                <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
@@ -169,6 +266,7 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
               value={code}
               onChangeText={setCode}
               leftIcon="book"
+              autoCapitalize="characters"
             />
 
             <Input
@@ -221,35 +319,28 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
   },
   header: {
     padding: SPACING.md,
-    backgroundColor: COLORS.surface,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
     gap: SPACING.sm,
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceSubtle,
     borderRadius: RADIUS.md,
     paddingHorizontal: SPACING.sm,
     paddingVertical: 8,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
   },
   searchInput: {
     flex: 1,
     fontSize: 13,
-    color: COLORS.textPrimary,
   },
   addBtn: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: COLORS.primary,
     borderRadius: RADIUS.md,
     paddingVertical: 10,
   },
@@ -263,12 +354,10 @@ const styles = StyleSheet.create({
     paddingBottom: SPACING.xl,
   },
   classCard: {
-    backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
     padding: SPACING.md,
     marginBottom: SPACING.sm,
     borderWidth: 1,
-    borderColor: COLORS.borderLight,
     ...SHADOWS.card,
   },
   classHeader: {
@@ -278,43 +367,38 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.xs,
   },
   courseBadge: {
-    backgroundColor: GREEN_PALETTE[100],
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: RADIUS.sm,
+    borderWidth: 1,
   },
   courseBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: COLORS.primary,
   },
   studentsBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceSubtle,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: RADIUS.full,
+    borderWidth: 1,
   },
   studentsBadgeText: {
     fontSize: 11,
     fontWeight: '600',
-    color: COLORS.textSecondary,
   },
   sectionTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: COLORS.textPrimary,
-    marginTop: 2,
+    marginTop: 3,
   },
   courseName: {
     fontSize: 13,
-    color: COLORS.textSecondary,
     marginTop: 2,
   },
   deptName: {
     fontSize: 11,
-    color: COLORS.textMuted,
     marginTop: 4,
   },
   emptyContainer: {
@@ -325,12 +409,10 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: COLORS.textPrimary,
     marginBottom: 4,
   },
   emptyText: {
     fontSize: 13,
-    color: COLORS.textSecondary,
     textAlign: 'center',
     paddingHorizontal: SPACING.lg,
   },
@@ -343,9 +425,9 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     width: '100%',
-    backgroundColor: COLORS.surface,
     borderRadius: RADIUS.xl,
     padding: SPACING.lg,
+    borderWidth: 1,
     ...SHADOWS.modal,
   },
   modalHeader: {
@@ -357,11 +439,9 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: COLORS.textPrimary,
   },
   modalSubtitle: {
     fontSize: 12,
-    color: COLORS.textSecondary,
     marginTop: 2,
   },
   modalFooter: {

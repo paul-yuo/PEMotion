@@ -30,7 +30,7 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
   onLogout,
   onUpdateAvatar,
 }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
 
@@ -124,6 +124,7 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
     >
       {/* Identity Card */}
       <View
@@ -131,7 +132,7 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
           styles.profileCard,
           {
             backgroundColor: colors.surface,
-            borderColor: colors.border,
+            borderColor: colors.borderLight,
           },
         ]}
       >
@@ -145,7 +146,7 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
           style={{ marginBottom: SPACING.md }}
         />
         <Text style={[styles.name, { color: colors.textPrimary }]}>{adminProfile.name}</Text>
-        <Text style={[styles.email, { color: colors.textMuted }]}>{adminProfile.email}</Text>
+        <Text style={[styles.email, { color: colors.textSecondary }]}>{adminProfile.email}</Text>
 
         <View
           style={[
@@ -156,8 +157,8 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
             },
           ]}
         >
-          <Feather name="shield" size={13} color={colors.primary} style={{ marginRight: 4 }} />
-          <Text style={[styles.roleBadgeText, { color: colors.primary }]}>Administrator</Text>
+          <Feather name="shield" size={13} color={colors.primary} style={{ marginRight: 5 }} />
+          <Text style={[styles.roleBadgeText, { color: colors.primary }]}>Campus Administrator</Text>
         </View>
       </View>
 
@@ -170,35 +171,39 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
           styles.infoCard,
           {
             backgroundColor: colors.surface,
-            borderColor: colors.border,
+            borderColor: colors.borderLight,
           },
         ]}
       >
         <View style={styles.infoRow}>
-          <Feather name="credit-card" size={16} color={colors.primary} style={{ marginRight: 10 }} />
+          <Feather name="credit-card" size={16} color={colors.primary} style={{ marginRight: 12 }} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Administrator ID</Text>
-            <Text style={[styles.infoValue, { color: colors.textPrimary }]}>{adminProfile.adminId}</Text>
+            <Text style={[styles.infoValue, { color: colors.textPrimary }]}>
+              {adminProfile.adminId || 'ADM-2026-001'}
+            </Text>
           </View>
         </View>
 
-        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+        <View style={[styles.divider, { backgroundColor: colors.borderLight }]} />
 
         <View style={styles.infoRow}>
-          <Feather name="briefcase" size={16} color={colors.primary} style={{ marginRight: 10 }} />
+          <Feather name="briefcase" size={16} color={colors.primary} style={{ marginRight: 12 }} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Office / Department</Text>
             <Text style={[styles.infoValue, { color: colors.textPrimary }]}>{adminProfile.department}</Text>
           </View>
         </View>
 
-        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+        <View style={[styles.divider, { backgroundColor: colors.borderLight }]} />
 
         <View style={styles.infoRow}>
-          <Feather name="map-pin" size={16} color={colors.primary} style={{ marginRight: 10 }} />
+          <Feather name="map-pin" size={16} color={colors.primary} style={{ marginRight: 12 }} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Campus Assignment</Text>
-            <Text style={[styles.infoValue, { color: colors.textPrimary }]}>{adminProfile.campus}</Text>
+            <Text style={[styles.infoValue, { color: colors.textPrimary }]}>
+              {adminProfile.campus || 'CvSU-CCAT Campus'}
+            </Text>
           </View>
         </View>
       </View>
@@ -218,7 +223,7 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
           styles.infoCard,
           {
             backgroundColor: colors.surface,
-            borderColor: colors.border,
+            borderColor: colors.borderLight,
           },
         ]}
       >
@@ -226,24 +231,31 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
           <Feather
             name={isConfigured ? 'check-circle' : 'alert-circle'}
             size={16}
-            color={isConfigured ? '#059669' : '#DC2626'}
-            style={{ marginRight: 10 }}
+            color={isConfigured ? (isDark ? '#34D399' : '#059669') : (isDark ? '#F87171' : '#DC2626')}
+            style={{ marginRight: 12 }}
           />
           <View style={{ flex: 1 }}>
             <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Supabase Backend</Text>
-            <Text style={[styles.infoValue, { color: isConfigured ? '#059669' : '#DC2626' }]}>
+            <Text
+              style={[
+                styles.infoValue,
+                { color: isConfigured ? (isDark ? '#34D399' : '#059669') : (isDark ? '#F87171' : '#DC2626') },
+              ]}
+            >
               {isConfigured ? 'Connected & Synchronized' : 'Offline / Unconfigured'}
             </Text>
           </View>
         </View>
 
-        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+        <View style={[styles.divider, { backgroundColor: colors.borderLight }]} />
 
         <View style={styles.infoRow}>
-          <Feather name="lock" size={16} color={colors.primary} style={{ marginRight: 10 }} />
+          <Feather name="lock" size={16} color={colors.primary} style={{ marginRight: 12 }} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Security Level</Text>
-            <Text style={[styles.infoValue, { color: colors.textPrimary }]}>Row Level Security (RLS) Enforced</Text>
+            <Text style={[styles.infoValue, { color: colors.textPrimary }]}>
+              Row Level Security (RLS) Enforced
+            </Text>
           </View>
         </View>
       </View>
@@ -254,8 +266,11 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
           title="Sign Out of Admin Portal"
           variant="outline"
           onPress={handleLogout}
-          style={{ borderColor: '#FCA5A5' }}
-          textStyle={{ color: '#DC2626' }}
+          style={{
+            borderColor: isDark ? 'rgba(239, 68, 68, 0.4)' : '#FCA5A5',
+            backgroundColor: isDark ? 'rgba(239, 68, 68, 0.1)' : '#FEF2F2',
+          }}
+          textStyle={{ color: isDark ? '#F87171' : '#DC2626' }}
         />
       </View>
 
@@ -287,19 +302,6 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.lg,
     borderWidth: 1,
     ...SHADOWS.card,
-  },
-  avatarWrap: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.md,
-  },
-  avatarText: {
-    fontSize: 24,
-    fontWeight: '800',
   },
   name: {
     fontSize: 20,
