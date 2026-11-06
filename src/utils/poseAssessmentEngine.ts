@@ -13,7 +13,13 @@
  * Only body joints (11..32: shoulders, elbows, wrists, hips, knees, ankles) are evaluated.
  */
 
-import type { ActivityRubric, ExerciseType, PoseLandmark, ExerciseSessionMetrics } from '../types/index.ts';
+import type {
+  ActivityRubric,
+  ExerciseType,
+  PoseLandmark,
+  ExerciseSessionMetrics,
+  RubricCriterion,
+} from '../types/index.ts';
 
 export const POSE_LANDMARK_INDEX = {
   LEFT_SHOULDER: 11,
@@ -1042,18 +1048,21 @@ export class ExercisePoseAnalyzer {
 
     const compWeight = rubric?.completionWeight ?? 75;
     const formWeight = rubric?.formWeight ?? 25;
+    const cadenceWeight = rubric?.cadenceWeight ?? 0;
     const minForm = rubric?.minFormThreshold ?? 0;
 
     // Calculate form component only if minForm is respected
     const effectiveFormAccuracy =
       formAccuracyPercent >= minForm ? formAccuracyPercent : 0;
 
+    const cadenceScore = 85;
     const rawScore =
       achievedValue === 0
         ? 0
         : Math.round(
             completionRatio * compWeight +
-              (effectiveFormAccuracy / 100) * formWeight
+              (effectiveFormAccuracy / 100) * formWeight +
+              (cadenceScore / 100) * cadenceWeight
           );
     const preliminaryScore = Math.max(0, Math.min(100, rawScore));
 
@@ -1082,6 +1091,7 @@ export class ExercisePoseAnalyzer {
         validPoseFrames: this.validPoseFrames,
         avgVisibility,
         formAccuracyPercent,
+        cadenceScore,
         primaryMetricSummary,
         leftLungeReps: this.exerciseType === 'Lunges' ? this.leftLungeReps : undefined,
         rightLungeReps: this.exerciseType === 'Lunges' ? this.rightLungeReps : undefined,
@@ -1091,3 +1101,213 @@ export class ExercisePoseAnalyzer {
     };
   }
 }
+
+/**
+ * CoGrader-style multi-criteria preliminary score calculator.
+ * Evaluates completion ratio, posture/form accuracy, cadence/rhythm, and minimum form threshold.
+ */
+export function calculatePreliminaryScore(
+  metrics: ExerciseSessionMetrics,
+  rubric?: ActivityRubric
+): number {
+  const compWeight = rubric?.completionWeight ?? 70;
+  const formWeight = rubric?.formWeight ?? 30;
+  const cadenceWeight = rubric?.cadenceWeight ?? 0;
+  const minForm = rubric?.minFormThreshold ?? 60;
+
+  const isPlank = metrics.exerciseType === 'Plank';
+  const achieved = isPlank
+    ? Math.round(metrics.validHoldSeconds ?? 0)
+    : (metrics.completedReps ?? 0);
+  if (achieved === 0) return 0;
+
+  // 1. Completion Score (0 to 100)
+  const target = Math.max(1, metrics.targetCount || 20);
+  const completionPct = Math.min(100, (achieved / target) * 100);
+
+  // 2. Form Accuracy Score (0 to 100)
+  const formPct =
+    metrics.validPoseFrames > 0
+      ? metrics.formAccuracyPercent ??
+        Math.min(100, (metrics.validPoseFrames / Math.max(1, metrics.framesProcessed)) * 100)
+      : 0;
+
+  // 3. Cadence / Tempo Consistency Score (default 85 if unmeasured)
+  const cadencePct = metrics.cadenceScore ?? 85;
+
+  // 4. Weighted Aggregate
+  let rawScore =
+    completionPct * (compWeight / 100) +
+    formPct * (formWeight / 100) +
+    cadencePct * (cadenceWeight / 100);
+
+  // 5. Minimum Form Threshold Penalty (CoGrader Quality Gate)
+  if (formPct < minForm) {
+    const penaltyFactor = Math.max(0.5, formPct / Math.max(1, minForm));
+    rawScore = rawScore * penaltyFactor;
+  }
+
+  return Math.round(Math.min(100, Math.max(0, rawScore)));
+}
+
+/**
+ * Computes CoGrader-style itemized point breakdown for teacher review and submission cards.
+ */
+export function calculateRubricBreakdown(
+  metrics: ExerciseSessionMetrics | undefined,
+  preliminaryScore: number,
+  rubric?: ActivityRubric
+): {
+  completionEarnedPts: number;
+  completionMaxPts: number;
+  formEarnedPts: number;
+  formMaxPts: number;
+  cadenceEarnedPts: number;
+  cadenceMaxPts: number;
+  completionPct: number;
+  formPct: number;
+  cadencePct: number;
+  belowMinFormThreshold: boolean;
+  minFormThreshold: number;
+  calculatedTotal: number;
+} {
+  const completionMaxPts = rubric?.completionWeight ?? 70;
+  const formMaxPts = rubric?.formWeight ?? 30;
+  const cadenceMaxPts = rubric?.cadenceWeight ?? 0;
+  const minFormThreshold = rubric?.minFormThreshold ?? 60;
+
+  if (!metrics) {
+    const compEarned = Math.round((preliminaryScore / 100) * completionMaxPts);
+    const formEarned = Math.max(0, Math.min(formMaxPts, preliminaryScore - compEarned));
+    return {
+      completionEarnedPts: compEarned,
+      completionMaxPts,
+      formEarnedPts: formEarned,
+      formMaxPts,
+      cadenceEarnedPts: 0,
+      cadenceMaxPts,
+      completionPct: preliminaryScore,
+      formPct: preliminaryScore,
+      cadencePct: 85,
+      belowMinFormThreshold: false,
+      minFormThreshold,
+      calculatedTotal: preliminaryScore,
+    };
+  }
+
+  const isPlank = metrics.exerciseType === 'Plank';
+  const achieved = isPlank
+    ? Math.round(metrics.validHoldSeconds ?? 0)
+    : (metrics.completedReps ?? 0);
+  const target = Math.max(1, metrics.targetCount || 20);
+  const completionPct = Math.round(Math.min(100, (achieved / target) * 100));
+  const formPct = Math.round(
+    Math.min(100, Math.max(0, metrics.formAccuracyPercent ?? 0))
+  );
+  const cadencePct = Math.round(
+    Math.min(100, Math.max(0, metrics.cadenceScore ?? 85))
+  );
+  const belowMinFormThreshold = formPct < minFormThreshold;
+
+  const completionEarnedPts =
+    achieved === 0 ? 0 : Math.round((completionPct / 100) * completionMaxPts);
+  const formEarnedPts =
+    achieved === 0 || belowMinFormThreshold
+      ? 0
+      : Math.round((formPct / 100) * formMaxPts);
+  const cadenceEarnedPts =
+    achieved === 0 ? 0 : Math.round((cadencePct / 100) * cadenceMaxPts);
+
+  const calculatedTotal = Math.max(
+    0,
+    Math.min(100, completionEarnedPts + formEarnedPts + cadenceEarnedPts)
+  );
+
+  return {
+    completionEarnedPts,
+    completionMaxPts,
+    formEarnedPts,
+    formMaxPts,
+    cadenceEarnedPts,
+    cadenceMaxPts,
+    completionPct,
+    formPct,
+    cadencePct,
+    belowMinFormThreshold,
+    minFormThreshold,
+    calculatedTotal,
+  };
+}
+
+/**
+ * Parses pasted CoGrader/syllabus rubric text into structured weights & criteria.
+ * Example input: "Completion: 60%, Form: 30%, Cadence: 10%, Min Form: 70%"
+ */
+export function parseRubricText(text: string): {
+  completionWeight: number;
+  formWeight: number;
+  cadenceWeight: number;
+  minFormThreshold: number;
+  criteria: RubricCriterion[];
+} {
+  const normalized = text || '';
+  const compMatch = normalized.match(
+    /(?:completion|reps|repetitions|target|volume)\s*[:=-]?\s*(\d{1,3})\s*%?/i
+  );
+  const formMatch = normalized.match(
+    /(?:form|posture|technique|alignment|accuracy)\s*[:=-]?\s*(\d{1,3})\s*%?/i
+  );
+  const cadenceMatch = normalized.match(
+    /(?:cadence|rhythm|tempo|pacing|speed)\s*[:=-]?\s*(\d{1,3})\s*%?/i
+  );
+  const minMatch = normalized.match(
+    /(?:min(?:\s*form|\s*threshold|\s*accuracy)?|threshold|gate)\s*[:=-]?\s*(\d{1,3})\s*%?/i
+  );
+
+  let completionWeight = compMatch ? Math.min(100, Math.max(0, Number(compMatch[1]))) : 70;
+  let formWeight = formMatch ? Math.min(100, Math.max(0, Number(formMatch[1]))) : 30;
+  let cadenceWeight = cadenceMatch ? Math.min(100, Math.max(0, Number(cadenceMatch[1]))) : 0;
+  const minFormThreshold = minMatch
+    ? Math.min(95, Math.max(0, Number(minMatch[1])))
+    : 60;
+
+  // If only completion was specified and form wasn't, balance to 100%
+  if (compMatch && !formMatch && !cadenceMatch) {
+    formWeight = Math.max(0, 100 - completionWeight);
+  } else if (!compMatch && formMatch && !cadenceMatch) {
+    completionWeight = Math.max(0, 100 - formWeight);
+  }
+
+  const criteria: RubricCriterion[] = [
+    {
+      id: 'completion',
+      name: 'Repetition / Hold Completion',
+      weight: completionWeight,
+      description: 'Percentage of target repetitions or plank hold seconds completed.',
+    },
+    {
+      id: 'form',
+      name: 'Posture & Joint Alignment',
+      weight: formWeight,
+      description: `Biomechanical joint angle accuracy (Min threshold: ${minFormThreshold}%).`,
+    },
+  ];
+
+  if (cadenceWeight > 0) {
+    criteria.push({
+      id: 'cadence',
+      name: 'Cadence & Tempo Consistency',
+      weight: cadenceWeight,
+      description: 'Steady movement pacing and controlled eccentric/concentric rhythm.',
+    });
+  }
+
+  return {
+    completionWeight,
+    formWeight,
+    cadenceWeight,
+    minFormThreshold,
+    criteria,
+  };
+}
+

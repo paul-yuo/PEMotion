@@ -22,7 +22,12 @@
  *  11. Missing/occluded landmarks safely report 'out_of_frame' without false counts.
  */
 
-import { ExercisePoseAnalyzer } from '../poseAssessmentEngine.ts';
+import {
+  ExercisePoseAnalyzer,
+  calculatePreliminaryScore,
+  calculateRubricBreakdown,
+  parseRubricText,
+} from '../poseAssessmentEngine.ts';
 import type { PoseLandmark } from '../../types/index.ts';
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
@@ -624,4 +629,55 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
   console.log('✓ Test 18 passed: Rubric minFormThreshold successfully enforces technique standards');
 }
 
-console.log('ALL 18 POSE ENGINE HARDENING TESTS PASSED!');
+// 19. CoGrader Rubric Importer, Breakdown & Multi-Criteria Preliminary Score
+{
+  const parsed = parseRubricText(
+    'Completion: 60%, Form: 30%, Cadence: 10%, Min Form: 70%'
+  );
+  assertEqual(parsed.completionWeight, 60, 'Parsed completionWeight must be 60');
+  assertEqual(parsed.formWeight, 30, 'Parsed formWeight must be 30');
+  assertEqual(parsed.cadenceWeight, 10, 'Parsed cadenceWeight must be 10');
+  assertEqual(parsed.minFormThreshold, 70, 'Parsed minFormThreshold must be 70');
+  assertEqual(parsed.criteria.length, 3, 'Parsed criteria should contain 3 items');
+
+  const sampleMetrics = {
+    source: 'mediapipe_pose_landmarker' as const,
+    exerciseType: 'Squat' as const,
+    targetCount: 20,
+    completedReps: 20,
+    validHoldSeconds: 0,
+    totalSessionSeconds: 30,
+    framesProcessed: 100,
+    validPoseFrames: 90,
+    avgVisibility: 92,
+    formAccuracyPercent: 90,
+    cadenceScore: 100,
+    primaryMetricSummary: 'Last joint angle 172°',
+  };
+
+  const coGraderScore = calculatePreliminaryScore(sampleMetrics, {
+    completionWeight: 60,
+    formWeight: 30,
+    cadenceWeight: 10,
+    minFormThreshold: 70,
+    presetName: 'CoGrader 60/30/10',
+  });
+  // 100% * 0.60 (60) + 90% * 0.30 (27) + 100% * 0.10 (10) = 97
+  assertEqual(coGraderScore, 97, 'Multi-criteria CoGrader preliminary score should equal 97');
+
+  const breakdown = calculateRubricBreakdown(sampleMetrics, coGraderScore, {
+    completionWeight: 60,
+    formWeight: 30,
+    cadenceWeight: 10,
+    minFormThreshold: 70,
+    presetName: 'CoGrader 60/30/10',
+  });
+  assertEqual(breakdown.completionEarnedPts, 60, 'Completion earned points should be 60');
+  assertEqual(breakdown.formEarnedPts, 27, 'Form earned points should be 27');
+  assertEqual(breakdown.cadenceEarnedPts, 10, 'Cadence earned points should be 10');
+  assertEqual(breakdown.calculatedTotal, 97, 'Breakdown calculated total should be 97');
+
+  console.log('✓ Test 19 passed: CoGrader rubric text parser, multi-criteria score, and point breakdown verified');
+}
+
+console.log('ALL 19 POSE ENGINE HARDENING TESTS PASSED!');

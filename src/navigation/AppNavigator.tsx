@@ -1136,6 +1136,16 @@ export const AppNavigator: React.FC = () => {
       <ReviewSubmissionModal
         visible={!!selectedSubmission}
         submission={selectedSubmission}
+        rubric={
+          selectedSubmission
+            ? teacherActivities.find(
+                (a) =>
+                  a.id === selectedSubmission.activityId ||
+                  (a.exerciseType === selectedSubmission.exercise &&
+                    a.section === selectedSubmission.section)
+              )?.rubric
+            : undefined
+        }
         onClose={() => setSelectedSubmission(null)}
         onApproveGrade={handleApproveGrade}
       />

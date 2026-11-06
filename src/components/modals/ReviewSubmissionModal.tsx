@@ -12,13 +12,15 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Submission } from '../../types';
+import { ActivityRubric, Submission } from '../../types';
+import { calculateRubricBreakdown } from '../../utils/poseAssessmentEngine';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
 
 interface ReviewSubmissionModalProps {
   visible: boolean;
   submission: Submission | null;
+  rubric?: ActivityRubric;
   onClose: () => void;
   onApproveGrade: (
     submissionId: string,
@@ -27,9 +29,16 @@ interface ReviewSubmissionModalProps {
   ) => void;
 }
 
+const FEEDBACK_PRESETS = [
+  'Excellent joint alignment and full range of motion throughout all repetitions.',
+  'Good form and cadence. Keep your movements controlled throughout the set.',
+  'Solid repetition volume; focus on deeper knee flexion and upright torso posture.',
+];
+
 export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
   visible,
   submission,
+  rubric,
   onClose,
   onApproveGrade,
 }) => {
@@ -62,6 +71,11 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
 
   const isLivePose = submission.dataSource === 'live_mediapipe_pose';
   const metrics = submission.sessionMetrics;
+  const breakdown = calculateRubricBreakdown(
+    metrics,
+    submission.preliminaryScore,
+    rubric
+  );
 
   const handleApprove = () => {
     const parsed = parseInt(finalGrade.trim(), 10);
@@ -185,7 +199,7 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                   {submission.preliminaryScore}/100
                 </Text>
                 <Text style={[styles.scoreCaption, { color: colors.textMuted }]}>
-                  Pose Landmarker
+                  CoGrader Rubric
                 </Text>
               </View>
               <View
@@ -217,6 +231,212 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                 </View>
                 <Text style={[styles.scoreCaption, { color: colors.textMuted }]}>
                   Teacher Verified
+                </Text>
+              </View>
+            </View>
+
+            {/* Quick Grade Adjustment Chips */}
+            <View style={styles.quickGradeRow}>
+              {[
+                {
+                  label: `Use Prelim (${submission.preliminaryScore})`,
+                  val: submission.preliminaryScore,
+                },
+                {
+                  label: '+5 Bonus',
+                  val: Math.min(100, submission.preliminaryScore + 5),
+                },
+                { label: '95', val: 95 },
+                { label: '100', val: 100 },
+              ].map((chip) => {
+                const isSelected = Number(finalGrade) === chip.val;
+                return (
+                  <TouchableOpacity
+                    key={chip.label}
+                    style={[
+                      styles.quickGradeChip,
+                      {
+                        backgroundColor: isSelected
+                          ? colors.primary
+                          : colors.surfaceSubtle,
+                        borderColor: isSelected ? colors.primary : colors.border,
+                      },
+                    ]}
+                    onPress={() => setFinalGrade(String(chip.val))}
+                  >
+                    <Text
+                      style={[
+                        styles.quickGradeChipText,
+                        {
+                          color: isSelected
+                            ? colors.textInverse
+                            : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {chip.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Part D: CoGrader-Style Rubric Breakdown */}
+            <Text
+              style={[
+                styles.sectionHeading,
+                { color: colors.textPrimary },
+              ]}
+            >
+              CoGrader Rubric Breakdown (
+              {rubric?.presetName || 'Balanced (70/30)'})
+            </Text>
+            <View
+              style={[
+                styles.rubricBreakdownBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View style={styles.breakdownRow}>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.breakdownCriterionTitle,
+                      { color: colors.textPrimary },
+                    ]}
+                  >
+                    Repetitions ({breakdown.completionMaxPts}% weight)
+                  </Text>
+                  <Text
+                    style={[
+                      styles.breakdownCriterionSub,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {submission.completedRepsOrDuration} ({breakdown.completionPct}%
+                    of target)
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.breakdownPointsText,
+                    { color: colors.primaryDark },
+                  ]}
+                >
+                  Earned {breakdown.completionEarnedPts} /{' '}
+                  {breakdown.completionMaxPts} pts
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.breakdownDivider,
+                  { backgroundColor: colors.borderLight },
+                ]}
+              />
+
+              <View style={styles.breakdownRow}>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.breakdownCriterionTitle,
+                      { color: colors.textPrimary },
+                    ]}
+                  >
+                    Form Accuracy ({breakdown.formMaxPts}% weight)
+                  </Text>
+                  <Text
+                    style={[
+                      styles.breakdownCriterionSub,
+                      {
+                        color: breakdown.belowMinFormThreshold
+                          ? colors.error
+                          : colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    {breakdown.formPct}% valid posture (Min gate:{' '}
+                    {breakdown.minFormThreshold}%)
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.breakdownPointsText,
+                    {
+                      color: breakdown.belowMinFormThreshold
+                        ? colors.error
+                        : colors.primaryDark,
+                    },
+                  ]}
+                >
+                  Earned {breakdown.formEarnedPts} / {breakdown.formMaxPts} pts
+                </Text>
+              </View>
+
+              {breakdown.cadenceMaxPts > 0 && (
+                <>
+                  <View
+                    style={[
+                      styles.breakdownDivider,
+                      { backgroundColor: colors.borderLight },
+                    ]}
+                  />
+                  <View style={styles.breakdownRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={[
+                          styles.breakdownCriterionTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        Cadence & Rhythm ({breakdown.cadenceMaxPts}% weight)
+                      </Text>
+                      <Text
+                        style={[
+                          styles.breakdownCriterionSub,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {breakdown.cadencePct}% tempo consistency
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.breakdownPointsText,
+                        { color: colors.primaryDark },
+                      ]}
+                    >
+                      Earned {breakdown.cadenceEarnedPts} /{' '}
+                      {breakdown.cadenceMaxPts} pts
+                    </Text>
+                  </View>
+                </>
+              )}
+
+              <View
+                style={[
+                  styles.breakdownTotalRow,
+                  { borderTopColor: colors.border },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.breakdownTotalLabel,
+                    { color: colors.textPrimary },
+                  ]}
+                >
+                  Calculated Preliminary Score:
+                </Text>
+                <Text
+                  style={[
+                    styles.breakdownTotalValue,
+                    { color: colors.primary },
+                  ]}
+                >
+                  {submission.preliminaryScore} / 100
                 </Text>
               </View>
             </View>
@@ -344,8 +564,33 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                 { color: colors.textPrimary },
               ]}
             >
-              Teacher Feedback
+              Pedagogical Feedback
             </Text>
+            <View style={styles.feedbackPresetRow}>
+              {FEEDBACK_PRESETS.map((preset, i) => (
+                <TouchableOpacity
+                  key={`fb-${i}`}
+                  style={[
+                    styles.feedbackPresetChip,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                  onPress={() => setFeedback(preset)}
+                >
+                  <Text
+                    style={[
+                      styles.feedbackPresetText,
+                      { color: colors.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {preset}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
             <TextInput
               style={[
                 styles.feedbackInput,
@@ -400,7 +645,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: RADIUS.xl,
     borderTopRightRadius: RADIUS.xl,
     padding: SPACING.xl,
-    maxHeight: '90%',
+    maxHeight: '92%',
     ...SHADOWS.modal,
   },
   header: {
@@ -491,7 +736,7 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     borderWidth: 1,
     borderColor: COLORS.border,
-    marginBottom: SPACING.md,
+    marginBottom: SPACING.xs,
   },
   scoreColumn: {
     flex: 1,
@@ -537,6 +782,66 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: COLORS.textMuted,
     marginTop: 4,
+  },
+  quickGradeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: SPACING.md,
+  },
+  quickGradeChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+  },
+  quickGradeChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  rubricBreakdownBox: {
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    padding: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  breakdownRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  breakdownCriterionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  breakdownCriterionSub: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  breakdownPointsText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  breakdownDivider: {
+    height: 1,
+    marginVertical: 6,
+  },
+  breakdownTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+  },
+  breakdownTotalLabel: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  breakdownTotalValue: {
+    fontSize: 15,
+    fontWeight: '800',
   },
   noticeBox: {
     flexDirection: 'row',
@@ -584,6 +889,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.textPrimary,
+  },
+  feedbackPresetRow: {
+    gap: 6,
+    marginBottom: 8,
+  },
+  feedbackPresetChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  feedbackPresetText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   feedbackInput: {
     backgroundColor: COLORS.surface,

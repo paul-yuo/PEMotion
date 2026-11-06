@@ -7,11 +7,18 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
+  TextInput,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING, ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Activity, ActivityRubric, ExerciseType } from '../../types';
+import {
+  Activity,
+  ActivityRubric,
+  ExerciseType,
+  RubricCriterion,
+} from '../../types';
+import { parseRubricText } from '../../utils/poseAssessmentEngine';
 import { Button } from '../common/Button';
 import { Input } from '../common/Input';
 
@@ -37,38 +44,76 @@ const DEFAULT_SECTIONS = [
   'BSEMC 1A - PE 1',
 ];
 
-function formatFutureDate(daysFromNow: number): string {
+function getFutureDateIso(daysFromNow: number): string {
   const d = new Date();
+  d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() + daysFromNow);
-  return d.toLocaleDateString('en-GB', {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function formatIsoToDisplayDate(isoDate: string): string {
+  const parsed = new Date(`${isoDate}T00:00:00`);
+  if (isNaN(parsed.getTime())) return isoDate;
+  return parsed.toLocaleDateString('en-GB', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   });
 }
 
+function getRelativeDaysLabel(isoDate: string): string {
+  const parsed = new Date(`${isoDate}T00:00:00`);
+  if (isNaN(parsed.getTime())) return '';
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.round(
+    (parsed.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+  );
+  if (diffDays === 0) return 'Due Today';
+  if (diffDays === 1) return 'In 1 day';
+  if (diffDays > 1) return `In ${diffDays} days`;
+  return `${Math.abs(diffDays)} days ago`;
+}
+
+type RubricTabMode = 'presets' | 'custom' | 'import';
+
 const RUBRIC_PRESETS: Array<{
   name: string;
+  label: string;
+  description: string;
   completionWeight: number;
   formWeight: number;
+  cadenceWeight: number;
   minFormThreshold: number;
 }> = [
   {
     name: 'Balanced (70/30)',
+    label: 'Standard Athletic (70/30)',
+    description: '70% Completion / 30% Form, Min 60% Form',
     completionWeight: 70,
     formWeight: 30,
+    cadenceWeight: 0,
     minFormThreshold: 60,
   },
   {
     name: 'Technique Focus (50/50)',
+    label: 'Technique Mastery (50/50)',
+    description: '50% Completion / 50% Form, Min 70% Form',
     completionWeight: 50,
     formWeight: 50,
+    cadenceWeight: 0,
     minFormThreshold: 70,
   },
   {
     name: 'Endurance Challenge (80/20)',
+    label: 'Endurance Challenge (80/20)',
+    description: '80% Completion / 20% Form, Min 50% Form',
     completionWeight: 80,
     formWeight: 20,
+    cadenceWeight: 0,
     minFormThreshold: 50,
   },
 ];
@@ -93,17 +138,35 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   // Strict numeric reps / duration
   const [targetNumber, setTargetNumber] = useState('20');
 
-  // Structured submission deadline date
-  const [dueDate, setDueDate] = useState(() => formatFutureDate(7));
-  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+  // Interactive Date Field State (Part A)
+  const [dateInputText, setDateInputText] = useState(() => getFutureDateIso(7));
+  const [dueDate, setDueDate] = useState(() =>
+    formatIsoToDisplayDate(getFutureDateIso(7))
+  );
+  const [dateError, setDateError] = useState<string | null>(null);
+  const [isCalendarModalOpen, setIsCalendarModalOpen] = useState(false);
+  const [calendarViewDate, setCalendarViewDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 7);
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
 
-  // Rubric Configuration
+  // CoGrader-Style Rubric Configuration (Part B)
+  const [rubricTab, setRubricTab] = useState<RubricTabMode>('presets');
   const [activePreset, setActivePreset] = useState('Balanced (70/30)');
   const [completionWeight, setCompletionWeight] = useState(70);
   const [formWeight, setFormWeight] = useState(30);
+  const [cadenceWeight, setCadenceWeight] = useState(0);
   const [minFormThreshold, setMinFormThreshold] = useState(60);
+  const [rubricImportText, setRubricImportText] = useState(
+    'Completion: 60%, Form: 30%, Cadence: 10%, Min Form: 70%'
+  );
+  const [importStatusMsg, setImportStatusMsg] = useState<string | null>(null);
 
   const [instructions, setInstructions] = useState('');
+
+  const weightsSum = completionWeight + formWeight + cadenceWeight;
+  const isWeightsValid = weightsSum === 100;
 
   const handleExerciseChange = (ex: ExerciseType) => {
     setSelectedExercise(ex);
@@ -114,18 +177,143 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
     }
   };
 
-  const handleApplyPreset = (preset: typeof RUBRIC_PRESETS[0]) => {
+  // Interactive Date Validation & Formatting (Part A)
+  const handleDateChange = (rawText: string) => {
+    // Auto-format digits into YYYY-MM-DD when typing
+    const cleaned = rawText.replace(/[^0-9-]/g, '');
+    setDateInputText(cleaned);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
+      setDateError('Enter date in YYYY-MM-DD format (e.g., 2026-11-15)');
+      return;
+    }
+
+    const [y, m, d] = cleaned.split('-').map(Number);
+    const parsed = new Date(y, m - 1, d);
+    if (
+      isNaN(parsed.getTime()) ||
+      parsed.getFullYear() !== y ||
+      parsed.getMonth() !== m - 1 ||
+      parsed.getDate() !== d
+    ) {
+      setDateError('Invalid calendar date');
+      return;
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (parsed < today) {
+      setDateError('Deadline cannot be in the past');
+      return;
+    }
+
+    setDateError(null);
+    setDueDate(
+      parsed.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      })
+    );
+  };
+
+  const applyQuickOffsetDays = (daysFromNow: number) => {
+    const iso = getFutureDateIso(daysFromNow);
+    handleDateChange(iso);
+  };
+
+  // Calendar grid helper
+  const calendarDays = useMemo(() => {
+    const year = calendarViewDate.getFullYear();
+    const month = calendarViewDate.getMonth();
+    const firstDayOfWeek = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells: Array<{ day: number | null; iso: string | null; isPast: boolean }> = [];
+
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      cells.push({ day: null, iso: null, isPast: false });
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const cellDate = new Date(year, month, day);
+      const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      cells.push({
+        day,
+        iso,
+        isPast: cellDate < today,
+      });
+    }
+    return cells;
+  }, [calendarViewDate]);
+
+  // Rubric Handlers (Part B)
+  const handleApplyPreset = (preset: (typeof RUBRIC_PRESETS)[0]) => {
     setActivePreset(preset.name);
     setCompletionWeight(preset.completionWeight);
     setFormWeight(preset.formWeight);
+    setCadenceWeight(preset.cadenceWeight);
     setMinFormThreshold(preset.minFormThreshold);
+    setImportStatusMsg(null);
   };
 
-  const adjustCompletionWeight = (delta: number) => {
-    const nextComp = Math.max(10, Math.min(90, completionWeight + delta));
-    setCompletionWeight(nextComp);
-    setFormWeight(100 - nextComp);
+  const adjustWeightField = (
+    field: 'completion' | 'form' | 'cadence',
+    delta: number
+  ) => {
     setActivePreset('Custom Rubric');
+    setImportStatusMsg(null);
+    if (field === 'completion') {
+      const next = Math.max(0, Math.min(100, completionWeight + delta));
+      setCompletionWeight(next);
+      if (cadenceWeight === 0) {
+        setFormWeight(Math.max(0, 100 - next));
+      }
+    } else if (field === 'form') {
+      const next = Math.max(0, Math.min(100, formWeight + delta));
+      setFormWeight(next);
+      if (cadenceWeight === 0) {
+        setCompletionWeight(Math.max(0, 100 - next));
+      }
+    } else {
+      const next = Math.max(0, Math.min(100, cadenceWeight + delta));
+      setCadenceWeight(next);
+    }
+  };
+
+  const handleAutoBalanceWeights = () => {
+    const remainingForForm = Math.max(0, 100 - completionWeight - cadenceWeight);
+    if (completionWeight + cadenceWeight <= 100) {
+      setFormWeight(remainingForForm);
+    } else {
+      setCadenceWeight(0);
+      setFormWeight(Math.max(0, 100 - completionWeight));
+    }
+    setActivePreset('Custom Rubric');
+  };
+
+  const handleParseRubricImport = () => {
+    if (!rubricImportText.trim()) {
+      Alert.alert(
+        'Empty Rubric Text',
+        'Please paste your grading rubric criteria (e.g., "Completion: 60%, Form: 40%, Min: 70%").'
+      );
+      return;
+    }
+    const parsed = parseRubricText(rubricImportText);
+    setCompletionWeight(parsed.completionWeight);
+    setFormWeight(parsed.formWeight);
+    setCadenceWeight(parsed.cadenceWeight);
+    setMinFormThreshold(parsed.minFormThreshold);
+    setActivePreset('Imported CoGrader Rubric');
+    const total =
+      parsed.completionWeight + parsed.formWeight + parsed.cadenceWeight;
+    setImportStatusMsg(
+      `Applied: ${parsed.completionWeight}% Completion, ${parsed.formWeight}% Form${
+        parsed.cadenceWeight > 0 ? `, ${parsed.cadenceWeight}% Cadence` : ''
+      } (Min Form ${parsed.minFormThreshold}%, Sum = ${total}%)`
+    );
   };
 
   const handleSubmit = () => {
@@ -140,8 +328,19 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       return;
     }
 
-    if (!dueDate.trim()) {
-      Alert.alert('Missing Deadline', 'Please set a valid submission deadline.');
+    if (dateError || !dueDate.trim()) {
+      Alert.alert(
+        'Invalid Submission Deadline',
+        dateError || 'Please enter a valid future deadline date (YYYY-MM-DD).'
+      );
+      return;
+    }
+
+    if (!isWeightsValid) {
+      Alert.alert(
+        'Rubric Weights Must Sum to 100%',
+        `Your current rubric weights sum to ${weightsSum}%. Please adjust Completion, Form, and Cadence weights so their total equals 100%.`
+      );
       return;
     }
 
@@ -150,11 +349,43 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
         ? `Hold for ${numericTarget} seconds`
         : `${numericTarget} repetitions`;
 
+    const criteria: RubricCriterion[] = [
+      {
+        id: 'completion',
+        name:
+          selectedExercise === 'Plank'
+            ? 'Valid Hold Duration'
+            : 'Repetition Completion',
+        weight: completionWeight,
+        description: `Target: ${targetDesc}`,
+      },
+      {
+        id: 'form',
+        name: 'Form & Posture Accuracy',
+        weight: formWeight,
+        description: `Minimum biomechanical form gate: ${minFormThreshold}%`,
+      },
+    ];
+
+    if (cadenceWeight > 0) {
+      criteria.push({
+        id: 'cadence',
+        name: 'Cadence & Rhythm Consistency',
+        weight: cadenceWeight,
+        description: 'Steady repetition tempo and controlled movement pacing',
+      });
+    }
+
     const rubric: ActivityRubric = {
       completionWeight,
       formWeight,
+      ...(cadenceWeight > 0 ? { cadenceWeight } : {}),
       minFormThreshold,
       presetName: activePreset,
+      criteria,
+      ...(rubricTab === 'import' && rubricImportText.trim()
+        ? { rubricText: rubricImportText.trim() }
+        : {}),
     };
 
     const activity: Activity = {
@@ -191,12 +422,20 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
           {/* Header */}
           <View style={styles.header}>
             <View>
-              <Text style={[styles.title, { color: colors.textPrimary }]}>Create PE Activity</Text>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>
+                Create PE Activity
+              </Text>
               <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                Define target goals, section, and assessment rubrics
+                Define target goals, deadline, and CoGrader assessment rubric
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={[
+                styles.closeBtn,
+                { backgroundColor: colors.surfaceSubtle },
+              ]}
+            >
               <Feather name="x" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
@@ -226,7 +465,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
               ))}
             </View>
 
-            {/* Feature 2: Admin-Managed Section Dropdown */}
+            {/* Admin-Managed Section Dropdown */}
             <Text style={styles.label}>Assigned Section</Text>
             <TouchableOpacity
               style={styles.dropdownTrigger}
@@ -249,7 +488,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
               />
             </TouchableOpacity>
 
-            {/* Feature 3: Strict Numeric Repetitions / Duration Field */}
+            {/* Strict Numeric Repetitions / Duration Field */}
             <View style={styles.targetFieldContainer}>
               <View style={styles.targetLabelRow}>
                 <Text style={styles.label}>
@@ -277,144 +516,430 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
               />
             </View>
 
-            {/* Feature 4: Structured Submission Deadline Date Field */}
-            <Text style={styles.label}>Submission Deadline</Text>
-            <TouchableOpacity
-              style={styles.dropdownTrigger}
-              onPress={() => setIsDatePickerOpen(true)}
-              activeOpacity={0.7}
-            >
-              <View style={styles.dropdownValueRow}>
+            {/* Part A: Interactive Date Field for Submission Deadline */}
+            <View style={styles.dateFieldSection}>
+              <View style={styles.targetLabelRow}>
+                <Text style={styles.label}>Submission Deadline</Text>
+                {!dateError && dueDate ? (
+                  <View style={styles.datePreviewBadge}>
+                    <Feather
+                      name="clock"
+                      size={11}
+                      color={colors.primary}
+                      style={{ marginRight: 4 }}
+                    />
+                    <Text style={styles.datePreviewBadgeText}>
+                      {dueDate} ({getRelativeDaysLabel(dateInputText)})
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View
+                style={[
+                  styles.dateInputRow,
+                  dateError ? { borderColor: colors.error } : null,
+                ]}
+              >
                 <Feather
                   name="calendar"
                   size={16}
-                  color={colors.primary}
+                  color={dateError ? colors.error : colors.primary}
                   style={{ marginRight: 8 }}
                 />
-                <Text style={styles.dropdownValueText}>{dueDate}</Text>
-              </View>
-              <Feather
-                name="chevron-down"
-                size={18}
-                color={colors.textSecondary}
-              />
-            </TouchableOpacity>
-
-            {/* Feature 5: Rubrics & Assessment Criteria Builder */}
-            <View style={styles.rubricCard}>
-              <View style={styles.rubricHeader}>
-                <Feather
-                  name="sliders"
-                  size={16}
-                  color={colors.primary}
-                  style={{ marginRight: 6 }}
+                <TextInput
+                  style={styles.dateTextInput}
+                  value={dateInputText}
+                  onChangeText={handleDateChange}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={10}
+                  keyboardType="numbers-and-punctuation"
                 />
-                <Text style={styles.rubricTitle}>Assessment Rubric & Weights</Text>
+                <TouchableOpacity
+                  style={styles.calendarIconBtn}
+                  onPress={() => setIsCalendarModalOpen(true)}
+                  activeOpacity={0.7}
+                >
+                  <Feather name="grid" size={14} color={colors.primary} />
+                  <Text style={styles.calendarIconBtnText}>Calendar</Text>
+                </TouchableOpacity>
               </View>
-              <Text style={styles.rubricSubtitle}>
-                Preliminary scores are calculated directly using this criteria.
-              </Text>
 
-              {/* Rubric Presets */}
-              <View style={styles.presetRow}>
-                {RUBRIC_PRESETS.map((p) => {
-                  const isSelected = activePreset === p.name;
+              {dateError ? (
+                <Text style={styles.dateErrorText}>{dateError}</Text>
+              ) : null}
+
+              {/* Quick Date Increment Chips */}
+              <View style={styles.quickDateRow}>
+                {[
+                  { label: '+3d', days: 3 },
+                  { label: '+1w', days: 7 },
+                  { label: '+2w', days: 14 },
+                  { label: '+1mo', days: 30 },
+                ].map((chip) => {
+                  const chipIso = getFutureDateIso(chip.days);
+                  const isSelected = dateInputText === chipIso && !dateError;
                   return (
                     <TouchableOpacity
-                      key={p.name}
+                      key={chip.label}
                       style={[
-                        styles.presetChip,
-                        isSelected && styles.presetChipActive,
+                        styles.quickDateChip,
+                        isSelected && styles.quickDateChipActive,
                       ]}
-                      onPress={() => handleApplyPreset(p)}
+                      onPress={() => applyQuickOffsetDays(chip.days)}
                     >
                       <Text
                         style={[
-                          styles.presetChipText,
-                          isSelected && styles.presetChipTextActive,
+                          styles.quickDateChipText,
+                          isSelected && styles.quickDateChipTextActive,
                         ]}
                       >
-                        {p.name}
+                        {chip.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Part B: CoGrader-Style Assessment Rubric & Importer */}
+            <View style={styles.rubricCard}>
+              <View style={styles.rubricHeaderRow}>
+                <View style={styles.rubricHeader}>
+                  <Feather
+                    name="sliders"
+                    size={16}
+                    color={colors.primary}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={styles.rubricTitle}>
+                    CoGrader Rubric & Weights
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.sumValidationBadge,
+                    {
+                      backgroundColor: isWeightsValid
+                        ? colors.successLight
+                        : colors.warningLight,
+                    },
+                  ]}
+                >
+                  <Feather
+                    name={isWeightsValid ? 'check-circle' : 'alert-triangle'}
+                    size={11}
+                    color={isWeightsValid ? colors.success : colors.warning}
+                    style={{ marginRight: 4 }}
+                  />
+                  <Text
+                    style={[
+                      styles.sumValidationText,
+                      {
+                        color: isWeightsValid ? colors.success : colors.warning,
+                      },
+                    ]}
+                  >
+                    {isWeightsValid
+                      ? 'Weights Sum = 100%'
+                      : `Sum = ${weightsSum}% (Need 100%)`}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.rubricSubtitle}>
+                Preliminary scores are automatically graded using these criteria.
+              </Text>
+
+              {/* 3-Tab Segmented Control: Presets | Custom Criteria | Paste / Import */}
+              <View style={styles.segmentedTabs}>
+                {(
+                  [
+                    { key: 'presets', label: 'Presets', icon: 'award' },
+                    { key: 'custom', label: 'Custom Criteria', icon: 'Sliders' },
+                    { key: 'import', label: 'Paste / Import', icon: 'file-text' },
+                  ] as const
+                ).map((tab) => {
+                  const isActive = rubricTab === tab.key;
+                  return (
+                    <TouchableOpacity
+                      key={tab.key}
+                      style={[
+                        styles.segmentedTabBtn,
+                        isActive && styles.segmentedTabBtnActive,
+                      ]}
+                      onPress={() => setRubricTab(tab.key)}
+                    >
+                      <Text
+                        style={[
+                          styles.segmentedTabText,
+                          isActive && styles.segmentedTabTextActive,
+                        ]}
+                      >
+                        {tab.label}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
 
-              {/* Stepper Weights */}
-              <View style={styles.weightSliders}>
-                <View style={styles.weightItem}>
-                  <Text style={styles.weightLabel}>
-                    Completion: <Text style={styles.weightValue}>{completionWeight}%</Text>
-                  </Text>
-                  <View style={styles.stepperRow}>
-                    <TouchableOpacity
-                      style={styles.stepperBtn}
-                      onPress={() => adjustCompletionWeight(-5)}
-                    >
-                      <Feather name="minus" size={14} color={colors.textPrimary} />
-                    </TouchableOpacity>
-                    <Text style={styles.stepperText}>{completionWeight}%</Text>
-                    <TouchableOpacity
-                      style={styles.stepperBtn}
-                      onPress={() => adjustCompletionWeight(5)}
-                    >
-                      <Feather name="plus" size={14} color={colors.textPrimary} />
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                <View style={styles.weightItem}>
-                  <Text style={styles.weightLabel}>
-                    Technique Form: <Text style={styles.weightValue}>{formWeight}%</Text>
-                  </Text>
-                  <View style={styles.stepperRow}>
-                    <TouchableOpacity
-                      style={styles.stepperBtn}
-                      onPress={() => adjustCompletionWeight(5)}
-                    >
-                      <Feather name="minus" size={14} color={colors.textPrimary} />
-                    </TouchableOpacity>
-                    <Text style={styles.stepperText}>{formWeight}%</Text>
-                    <TouchableOpacity
-                      style={styles.stepperBtn}
-                      onPress={() => adjustCompletionWeight(-5)}
-                    >
-                      <Feather name="plus" size={14} color={colors.textPrimary} />
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              </View>
-
-              {/* Minimum Form Threshold */}
-              <View style={styles.thresholdContainer}>
-                <Text style={styles.thresholdLabel}>
-                  Minimum Form Threshold (required for technique points):
-                </Text>
-                <View style={styles.thresholdPills}>
-                  {[50, 60, 70, 80].map((th) => (
-                    <TouchableOpacity
-                      key={th}
-                      style={[
-                        styles.thresholdPill,
-                        minFormThreshold === th && styles.thresholdPillActive,
-                      ]}
-                      onPress={() => {
-                        setMinFormThreshold(th);
-                        setActivePreset('Custom Rubric');
-                      }}
-                    >
-                      <Text
+              {/* TAB 1: Presets */}
+              {rubricTab === 'presets' && (
+                <View style={styles.presetCardsList}>
+                  {RUBRIC_PRESETS.map((p) => {
+                    const isSelected = activePreset === p.name;
+                    return (
+                      <TouchableOpacity
+                        key={p.name}
                         style={[
-                          styles.thresholdPillText,
-                          minFormThreshold === th && styles.thresholdPillTextActive,
+                          styles.presetCardItem,
+                          isSelected && styles.presetCardItemActive,
                         ]}
+                        onPress={() => handleApplyPreset(p)}
+                        activeOpacity={0.75}
                       >
-                        {th}%
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={[
+                              styles.presetCardTitle,
+                              isSelected && { color: colors.primary },
+                            ]}
+                          >
+                            {p.label}
+                          </Text>
+                          <Text style={styles.presetCardDesc}>
+                            {p.description}
+                          </Text>
+                        </View>
+                        <Feather
+                          name={isSelected ? 'check-circle' : 'circle'}
+                          size={18}
+                          color={
+                            isSelected ? colors.primary : colors.textMuted
+                          }
+                        />
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+
+              {/* TAB 2: Custom Criteria */}
+              {rubricTab === 'custom' && (
+                <View>
+                  <View style={styles.weightSliders}>
+                    {/* Completion Weight */}
+                    <View style={styles.weightItem}>
+                      <Text style={styles.weightLabel}>
+                        Completion:{' '}
+                        <Text style={styles.weightValue}>
+                          {completionWeight}%
+                        </Text>
+                      </Text>
+                      <View style={styles.stepperRow}>
+                        <TouchableOpacity
+                          style={styles.stepperBtn}
+                          onPress={() => adjustWeightField('completion', -5)}
+                        >
+                          <Feather
+                            name="minus"
+                            size={14}
+                            color={colors.textPrimary}
+                          />
+                        </TouchableOpacity>
+                        <Text style={styles.stepperText}>
+                          {completionWeight}%
+                        </Text>
+                        <TouchableOpacity
+                          style={styles.stepperBtn}
+                          onPress={() => adjustWeightField('completion', 5)}
+                        >
+                          <Feather
+                            name="plus"
+                            size={14}
+                            color={colors.textPrimary}
+                          />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    {/* Form & Posture Weight */}
+                    <View style={styles.weightItem}>
+                      <Text style={styles.weightLabel}>
+                        Form Accuracy:{' '}
+                        <Text style={styles.weightValue}>{formWeight}%</Text>
+                      </Text>
+                      <View style={styles.stepperRow}>
+                        <TouchableOpacity
+                          style={styles.stepperBtn}
+                          onPress={() => adjustWeightField('form', -5)}
+                        >
+                          <Feather
+                            name="minus"
+                            size={14}
+                            color={colors.textPrimary}
+                          />
+                        </TouchableOpacity>
+                        <Text style={styles.stepperText}>{formWeight}%</Text>
+                        <TouchableOpacity
+                          style={styles.stepperBtn}
+                          onPress={() => adjustWeightField('form', 5)}
+                        >
+                          <Feather
+                            name="plus"
+                            size={14}
+                            color={colors.textPrimary}
+                          />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    {/* Cadence & Rhythm Weight */}
+                    <View style={styles.weightItem}>
+                      <Text style={styles.weightLabel}>
+                        Cadence:{' '}
+                        <Text style={styles.weightValue}>{cadenceWeight}%</Text>
+                      </Text>
+                      <View style={styles.stepperRow}>
+                        <TouchableOpacity
+                          style={styles.stepperBtn}
+                          onPress={() => adjustWeightField('cadence', -5)}
+                        >
+                          <Feather
+                            name="minus"
+                            size={14}
+                            color={colors.textPrimary}
+                          />
+                        </TouchableOpacity>
+                        <Text style={styles.stepperText}>{cadenceWeight}%</Text>
+                        <TouchableOpacity
+                          style={styles.stepperBtn}
+                          onPress={() => adjustWeightField('cadence', 5)}
+                        >
+                          <Feather
+                            name="plus"
+                            size={14}
+                            color={colors.textPrimary}
+                          />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  </View>
+
+                  {!isWeightsValid && (
+                    <TouchableOpacity
+                      style={styles.autoBalanceBtn}
+                      onPress={handleAutoBalanceWeights}
+                    >
+                      <Feather
+                        name="refresh-cw"
+                        size={12}
+                        color={colors.primary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text style={styles.autoBalanceBtnText}>
+                        Auto-Balance Weights to 100%
                       </Text>
                     </TouchableOpacity>
-                  ))}
+                  )}
+
+                  {/* Minimum Form Threshold */}
+                  <View style={styles.thresholdContainer}>
+                    <Text style={styles.thresholdLabel}>
+                      Minimum Form Threshold (Quality Gate:{' '}
+                      <Text style={styles.weightValue}>
+                        {minFormThreshold}%
+                      </Text>
+                      ):
+                    </Text>
+                    <View style={styles.thresholdPills}>
+                      {[50, 60, 70, 80].map((th) => (
+                        <TouchableOpacity
+                          key={th}
+                          style={[
+                            styles.thresholdPill,
+                            minFormThreshold === th &&
+                              styles.thresholdPillActive,
+                          ]}
+                          onPress={() => {
+                            setMinFormThreshold(th);
+                            setActivePreset('Custom Rubric');
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.thresholdPillText,
+                              minFormThreshold === th &&
+                                styles.thresholdPillTextActive,
+                            ]}
+                          >
+                            {th}%
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
                 </View>
+              )}
+
+              {/* TAB 3: Paste / Import Rubric */}
+              {rubricTab === 'import' && (
+                <View style={styles.importTabContainer}>
+                  <Text style={styles.importHelperText}>
+                    Paste your syllabus or CoGrader rubric weights below to
+                    automatically configure assessment criteria:
+                  </Text>
+                  <TextInput
+                    style={styles.importTextInput}
+                    value={rubricImportText}
+                    onChangeText={setRubricImportText}
+                    placeholder="Completion: 60%, Form: 30%, Cadence: 10%, Min Form: 70%"
+                    placeholderTextColor={colors.textMuted}
+                    multiline
+                    numberOfLines={3}
+                  />
+                  <TouchableOpacity
+                    style={styles.parseRubricBtn}
+                    onPress={handleParseRubricImport}
+                    activeOpacity={0.8}
+                  >
+                    <Feather
+                      name="zap"
+                      size={14}
+                      color={colors.textInverse}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={styles.parseRubricBtnText}>
+                      Parse & Apply Rubric
+                    </Text>
+                  </TouchableOpacity>
+
+                  {importStatusMsg ? (
+                    <View style={styles.importSuccessBox}>
+                      <Feather
+                        name="check-circle"
+                        size={13}
+                        color={colors.success}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text style={styles.importSuccessText}>
+                        {importStatusMsg}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              )}
+
+              {/* Active Summary Footer inside Rubric Card */}
+              <View style={styles.activeRubricSummaryBar}>
+                <Text style={styles.activeRubricSummaryText}>
+                  Active: <Text style={{ fontWeight: '800' }}>{activePreset}</Text>{' '}
+                  • Comp {completionWeight}% / Form {formWeight}%
+                  {cadenceWeight > 0 ? ` / Cadence ${cadenceWeight}%` : ''} •
+                  Min Form {minFormThreshold}%
+                </Text>
               </View>
             </View>
 
@@ -460,9 +985,23 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
           activeOpacity={1}
           onPress={() => setIsSectionPickerOpen(false)}
         >
-          <View style={[styles.pickerModalCard, { backgroundColor: colors.surface }]}>
-            <View style={[styles.pickerModalHeader, { borderBottomColor: colors.borderLight }]}>
-              <Text style={[styles.pickerModalTitle, { color: colors.textPrimary }]}>Select Class Section</Text>
+          <View
+            style={[
+              styles.pickerModalCard,
+              { backgroundColor: colors.surface },
+            ]}
+          >
+            <View
+              style={[
+                styles.pickerModalHeader,
+                { borderBottomColor: colors.borderLight },
+              ]}
+            >
+              <Text
+                style={[styles.pickerModalTitle, { color: colors.textPrimary }]}
+              >
+                Select Class Section
+              </Text>
               <TouchableOpacity onPress={() => setIsSectionPickerOpen(false)}>
                 <Feather name="x" size={18} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -474,7 +1013,9 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                   style={[
                     styles.pickerOption,
                     { borderBottomColor: colors.borderLight },
-                    selectedSection === sec && { backgroundColor: colors.primarySoft },
+                    selectedSection === sec && {
+                      backgroundColor: colors.primarySoft,
+                    },
                   ]}
                   onPress={() => {
                     setSelectedSection(sec);
@@ -485,7 +1026,10 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                     style={[
                       styles.pickerOptionText,
                       { color: colors.textPrimary },
-                      selectedSection === sec && { color: colors.primary, fontWeight: '700' },
+                      selectedSection === sec && {
+                        color: colors.primary,
+                        fontWeight: '700',
+                      },
                     ]}
                   >
                     {sec}
@@ -500,60 +1044,120 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
         </TouchableOpacity>
       </Modal>
 
-      {/* Date Quick Selector Modal */}
+      {/* Interactive Calendar Date Selector Modal (Part A) */}
       <Modal
-        visible={isDatePickerOpen}
+        visible={isCalendarModalOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => setIsDatePickerOpen(false)}
+        onRequestClose={() => setIsCalendarModalOpen(false)}
       >
         <TouchableOpacity
           style={[styles.subModalOverlay, { backgroundColor: colors.overlay }]}
           activeOpacity={1}
-          onPress={() => setIsDatePickerOpen(false)}
+          onPress={() => setIsCalendarModalOpen(false)}
         >
-          <View style={[styles.pickerModalCard, { backgroundColor: colors.surface }]}>
-            <View style={[styles.pickerModalHeader, { borderBottomColor: colors.borderLight }]}>
-              <Text style={[styles.pickerModalTitle, { color: colors.textPrimary }]}>Select Submission Deadline</Text>
-              <TouchableOpacity onPress={() => setIsDatePickerOpen(false)}>
-                <Feather name="x" size={18} color={colors.textSecondary} />
+          <View
+            style={[
+              styles.pickerModalCard,
+              { backgroundColor: colors.surface },
+            ]}
+          >
+            <View
+              style={[
+                styles.pickerModalHeader,
+                { borderBottomColor: colors.borderLight },
+              ]}
+            >
+              <TouchableOpacity
+                onPress={() =>
+                  setCalendarViewDate(
+                    new Date(
+                      calendarViewDate.getFullYear(),
+                      calendarViewDate.getMonth() - 1,
+                      1
+                    )
+                  )
+                }
+                style={styles.calendarNavBtn}
+              >
+                <Feather
+                  name="chevron-left"
+                  size={18}
+                  color={colors.textPrimary}
+                />
+              </TouchableOpacity>
+
+              <Text
+                style={[styles.pickerModalTitle, { color: colors.textPrimary }]}
+              >
+                {calendarViewDate.toLocaleDateString('en-US', {
+                  month: 'long',
+                  year: 'numeric',
+                })}
+              </Text>
+
+              <TouchableOpacity
+                onPress={() =>
+                  setCalendarViewDate(
+                    new Date(
+                      calendarViewDate.getFullYear(),
+                      calendarViewDate.getMonth() + 1,
+                      1
+                    )
+                  )
+                }
+                style={styles.calendarNavBtn}
+              >
+                <Feather
+                  name="chevron-right"
+                  size={18}
+                  color={colors.textPrimary}
+                />
               </TouchableOpacity>
             </View>
-            {[
-              { label: 'In 3 Days', val: formatFutureDate(3) },
-              { label: 'In 1 Week (Recommended)', val: formatFutureDate(7) },
-              { label: 'In 2 Weeks', val: formatFutureDate(14) },
-              { label: 'In 1 Month', val: formatFutureDate(30) },
-            ].map((d) => (
-              <TouchableOpacity
-                key={d.val}
-                style={[
-                  styles.pickerOption,
-                  { borderBottomColor: colors.borderLight },
-                  dueDate === d.val && { backgroundColor: colors.primarySoft },
-                ]}
-                onPress={() => {
-                  setDueDate(d.val);
-                  setIsDatePickerOpen(false);
-                }}
-              >
-                <View>
-                  <Text
+
+            <View style={styles.calendarWeekHeader}>
+              {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
+                <Text key={d} style={styles.calendarWeekDayText}>
+                  {d}
+                </Text>
+              ))}
+            </View>
+
+            <View style={styles.calendarGrid}>
+              {calendarDays.map((cell, idx) => {
+                if (!cell.day || !cell.iso) {
+                  return <View key={`empty-${idx}`} style={styles.calendarCell} />;
+                }
+                const isSelected = cell.iso === dateInputText;
+                return (
+                  <TouchableOpacity
+                    key={cell.iso}
+                    disabled={cell.isPast}
                     style={[
-                      styles.pickerOptionText,
-                      { color: colors.textPrimary },
-                      dueDate === d.val && { color: colors.primary, fontWeight: '700' },
+                      styles.calendarCell,
+                      isSelected && styles.calendarCellSelected,
+                      cell.isPast && { opacity: 0.3 },
                     ]}
+                    onPress={() => {
+                      if (cell.iso) {
+                        handleDateChange(cell.iso);
+                        setIsCalendarModalOpen(false);
+                      }
+                    }}
                   >
-                    {d.val}
-                  </Text>
-                  <Text style={[styles.pickerOptionSub, { color: colors.textSecondary }]}>{d.label}</Text>
-                </View>
-                {dueDate === d.val ? (
-                  <Feather name="check" size={16} color={colors.primary} />
-                ) : null}
-              </TouchableOpacity>
-            ))}
+                    <Text
+                      style={[
+                        styles.calendarCellText,
+                        isSelected && styles.calendarCellTextSelected,
+                      ]}
+                    >
+                      {cell.day}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
         </TouchableOpacity>
       </Modal>
@@ -572,7 +1176,7 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surface,
       borderTopLeftRadius: RADIUS.xl,
       borderTopRightRadius: RADIUS.xl,
-      maxHeight: '90%',
+      maxHeight: '92%',
       padding: SPACING.lg,
       ...SHADOWS.modal,
     },
@@ -594,6 +1198,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     closeBtn: {
       padding: SPACING.xs,
+      borderRadius: RADIUS.full,
     },
     body: {
       marginBottom: SPACING.md,
@@ -673,6 +1278,86 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.primary,
       textTransform: 'uppercase',
     },
+    dateFieldSection: {
+      marginBottom: SPACING.md,
+    },
+    datePreviewBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: RADIUS.full,
+    },
+    datePreviewBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+    dateInputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADIUS.md,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: 8,
+    },
+    dateTextInput: {
+      flex: 1,
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.textPrimary,
+      paddingVertical: 4,
+    },
+    calendarIconBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: RADIUS.sm,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+    },
+    calendarIconBtnText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.primaryDark,
+      marginLeft: 4,
+    },
+    dateErrorText: {
+      fontSize: 11,
+      color: colors.error,
+      fontWeight: '600',
+      marginTop: 4,
+    },
+    quickDateRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 8,
+    },
+    quickDateChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 5,
+      borderRadius: RADIUS.full,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    quickDateChipActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    quickDateChipText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    quickDateChipTextActive: {
+      color: colors.textInverse,
+    },
     rubricCard: {
       backgroundColor: colors.surfaceSubtle,
       borderWidth: 1,
@@ -681,58 +1366,103 @@ const createStyles = (colors: ThemeColors) =>
       padding: SPACING.md,
       marginBottom: SPACING.md,
     },
+    rubricHeaderRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 4,
+      marginBottom: 2,
+    },
     rubricHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      marginBottom: 2,
     },
     rubricTitle: {
       fontSize: 13,
       fontWeight: '700',
       color: colors.textPrimary,
     },
+    sumValidationBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: RADIUS.full,
+    },
+    sumValidationText: {
+      fontSize: 10,
+      fontWeight: '700',
+    },
     rubricSubtitle: {
       fontSize: 11,
       color: colors.textSecondary,
       marginBottom: SPACING.sm,
     },
-    presetRow: {
+    segmentedTabs: {
       flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 6,
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 3,
       marginBottom: SPACING.sm,
     },
-    presetChip: {
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: RADIUS.sm,
+    segmentedTabBtn: {
+      flex: 1,
+      paddingVertical: 6,
+      alignItems: 'center',
+      borderRadius: RADIUS.sm - 2,
+    },
+    segmentedTabBtnActive: {
+      backgroundColor: colors.primary,
+    },
+    segmentedTabText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    segmentedTabTextActive: {
+      color: colors.textInverse,
+    },
+    presetCardsList: {
+      gap: 6,
+      marginBottom: SPACING.xs,
+    },
+    presetCardItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
+      borderRadius: RADIUS.sm,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
     },
-    presetChipActive: {
-      backgroundColor: colors.primary,
+    presetCardItemActive: {
       borderColor: colors.primary,
+      backgroundColor: colors.primarySoft,
     },
-    presetChipText: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: colors.textSecondary,
-    },
-    presetChipTextActive: {
-      color: colors.textInverse,
+    presetCardTitle: {
+      fontSize: 12,
       fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    presetCardDesc: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginTop: 1,
     },
     weightSliders: {
       flexDirection: 'row',
-      gap: SPACING.md,
+      gap: 8,
       marginBottom: SPACING.sm,
     },
     weightItem: {
       flex: 1,
     },
     weightLabel: {
-      fontSize: 11,
+      fontSize: 10,
       color: colors.textSecondary,
       marginBottom: 4,
     },
@@ -756,12 +1486,28 @@ const createStyles = (colors: ThemeColors) =>
     stepperText: {
       flex: 1,
       textAlign: 'center',
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '700',
       color: colors.textPrimary,
     },
+    autoBalanceBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primarySoft,
+      borderRadius: RADIUS.sm,
+      paddingVertical: 6,
+      marginBottom: SPACING.sm,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+    },
+    autoBalanceBtnText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
     thresholdContainer: {
-      marginTop: 4,
+      marginTop: 2,
     },
     thresholdLabel: {
       fontSize: 11,
@@ -792,6 +1538,63 @@ const createStyles = (colors: ThemeColors) =>
     thresholdPillTextActive: {
       color: colors.textInverse,
       fontWeight: '700',
+    },
+    importTabContainer: {
+      marginBottom: 4,
+    },
+    importHelperText: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginBottom: 6,
+    },
+    importTextInput: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADIUS.sm,
+      padding: 10,
+      fontSize: 12,
+      color: colors.textPrimary,
+      minHeight: 64,
+      textAlignVertical: 'top',
+      marginBottom: 8,
+    },
+    parseRubricBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primary,
+      borderRadius: RADIUS.sm,
+      paddingVertical: 8,
+    },
+    parseRubricBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textInverse,
+    },
+    importSuccessBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.successLight,
+      borderRadius: RADIUS.sm,
+      padding: 8,
+      marginTop: 8,
+    },
+    importSuccessText: {
+      flex: 1,
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.success,
+    },
+    activeRubricSummaryBar: {
+      marginTop: SPACING.sm,
+      paddingTop: 8,
+      borderTopWidth: 1,
+      borderTopColor: colors.borderLight,
+    },
+    activeRubricSummaryText: {
+      fontSize: 11,
+      color: colors.textSecondary,
     },
     footer: {
       flexDirection: 'row',
@@ -834,21 +1637,47 @@ const createStyles = (colors: ThemeColors) =>
       borderBottomWidth: 1,
       borderBottomColor: colors.borderLight,
     },
-    pickerOptionActive: {
-      backgroundColor: colors.primarySoft,
-    },
     pickerOptionText: {
       fontSize: 13,
       fontWeight: '600',
       color: colors.textPrimary,
     },
-    pickerOptionTextActive: {
-      color: colors.primary,
-      fontWeight: '700',
+    calendarNavBtn: {
+      padding: 4,
     },
-    pickerOptionSub: {
+    calendarWeekHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-around',
+      marginBottom: 6,
+    },
+    calendarWeekDayText: {
+      width: '14.2%',
+      textAlign: 'center',
       fontSize: 11,
-      color: colors.textSecondary,
-      marginTop: 2,
+      fontWeight: '700',
+      color: colors.textMuted,
+    },
+    calendarGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+    },
+    calendarCell: {
+      width: '14.2%',
+      aspectRatio: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: RADIUS.sm,
+    },
+    calendarCellSelected: {
+      backgroundColor: colors.primary,
+    },
+    calendarCellText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
+    calendarCellTextSelected: {
+      color: colors.textInverse,
+      fontWeight: '800',
     },
   });

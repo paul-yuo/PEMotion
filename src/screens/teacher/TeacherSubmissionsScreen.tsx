@@ -9,19 +9,22 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Submission } from '../../types';
+import { Activity, Submission } from '../../types';
+import { calculateRubricBreakdown } from '../../utils/poseAssessmentEngine';
 import { FilterTabs } from '../../components/common/FilterTabs';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
 
 interface TeacherSubmissionsScreenProps {
   submissions: Submission[];
+  activities?: Activity[];
   onReviewSubmission: (submission: Submission) => void;
   onRefresh?: () => void;
 }
 
 export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> = ({
   submissions,
+  activities = [],
   onReviewSubmission,
   onRefresh,
 }) => {
@@ -142,74 +145,99 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
             </Text>
           </View>
         ) : (
-          filteredSubmissions.map((sub) => (
-            <Card key={sub.id} style={styles.subCard}>
-              <View style={styles.cardHeader}>
-                <View style={styles.studentInfo}>
-                  <View style={[styles.avatar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
-                    <Text style={[styles.avatarText, { color: colors.primary }]}>{sub.studentInitials}</Text>
-                  </View>
-                  <View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Text style={[styles.studentName, { color: colors.textPrimary }]}>{sub.studentName}</Text>
-                      <View
-                        style={[
-                          styles.sourceChip,
-                          sub.dataSource === 'live_mediapipe_pose'
-                            ? [styles.sourceChipLive, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]
-                            : [styles.sourceChipSeed, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }],
-                        ]}
-                      >
-                        <Text
+          filteredSubmissions.map((sub) => {
+            const matchedActivity = activities.find(
+              (a) =>
+                a.id === sub.activityId ||
+                (a.exerciseType === sub.exercise && a.section === sub.section)
+            );
+            const breakdown = calculateRubricBreakdown(
+              sub.sessionMetrics,
+              sub.preliminaryScore,
+              matchedActivity?.rubric
+            );
+
+            return (
+              <Card key={sub.id} style={styles.subCard}>
+                <View style={styles.cardHeader}>
+                  <View style={styles.studentInfo}>
+                    <View style={[styles.avatar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                      <Text style={[styles.avatarText, { color: colors.primary }]}>{sub.studentInitials}</Text>
+                    </View>
+                    <View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Text style={[styles.studentName, { color: colors.textPrimary }]}>{sub.studentName}</Text>
+                        <View
                           style={[
-                            styles.sourceChipText,
+                            styles.sourceChip,
                             sub.dataSource === 'live_mediapipe_pose'
-                              ? [styles.sourceChipTextLive, { color: colors.primary }]
-                              : [styles.sourceChipTextSeed, { color: colors.textSecondary }],
+                              ? [styles.sourceChipLive, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]
+                              : [styles.sourceChipSeed, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }],
                           ]}
                         >
-                          {sub.dataSource === 'live_mediapipe_pose'
-                            ? 'Live Pose'
-                            : 'Historical'}
-                        </Text>
+                          <Text
+                            style={[
+                              styles.sourceChipText,
+                              sub.dataSource === 'live_mediapipe_pose'
+                                ? [styles.sourceChipTextLive, { color: colors.primary }]
+                                : [styles.sourceChipTextSeed, { color: colors.textSecondary }],
+                            ]}
+                          >
+                            {sub.dataSource === 'live_mediapipe_pose'
+                              ? 'Live Pose'
+                              : 'Historical'}
+                          </Text>
+                        </View>
                       </View>
+                      <Text style={[styles.exerciseDetails, { color: colors.textSecondary }]}>
+                        {sub.exercise} • {sub.completedRepsOrDuration}
+                      </Text>
+                      <Text style={[styles.submissionDate, { color: colors.textMuted }]}>
+                        Submitted {sub.submittedDate}
+                      </Text>
                     </View>
-                    <Text style={[styles.exerciseDetails, { color: colors.textSecondary }]}>
-                      {sub.exercise} • {sub.completedRepsOrDuration}
-                    </Text>
-                    <Text style={[styles.submissionDate, { color: colors.textMuted }]}>
-                      Submitted {sub.submittedDate}
-                    </Text>
                   </View>
-                </View>
-                <Badge status={sub.status} />
-              </View>
-
-              <View style={[styles.scoreRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderLight, borderWidth: 1 }]}>
-                <View>
-                  <Text style={[styles.scoreLabel, { color: colors.textSecondary }]}>Preliminary score</Text>
-                  <Text style={[styles.scoreDigit, { color: colors.textPrimary }]}>{sub.preliminaryScore} / 100</Text>
+                  <Badge status={sub.status} />
                 </View>
 
-                {sub.finalGrade !== undefined ? (
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text style={[styles.scoreLabel, { color: colors.textSecondary }]}>Final Grade</Text>
-                    <Text style={[styles.scoreDigit, { color: colors.primary }]}>
-                      {sub.finalGrade} / 100
-                    </Text>
+                <View style={[styles.scoreRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderLight, borderWidth: 1 }]}>
+                  <View>
+                    <Text style={[styles.scoreLabel, { color: colors.textSecondary }]}>Preliminary score</Text>
+                    <Text style={[styles.scoreDigit, { color: colors.textPrimary }]}>{sub.preliminaryScore} / 100</Text>
                   </View>
-                ) : null}
-              </View>
 
-              <TouchableOpacity
-                style={[styles.reviewButton, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
-                onPress={() => onReviewSubmission(sub)}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.reviewButtonText, { color: colors.primary }]}>Review Submission</Text>
-              </TouchableOpacity>
-            </Card>
-          ))
+                  {sub.finalGrade !== undefined ? (
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={[styles.scoreLabel, { color: colors.textSecondary }]}>Final Grade</Text>
+                      <Text style={[styles.scoreDigit, { color: colors.primary }]}>
+                        {sub.finalGrade} / 100
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {/* CoGrader Rubric Breakdown Strip */}
+                <View style={[styles.rubricStrip, { borderColor: colors.borderLight }]}>
+                  <Text style={[styles.rubricStripText, { color: colors.textSecondary }]}>
+                    Repetitions: <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>Earned {breakdown.completionEarnedPts}/{breakdown.completionMaxPts} pts</Text>
+                    {'  •  '}
+                    Form Accuracy: <Text style={{ color: breakdown.belowMinFormThreshold ? colors.error : colors.textPrimary, fontWeight: '700' }}>Earned {breakdown.formEarnedPts}/{breakdown.formMaxPts} pts</Text>
+                    {breakdown.cadenceMaxPts > 0
+                      ? `  •  Cadence: Earned ${breakdown.cadenceEarnedPts}/${breakdown.cadenceMaxPts} pts`
+                      : ''}
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.reviewButton, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
+                  onPress={() => onReviewSubmission(sub)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.reviewButtonText, { color: colors.primary }]}>Review Submission</Text>
+                </TouchableOpacity>
+              </Card>
+            );
+          })
         )}
 
         {/* Guidance Note */}
@@ -375,7 +403,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceSubtle,
     padding: SPACING.sm,
     borderRadius: RADIUS.sm,
-    marginVertical: SPACING.sm,
+    marginTop: SPACING.xs,
+    marginBottom: 6,
   },
   scoreLabel: {
     fontSize: 11,
@@ -387,6 +416,14 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: COLORS.textPrimary,
     marginTop: 2,
+  },
+  rubricStrip: {
+    paddingVertical: 4,
+    marginBottom: 4,
+  },
+  rubricStripText: {
+    fontSize: 11,
+    lineHeight: 16,
   },
   reviewButton: {
     paddingVertical: 8,

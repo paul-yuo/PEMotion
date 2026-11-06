@@ -31,15 +31,27 @@ export interface ExerciseSessionMetrics {
   primaryMetricSummary: string;
   leftLungeReps?: number;
   rightLungeReps?: number;
+  cadenceScore?: number; // 0 to 100%
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
+export interface RubricCriterion {
+  id: string;
+  name: string;             // e.g. "Repetition Target", "Posture & Form", "Tempo/Rhythm"
+  weight: number;           // Percentage (0-100), all criteria sum to 100%
+  description?: string;     // Guidance for students
+  minThreshold?: number;    // Minimum score required to pass this criterion
+}
+
 export interface ActivityRubric {
-  completionWeight: number; // e.g. 70 (0 to 100)
-  formWeight: number;       // e.g. 30 (0 to 100)
-  minFormThreshold: number; // e.g. 60 (minimum form accuracy % required)
   presetName?: string;
+  completionWeight: number; // e.g. 60%
+  formWeight: number;       // e.g. 30%
+  cadenceWeight?: number;   // e.g. 10%
+  minFormThreshold: number; // e.g. 60%
+  criteria?: RubricCriterion[];
+  rubricText?: string;      // Raw pasted rubric text from instructor
 }
 
 export interface Activity {

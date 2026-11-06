@@ -590,11 +590,20 @@ export function mapActivityRowToModel(
             typeof rawRubric.formWeight === 'number'
               ? rawRubric.formWeight
               : 30,
+          ...(typeof rawRubric.cadenceWeight === 'number'
+            ? { cadenceWeight: rawRubric.cadenceWeight }
+            : {}),
           minFormThreshold:
             typeof rawRubric.minFormThreshold === 'number'
               ? rawRubric.minFormThreshold
               : 60,
           presetName: rawRubric.presetName || 'Balanced (70/30)',
+          ...(Array.isArray(rawRubric.criteria)
+            ? { criteria: rawRubric.criteria }
+            : {}),
+          ...(typeof rawRubric.rubricText === 'string'
+            ? { rubricText: rawRubric.rubricText }
+            : {}),
         }
       : defaultRubric;
 
