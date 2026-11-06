@@ -62,21 +62,21 @@ export const EXERCISE_THRESHOLDS = {
   SQUAT: {
     STANDING_KNEE_ANGLE_MIN: 158,   // Full extension required to arm/complete rep
     DESCENDING_KNEE_ANGLE: 142,     // Entering squat descent
-    BOTTOM_KNEE_ANGLE_MAX: 112,     // Valid squat depth threshold
+    BOTTOM_KNEE_ANGLE_MAX: 120,     // Calibrated valid squat depth threshold (was 112)
     MIN_TORSO_HIP_ANGLE: 45,        // Guard against excessive forward collapse
   },
 
   PUSH_UP: {
     UP_ELBOW_ANGLE_MIN: 152,        // Plank extension at top of push-up
     DESCENDING_ELBOW_ANGLE: 135,    // Entering push-up descent
-    BOTTOM_ELBOW_ANGLE_MAX: 102,    // Valid chest-down elbow flexion
+    BOTTOM_ELBOW_ANGLE_MAX: 110,    // Calibrated valid chest-down elbow flexion (was 102)
     MIN_BODY_LINE_ANGLE: 145,       // Shoulder-hip-ankle collinearity check
   },
 
   JUMPING_JACK: {
-    OPEN_ANKLE_RATIO_MIN: 1.28,     // Ankle spread relative to shoulder width (open)
+    OPEN_ANKLE_RATIO_MIN: 1.15,     // Calibrated ankle spread relative to shoulder width (was 1.28)
     CLOSED_ANKLE_RATIO_MAX: 0.98,   // Feet together relative to shoulder width (closed)
-    WRIST_ABOVE_SHOULDER_MARGIN: 0.02, // Wrists higher than shoulders in normalized Y
+    WRIST_ABOVE_SHOULDER_MARGIN: -0.05, // Calibrated: wrists within 0.05 of shoulders in normalized Y
   },
 
   LUNGES: {
@@ -181,6 +181,8 @@ export class ExercisePoseAnalyzer {
   private reachedBottomInCurrentCycle: boolean = false;
   private lastRepTimestampMs: number = 0;
   private lastFrameTimestampMs: number | null = null;
+  private landmarkLossGraceFrames: number = 0;
+  private lastAnalysisSnapshot: ExerciseAnalysisSnapshot | null = null;
 
   // Lunge bilateral tracking
   private leftLungeReps: number = 0;
@@ -212,6 +214,8 @@ export class ExercisePoseAnalyzer {
     this.reachedBottomInCurrentCycle = false;
     this.lastRepTimestampMs = 0;
     this.lastFrameTimestampMs = null;
+    this.landmarkLossGraceFrames = 0;
+    this.lastAnalysisSnapshot = null;
     this.leftLungeReps = 0;
     this.rightLungeReps = 0;
     this.currentLungeLeadSide = null;
@@ -289,14 +293,15 @@ export class ExercisePoseAnalyzer {
   ): ExerciseAnalysisSnapshot {
     this.framesProcessed += 1;
 
-    if (!landmarks || landmarks.length < 29) {
+    if (!landmarks || landmarks.length === 0) {
       this.lastFrameTimestampMs = timestampMs;
       this.phase = 'out_of_frame';
       this.candidatePhase = null;
       this.candidateFrameCount = 0;
       this.reachedBottomInCurrentCycle = false;
       this.currentLungeLeadSide = null;
-      return {
+      this.landmarkLossGraceFrames = 0;
+      const snapshot: ExerciseAnalysisSnapshot = {
         exerciseType: this.exerciseType,
         phase: 'out_of_frame',
         repCount: this.repCount,
@@ -311,34 +316,50 @@ export class ExercisePoseAnalyzer {
         feedback: 'No body detected — step back so your full body is inside the camera frame.',
         formAccuracyPercent: this.getFormAccuracyPercent(),
       };
+      this.lastAnalysisSnapshot = snapshot;
+      return snapshot;
     }
 
-    // Check required body landmarks visibility
-    const requiredIndices = this.getRequiredIndices();
-    let visSum = 0;
+    const hasValidLandmarks = landmarks.length >= 29;
+    let avgVisibility = 0;
     let visibleCount = 0;
+    let requiredIndices: number[] = [];
 
-    for (const idx of requiredIndices) {
-      const lm = landmarks[idx];
-      const v = lm?.visibility ?? 0;
-      visSum += v;
-      const inBounds = lm && lm.x >= -0.05 && lm.x <= 1.05 && lm.y >= -0.05 && lm.y <= 1.05;
-      if (v >= EXERCISE_THRESHOLDS.MIN_LANDMARK_VISIBILITY && inBounds) {
-        visibleCount += 1;
+    if (hasValidLandmarks) {
+      requiredIndices = this.getRequiredIndices();
+      let visSum = 0;
+      for (const idx of requiredIndices) {
+        const lm = landmarks[idx];
+        const v = lm?.visibility ?? 0;
+        visSum += v;
+        const inBounds = lm && lm.x >= -0.05 && lm.x <= 1.05 && lm.y >= -0.05 && lm.y <= 1.05;
+        if (v >= EXERCISE_THRESHOLDS.MIN_LANDMARK_VISIBILITY && inBounds) {
+          visibleCount += 1;
+        }
       }
+      avgVisibility = Math.round((visSum / requiredIndices.length) * 100);
     }
 
-    const avgVisibility = Math.round((visSum / requiredIndices.length) * 100);
-    const hasEnoughVisible = visibleCount >= Math.ceil(requiredIndices.length * 0.65);
+    const hasEnoughVisible = hasValidLandmarks && visibleCount >= Math.ceil(requiredIndices.length * 0.65);
 
     if (!hasEnoughVisible) {
+      this.landmarkLossGraceFrames += 1;
+      // 3-frame grace buffer on landmark loss: tolerate momentary occlusions without resetting repetition progress
+      if (this.landmarkLossGraceFrames <= 3 && this.lastAnalysisSnapshot) {
+        return {
+          ...this.lastAnalysisSnapshot,
+          visibilityScore: avgVisibility,
+          feedback: 'Maintaining tracking... stay in view.',
+        };
+      }
+
       this.lastFrameTimestampMs = timestampMs;
       this.phase = 'out_of_frame';
       this.candidatePhase = null;
       this.candidateFrameCount = 0;
       this.reachedBottomInCurrentCycle = false;
       this.currentLungeLeadSide = null;
-      return {
+      const snapshot: ExerciseAnalysisSnapshot = {
         exerciseType: this.exerciseType,
         phase: 'out_of_frame',
         repCount: this.repCount,
@@ -346,15 +367,21 @@ export class ExercisePoseAnalyzer {
         isPostureValid: false,
         isBodyVisible: false,
         visibilityScore: avgVisibility,
-        primaryMetricLabel: 'Visibility',
-        primaryMetricValue: `${avgVisibility}%`,
-        secondaryMetricLabel: 'Key Joints',
-        secondaryMetricValue: `${visibleCount}/${requiredIndices.length}`,
-        feedback: 'Key joints partially occluded — ensure shoulders, hips, knees, and ankles are visible.',
+        primaryMetricLabel: !hasValidLandmarks ? 'Pose Status' : 'Visibility',
+        primaryMetricValue: !hasValidLandmarks ? 'No body' : `${avgVisibility}%`,
+        secondaryMetricLabel: !hasValidLandmarks ? 'Landmarks' : 'Key Joints',
+        secondaryMetricValue: !hasValidLandmarks ? '0 / 33' : `${visibleCount}/${requiredIndices.length}`,
+        feedback: !hasValidLandmarks
+          ? 'No body detected — step back so your full body is inside the camera frame.'
+          : 'Key joints partially occluded — ensure shoulders, hips, knees, and ankles are visible.',
         formAccuracyPercent: this.getFormAccuracyPercent(),
       };
+      this.lastAnalysisSnapshot = snapshot;
+      return snapshot;
     }
 
+    // Reset grace counter when landmarks are successfully tracked
+    this.landmarkLossGraceFrames = 0;
     this.validPoseFrames += 1;
     this.visibilityAccumulator += avgVisibility;
 
@@ -364,18 +391,29 @@ export class ExercisePoseAnalyzer {
         : undefined;
     this.lastFrameTimestampMs = timestampMs;
 
+    let snapshot: ExerciseAnalysisSnapshot;
     switch (this.exerciseType) {
       case 'Squat':
-        return this.evaluateSquat(landmarks, avgVisibility, timestampMs, dtMs);
+        snapshot = this.evaluateSquat(landmarks!, avgVisibility, timestampMs, dtMs);
+        break;
       case 'Push-up':
-        return this.evaluatePushUp(landmarks, avgVisibility, timestampMs, dtMs);
+        snapshot = this.evaluatePushUp(landmarks!, avgVisibility, timestampMs, dtMs);
+        break;
       case 'Jumping Jack':
-        return this.evaluateJumpingJack(landmarks, avgVisibility, timestampMs, dtMs);
+        snapshot = this.evaluateJumpingJack(landmarks!, avgVisibility, timestampMs, dtMs);
+        break;
       case 'Lunges':
-        return this.evaluateLunges(landmarks, avgVisibility, timestampMs, dtMs);
+        snapshot = this.evaluateLunges(landmarks!, avgVisibility, timestampMs, dtMs);
+        break;
       case 'Plank':
-        return this.evaluatePlank(landmarks, avgVisibility, timestampMs, dtMs);
+        snapshot = this.evaluatePlank(landmarks!, avgVisibility, timestampMs, dtMs);
+        break;
+      default:
+        snapshot = this.evaluateSquat(landmarks!, avgVisibility, timestampMs, dtMs);
+        break;
     }
+    this.lastAnalysisSnapshot = snapshot;
+    return snapshot;
   }
 
   private getRequiredIndices(): number[] {
@@ -516,18 +554,21 @@ export class ExercisePoseAnalyzer {
         this.transitionWithHysteresis('ready', dtMs);
         feedback =
           this.phase === 'descending'
-            ? 'Incomplete squat depth — lower hips until knees reach ≤112°.'
+            ? `Incomplete squat depth — lower hips until knees reach ≤${T.BOTTOM_KNEE_ANGLE_MAX}°.`
             : 'Standing ready — lower your hips into a controlled squat.';
       }
     } else if (kneeAngle <= T.BOTTOM_KNEE_ANGLE_MAX) {
       if (!torsoUpright) {
         feedback = 'Keep your chest upright — avoid leaning your torso too far forward.';
       } else {
+        if (this.phase === 'descending' || this.phase === 'bottom') {
+          this.reachedBottomInCurrentCycle = true;
+        }
         this.transitionWithHysteresis('bottom', dtMs);
         if (this.phase === 'bottom') {
           this.reachedBottomInCurrentCycle = true;
-          feedback = 'Good squat depth reached! Drive upward to full standing extension.';
         }
+        feedback = 'Good squat depth reached! Drive upward to full standing extension.';
       }
     } else if (kneeAngle < T.DESCENDING_KNEE_ANGLE) {
       if (this.reachedBottomInCurrentCycle) {
@@ -625,7 +666,7 @@ export class ExercisePoseAnalyzer {
     // In head-on (frontal) orientation, body extension occurs along the camera's Z-axis, which is
     // compressed in 2D (deltaX ~ 0), causing severe foreshortening and landmark self-occlusion.
     // Standing upright also has deltaX << deltaY. Both are strictly rejected.
-    const isHorizontalPosture = dx >= dy * 0.45;
+    const isHorizontalPosture = dx >= dy * 0.30;
 
     const T = EXERCISE_THRESHOLDS.PUSH_UP;
     const isAligned = bodyLineAngle >= T.MIN_BODY_LINE_ANGLE;
@@ -650,18 +691,21 @@ export class ExercisePoseAnalyzer {
       } else {
         this.transitionWithHysteresis('ready', dtMs);
         feedback = isAligned
-          ? 'Plank position ready — lower your chest by bending elbows to ≤102°.'
+          ? `Plank position ready — lower your chest by bending elbows to ≤${T.BOTTOM_ELBOW_ANGLE_MAX}°.`
           : 'Straighten your torso and hips before lowering.';
       }
     } else if (elbowAngle <= T.BOTTOM_ELBOW_ANGLE_MAX) {
       if (!isAligned) {
         feedback = 'Keep your hips aligned with your shoulders — avoid sagging or piking.';
       } else {
+        if (this.phase === 'descending' || this.phase === 'bottom') {
+          this.reachedBottomInCurrentCycle = true;
+        }
         this.transitionWithHysteresis('bottom', dtMs);
         if (this.phase === 'bottom') {
           this.reachedBottomInCurrentCycle = true;
-          feedback = 'Bottom phase reached! Press back up to full elbow extension.';
         }
+        feedback = 'Bottom phase reached! Press back up to full elbow extension.';
       }
     } else if (elbowAngle < T.DESCENDING_ELBOW_ANGLE) {
       if (this.reachedBottomInCurrentCycle) {
@@ -724,11 +768,9 @@ export class ExercisePoseAnalyzer {
     let feedback = 'Start with feet together and arms at your sides.';
 
     if (isOpenPosition) {
+      this.reachedBottomInCurrentCycle = true;
       this.transitionWithHysteresis('open', dtMs);
-      if (this.phase === 'open') {
-        this.reachedBottomInCurrentCycle = true;
-        feedback = 'Open position detected! Jump feet back together and lower arms.';
-      }
+      feedback = 'Open position detected! Jump feet back together and lower arms.';
     } else if (isClosedPosition) {
       if (
         this.reachedBottomInCurrentCycle &&
@@ -830,24 +872,27 @@ export class ExercisePoseAnalyzer {
         feedback = `Lunge #${this.repCount} counted (${sideLabel})! Returned to full standing stance.`;
       } else {
         this.transitionWithHysteresis('ready', dtMs);
-        feedback = 'Standing ready — step forward and bend lead knee to ≤112°.';
+        feedback = `Standing ready — step forward and bend lead knee to ≤${T.BOTTOM_LEAD_KNEE_MAX}°.`;
       }
     } else if (leadKnee <= T.BOTTOM_LEAD_KNEE_MAX && hasSplitStance) {
       if (!isRearKneeBent) {
         feedback = `Bend your trailing knee toward the floor (${Math.round(rearKnee)}° > ${T.BOTTOM_REAR_KNEE_MAX}°).`;
       } else {
+        if (this.phase === 'descending' || this.phase === 'bottom') {
+          this.reachedBottomInCurrentCycle = true;
+        }
         this.transitionWithHysteresis('bottom', dtMs);
         if (this.phase === 'bottom') {
           this.reachedBottomInCurrentCycle = true;
-          // Stable lead-leg assignment: lock in lead leg during descent/bottom cycle
-          // Prevent frame-to-frame noise or nearly equal knee angles from fluctuating the classification
-          if (this.currentLungeLeadSide === null) {
-            this.currentLungeLeadSide = isLeftLeading ? 'left' : 'right';
-          } else if (Math.abs(leftKneeAngle - rightKneeAngle) >= 12) {
-            this.currentLungeLeadSide = isLeftLeading ? 'left' : 'right';
-          }
-          feedback = `Good ${this.currentLungeLeadSide} lunge depth! Push through your front heel back to standing.`;
         }
+        // Stable lead-leg assignment: lock in lead leg during descent/bottom cycle
+        // Prevent frame-to-frame noise or nearly equal knee angles from fluctuating the classification
+        if (this.currentLungeLeadSide === null) {
+          this.currentLungeLeadSide = isLeftLeading ? 'left' : 'right';
+        } else if (Math.abs(leftKneeAngle - rightKneeAngle) >= 12) {
+          this.currentLungeLeadSide = isLeftLeading ? 'left' : 'right';
+        }
+        feedback = `Good ${this.currentLungeLeadSide} lunge depth! Push through your front heel back to standing.`;
       }
     } else if (leadKnee < T.DESCENDING_KNEE_ANGLE) {
       if (this.reachedBottomInCurrentCycle) {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Modal,
   View,
@@ -9,7 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SHADOWS, SPACING, GREEN_PALETTE } from '../../constants/theme';
+import { RADIUS, SHADOWS, SPACING, ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Activity, ActivityRubric, ExerciseType } from '../../types';
 import { Button } from '../common/Button';
@@ -80,6 +80,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   onCreateActivity,
 }) => {
   const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const sectionsList =
     availableClasses && availableClasses.length > 0
       ? availableClasses
@@ -236,7 +237,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 <Feather
                   name="users"
                   size={16}
-                  color={COLORS.primary}
+                  color={colors.primary}
                   style={{ marginRight: 8 }}
                 />
                 <Text style={styles.dropdownValueText}>{selectedSection}</Text>
@@ -244,7 +245,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
               <Feather
                 name="chevron-down"
                 size={18}
-                color={COLORS.textSecondary}
+                color={colors.textSecondary}
               />
             </TouchableOpacity>
 
@@ -287,7 +288,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 <Feather
                   name="calendar"
                   size={16}
-                  color={COLORS.primary}
+                  color={colors.primary}
                   style={{ marginRight: 8 }}
                 />
                 <Text style={styles.dropdownValueText}>{dueDate}</Text>
@@ -295,7 +296,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
               <Feather
                 name="chevron-down"
                 size={18}
-                color={COLORS.textSecondary}
+                color={colors.textSecondary}
               />
             </TouchableOpacity>
 
@@ -305,7 +306,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 <Feather
                   name="sliders"
                   size={16}
-                  color={COLORS.primary}
+                  color={colors.primary}
                   style={{ marginRight: 6 }}
                 />
                 <Text style={styles.rubricTitle}>Assessment Rubric & Weights</Text>
@@ -351,14 +352,14 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                       style={styles.stepperBtn}
                       onPress={() => adjustCompletionWeight(-5)}
                     >
-                      <Feather name="minus" size={14} color={COLORS.textPrimary} />
+                      <Feather name="minus" size={14} color={colors.textPrimary} />
                     </TouchableOpacity>
                     <Text style={styles.stepperText}>{completionWeight}%</Text>
                     <TouchableOpacity
                       style={styles.stepperBtn}
                       onPress={() => adjustCompletionWeight(5)}
                     >
-                      <Feather name="plus" size={14} color={COLORS.textPrimary} />
+                      <Feather name="plus" size={14} color={colors.textPrimary} />
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -372,14 +373,14 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                       style={styles.stepperBtn}
                       onPress={() => adjustCompletionWeight(5)}
                     >
-                      <Feather name="minus" size={14} color={COLORS.textPrimary} />
+                      <Feather name="minus" size={14} color={colors.textPrimary} />
                     </TouchableOpacity>
                     <Text style={styles.stepperText}>{formWeight}%</Text>
                     <TouchableOpacity
                       style={styles.stepperBtn}
                       onPress={() => adjustCompletionWeight(-5)}
                     >
-                      <Feather name="plus" size={14} color={COLORS.textPrimary} />
+                      <Feather name="plus" size={14} color={colors.textPrimary} />
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -455,15 +456,15 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
         onRequestClose={() => setIsSectionPickerOpen(false)}
       >
         <TouchableOpacity
-          style={styles.subModalOverlay}
+          style={[styles.subModalOverlay, { backgroundColor: colors.overlay }]}
           activeOpacity={1}
           onPress={() => setIsSectionPickerOpen(false)}
         >
-          <View style={styles.pickerModalCard}>
-            <View style={styles.pickerModalHeader}>
-              <Text style={styles.pickerModalTitle}>Select Class Section</Text>
+          <View style={[styles.pickerModalCard, { backgroundColor: colors.surface }]}>
+            <View style={[styles.pickerModalHeader, { borderBottomColor: colors.borderLight }]}>
+              <Text style={[styles.pickerModalTitle, { color: colors.textPrimary }]}>Select Class Section</Text>
               <TouchableOpacity onPress={() => setIsSectionPickerOpen(false)}>
-                <Feather name="x" size={18} color={COLORS.textSecondary} />
+                <Feather name="x" size={18} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
             <ScrollView style={{ maxHeight: 240 }}>
@@ -472,7 +473,8 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                   key={sec}
                   style={[
                     styles.pickerOption,
-                    selectedSection === sec && styles.pickerOptionActive,
+                    { borderBottomColor: colors.borderLight },
+                    selectedSection === sec && { backgroundColor: colors.primarySoft },
                   ]}
                   onPress={() => {
                     setSelectedSection(sec);
@@ -482,13 +484,14 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                   <Text
                     style={[
                       styles.pickerOptionText,
-                      selectedSection === sec && styles.pickerOptionTextActive,
+                      { color: colors.textPrimary },
+                      selectedSection === sec && { color: colors.primary, fontWeight: '700' },
                     ]}
                   >
                     {sec}
                   </Text>
                   {selectedSection === sec ? (
-                    <Feather name="check" size={16} color={COLORS.primary} />
+                    <Feather name="check" size={16} color={colors.primary} />
                   ) : null}
                 </TouchableOpacity>
               ))}
@@ -505,15 +508,15 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
         onRequestClose={() => setIsDatePickerOpen(false)}
       >
         <TouchableOpacity
-          style={styles.subModalOverlay}
+          style={[styles.subModalOverlay, { backgroundColor: colors.overlay }]}
           activeOpacity={1}
           onPress={() => setIsDatePickerOpen(false)}
         >
-          <View style={styles.pickerModalCard}>
-            <View style={styles.pickerModalHeader}>
-              <Text style={styles.pickerModalTitle}>Select Submission Deadline</Text>
+          <View style={[styles.pickerModalCard, { backgroundColor: colors.surface }]}>
+            <View style={[styles.pickerModalHeader, { borderBottomColor: colors.borderLight }]}>
+              <Text style={[styles.pickerModalTitle, { color: colors.textPrimary }]}>Select Submission Deadline</Text>
               <TouchableOpacity onPress={() => setIsDatePickerOpen(false)}>
-                <Feather name="x" size={18} color={COLORS.textSecondary} />
+                <Feather name="x" size={18} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
             {[
@@ -526,7 +529,8 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 key={d.val}
                 style={[
                   styles.pickerOption,
-                  dueDate === d.val && styles.pickerOptionActive,
+                  { borderBottomColor: colors.borderLight },
+                  dueDate === d.val && { backgroundColor: colors.primarySoft },
                 ]}
                 onPress={() => {
                   setDueDate(d.val);
@@ -537,15 +541,16 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                   <Text
                     style={[
                       styles.pickerOptionText,
-                      dueDate === d.val && styles.pickerOptionTextActive,
+                      { color: colors.textPrimary },
+                      dueDate === d.val && { color: colors.primary, fontWeight: '700' },
                     ]}
                   >
                     {d.val}
                   </Text>
-                  <Text style={styles.pickerOptionSub}>{d.label}</Text>
+                  <Text style={[styles.pickerOptionSub, { color: colors.textSecondary }]}>{d.label}</Text>
                 </View>
                 {dueDate === d.val ? (
-                  <Feather name="check" size={16} color={COLORS.primary} />
+                  <Feather name="check" size={16} color={colors.primary} />
                 ) : null}
               </TouchableOpacity>
             ))}
@@ -556,293 +561,294 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalContainer: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: RADIUS.xl,
-    borderTopRightRadius: RADIUS.xl,
-    maxHeight: '90%',
-    padding: SPACING.lg,
-    ...SHADOWS.modal,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: SPACING.md,
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  subtitle: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  closeBtn: {
-    padding: SPACING.xs,
-  },
-  body: {
-    marginBottom: SPACING.md,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.xs,
-  },
-  exerciseSelector: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-    marginBottom: SPACING.md,
-  },
-  exerciseChip: {
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 6,
-    borderRadius: RADIUS.full,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceSubtle,
-  },
-  exerciseChipActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  exerciseChipText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    fontWeight: '600',
-  },
-  exerciseChipTextActive: {
-    color: COLORS.textInverse,
-    fontWeight: '700',
-  },
-  dropdownTrigger: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: COLORS.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 12,
-    marginBottom: SPACING.md,
-  },
-  dropdownValueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  dropdownValueText: {
-    fontSize: 14,
-    color: COLORS.textPrimary,
-    fontWeight: '600',
-  },
-  targetFieldContainer: {
-    marginBottom: SPACING.xs,
-  },
-  targetLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: SPACING.xs,
-  },
-  unitBadge: {
-    backgroundColor: GREEN_PALETTE[100],
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: RADIUS.full,
-  },
-  unitBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.primary,
-    textTransform: 'uppercase',
-  },
-  rubricCard: {
-    backgroundColor: GREEN_PALETTE[50],
-    borderWidth: 1,
-    borderColor: GREEN_PALETTE[200],
-    borderRadius: RADIUS.md,
-    padding: SPACING.md,
-    marginBottom: SPACING.md,
-  },
-  rubricHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 2,
-  },
-  rubricTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  rubricSubtitle: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    marginBottom: SPACING.sm,
-  },
-  presetRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: SPACING.sm,
-  },
-  presetChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.sm,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: GREEN_PALETTE[200],
-  },
-  presetChipActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  presetChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  presetChipTextActive: {
-    color: COLORS.textInverse,
-    fontWeight: '700',
-  },
-  weightSliders: {
-    flexDirection: 'row',
-    gap: SPACING.md,
-    marginBottom: SPACING.sm,
-  },
-  weightItem: {
-    flex: 1,
-  },
-  weightLabel: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    marginBottom: 4,
-  },
-  weightValue: {
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  stepperRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: GREEN_PALETTE[200],
-    overflow: 'hidden',
-  },
-  stepperBtn: {
-    padding: 6,
-    backgroundColor: GREEN_PALETTE[100],
-  },
-  stepperText: {
-    flex: 1,
-    textAlign: 'center',
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  thresholdContainer: {
-    marginTop: 4,
-  },
-  thresholdLabel: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    marginBottom: 6,
-  },
-  thresholdPills: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  thresholdPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: GREEN_PALETTE[200],
-  },
-  thresholdPillActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  thresholdPillText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  thresholdPillTextActive: {
-    color: COLORS.textInverse,
-    fontWeight: '700',
-  },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  subModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: SPACING.lg,
-  },
-  pickerModalCard: {
-    width: '100%',
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.md,
-    ...SHADOWS.modal,
-  },
-  pickerModalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: SPACING.sm,
-    paddingBottom: SPACING.xs,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
-  },
-  pickerModalTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  pickerOption: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderLight,
-  },
-  pickerOptionActive: {
-    backgroundColor: GREEN_PALETTE[50],
-  },
-  pickerOptionText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-  },
-  pickerOptionTextActive: {
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  pickerOptionSub: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-});
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    overlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.5)',
+      justifyContent: 'flex-end',
+    },
+    modalContainer: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: RADIUS.xl,
+      borderTopRightRadius: RADIUS.xl,
+      maxHeight: '90%',
+      padding: SPACING.lg,
+      ...SHADOWS.modal,
+    },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      marginBottom: SPACING.md,
+    },
+    title: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    subtitle: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    closeBtn: {
+      padding: SPACING.xs,
+    },
+    body: {
+      marginBottom: SPACING.md,
+    },
+    label: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      marginBottom: SPACING.xs,
+    },
+    exerciseSelector: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+      marginBottom: SPACING.md,
+    },
+    exerciseChip: {
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: 6,
+      borderRadius: RADIUS.full,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceSubtle,
+    },
+    exerciseChipActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    exerciseChipText: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      fontWeight: '600',
+    },
+    exerciseChipTextActive: {
+      color: colors.textInverse,
+      fontWeight: '700',
+    },
+    dropdownTrigger: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADIUS.md,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: 12,
+      marginBottom: SPACING.md,
+    },
+    dropdownValueRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    dropdownValueText: {
+      fontSize: 14,
+      color: colors.textPrimary,
+      fontWeight: '600',
+    },
+    targetFieldContainer: {
+      marginBottom: SPACING.xs,
+    },
+    targetLabelRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: SPACING.xs,
+    },
+    unitBadge: {
+      backgroundColor: colors.primarySoft,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: RADIUS.full,
+    },
+    unitBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.primary,
+      textTransform: 'uppercase',
+    },
+    rubricCard: {
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: RADIUS.md,
+      padding: SPACING.md,
+      marginBottom: SPACING.md,
+    },
+    rubricHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 2,
+    },
+    rubricTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    rubricSubtitle: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginBottom: SPACING.sm,
+    },
+    presetRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginBottom: SPACING.sm,
+    },
+    presetChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: RADIUS.sm,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    presetChipActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    presetChipText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    presetChipTextActive: {
+      color: colors.textInverse,
+      fontWeight: '700',
+    },
+    weightSliders: {
+      flexDirection: 'row',
+      gap: SPACING.md,
+      marginBottom: SPACING.sm,
+    },
+    weightItem: {
+      flex: 1,
+    },
+    weightLabel: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginBottom: 4,
+    },
+    weightValue: {
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    stepperRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      overflow: 'hidden',
+    },
+    stepperBtn: {
+      padding: 6,
+      backgroundColor: colors.primarySoft,
+    },
+    stepperText: {
+      flex: 1,
+      textAlign: 'center',
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    thresholdContainer: {
+      marginTop: 4,
+    },
+    thresholdLabel: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginBottom: 6,
+    },
+    thresholdPills: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    thresholdPill: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: RADIUS.full,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    thresholdPillActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    thresholdPillText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    thresholdPillTextActive: {
+      color: colors.textInverse,
+      fontWeight: '700',
+    },
+    footer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    subModalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.4)',
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: SPACING.lg,
+    },
+    pickerModalCard: {
+      width: '100%',
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.lg,
+      padding: SPACING.md,
+      ...SHADOWS.modal,
+    },
+    pickerModalHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: SPACING.sm,
+      paddingBottom: SPACING.xs,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderLight,
+    },
+    pickerModalTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    pickerOption: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingVertical: 12,
+      paddingHorizontal: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderLight,
+    },
+    pickerOptionActive: {
+      backgroundColor: colors.primarySoft,
+    },
+    pickerOptionText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
+    pickerOptionTextActive: {
+      color: colors.primary,
+      fontWeight: '700',
+    },
+    pickerOptionSub: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+  });

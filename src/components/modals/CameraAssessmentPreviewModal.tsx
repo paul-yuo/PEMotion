@@ -232,8 +232,10 @@ export const CameraAssessmentPreviewModal: React.FC<
     if (!isLoopActiveRef.current || !isMountedInModalRef.current) return;
     if (captureTimerRef.current) {
       clearTimeout(captureTimerRef.current);
+      captureTimerRef.current = null;
     }
-    captureTimerRef.current = setTimeout(async () => {
+
+    const executeCapture = async () => {
       if (
         !isLoopActiveRef.current ||
         !isMountedInModalRef.current ||
@@ -278,7 +280,7 @@ export const CameraAssessmentPreviewModal: React.FC<
 
       try {
         const photo = await cameraRef.current.takePictureAsync({
-          quality: 0.2, // Optimized JPEG compression reduces base64 payload size by ~30%
+          quality: 0.4, // Calibrated JPEG compression for crisp 480p landmark detection
           base64: true,
           skipProcessing: true,
           shutterSound: false,
@@ -339,7 +341,7 @@ export const CameraAssessmentPreviewModal: React.FC<
               'window.resetFrameProcessing && window.resetFrameProcessing(); true;'
             );
             if (isLoopActiveRef.current && isMountedInModalRef.current) {
-              scheduleNextFrameCapture(50);
+              scheduleNextFrameCapture(0);
             }
           }, 1500);
 
@@ -351,7 +353,7 @@ export const CameraAssessmentPreviewModal: React.FC<
         } else {
           isFrameInFlightRef.current = false;
           droppedFramesCountRef.current += 1;
-          scheduleNextFrameCapture(20);
+          scheduleNextFrameCapture(0);
         }
       } catch {
         if (preCaptureWatchdogTimerRef.current) {
@@ -368,10 +370,16 @@ export const CameraAssessmentPreviewModal: React.FC<
           stopCaptureLoop();
           setCameraRecoveryState('camera_unavailable');
         } else if (isLoopActiveRef.current && isMountedInModalRef.current) {
-          scheduleNextFrameCapture(50);
+          scheduleNextFrameCapture(0);
         }
       }
-    }, Math.max(0, delayMs));
+    };
+
+    if (delayMs <= 0) {
+      executeCapture();
+    } else {
+      captureTimerRef.current = setTimeout(executeCapture, delayMs);
+    }
   }, [stopCaptureLoop]);
 
   // Manage frame capture loop lifecycle
@@ -577,13 +585,13 @@ export const CameraAssessmentPreviewModal: React.FC<
             processingErrorsCountRef.current += 1;
           }
           if (isLoopActiveRef.current) {
-            scheduleNextFrameCapture(20);
+            scheduleNextFrameCapture(0);
           }
         }
       } catch {
         processingErrorsCountRef.current += 1;
         if (isLoopActiveRef.current) {
-          scheduleNextFrameCapture(20);
+          scheduleNextFrameCapture(0);
         }
       }
     },

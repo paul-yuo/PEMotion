@@ -37,11 +37,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onNavigateRegister,
   onNavigateForgotPassword,
 }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  const isPendingApproval = Boolean(
+    authError &&
+      (authError.includes('Account Pending Approval') ||
+        authError.includes('awaiting administrator approval') ||
+        authError.includes('pending administrator approval'))
+  );
 
   const handleLoginPress = async () => {
     setAuthError(null);
@@ -119,16 +126,37 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               },
             ]}
           >
-            {/* Authentication Error Banner */}
+            {/* Authentication Error / Approval Notice Banner */}
             {authError ? (
-              <View style={styles.errorBanner}>
+              <View
+                style={[
+                  styles.errorBanner,
+                  isPendingApproval && {
+                    backgroundColor: colors.warningLight,
+                    borderColor: colors.warningBorder,
+                  },
+                ]}
+              >
                 <Feather
-                  name="alert-circle"
+                  name={isPendingApproval ? 'clock' : 'alert-circle'}
                   size={16}
-                  color={COLORS.error}
-                  style={{ marginRight: 8 }}
+                  color={isPendingApproval ? colors.warning : colors.error}
+                  style={{ marginRight: 8, marginTop: 1 }}
                 />
-                <Text style={styles.errorBannerText}>{authError}</Text>
+                <Text
+                  style={[
+                    styles.errorBannerText,
+                    {
+                      color: isPendingApproval
+                        ? isDark
+                          ? '#FBBF24'
+                          : '#B45309'
+                        : colors.error,
+                    },
+                  ]}
+                >
+                  {authError}
+                </Text>
               </View>
             ) : null}
 

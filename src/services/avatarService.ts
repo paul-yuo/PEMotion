@@ -31,7 +31,7 @@ export const AvatarService = {
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.7,
+      quality: 0.8,
     });
 
     if (result.canceled || !result.assets || result.assets.length === 0) {

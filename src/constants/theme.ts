@@ -32,6 +32,7 @@ export const LIGHT_THEME = {
   surfaceSubtle: '#F4FBF5',             // Ultra-light tint for input fields & inactive tracks
   border: GREEN_PALETTE[200],            // #A8E1B2 - Harmonious structural boundary
   borderLight: GREEN_PALETTE[100],       // #CAEDD0 - Soft dividers and inactive borders
+  borderFocused: GREEN_PALETTE[600],     // #359C48 - Focused input & active boundary
 
   // Primary Brand & Interactive
   accent: GREEN_PALETTE[400],            // #63CA76 - Vibrant accent highlights
@@ -82,6 +83,7 @@ export const DARK_THEME = {
   surfaceSubtle: '#0D2412',
   border: GREEN_PALETTE[700],            // #2D853D
   borderLight: GREEN_PALETTE[800],       // #1E5728
+  borderFocused: '#10B981',              // #10B981 - Matching ThemeColors type
 
   // Primary Brand & Interactive
   accent: GREEN_PALETTE[400],            // #63CA76

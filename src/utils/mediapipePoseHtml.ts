@@ -20,7 +20,7 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
   <script type="module">
     const VISION_BUNDLE_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
     const VISION_WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-    const POSE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+    const POSE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task";
 
     let poseLandmarker = null;
     let isBusy = false;
@@ -76,7 +76,7 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
 
         sendToRN({
           type: "MODEL_READY",
-          model: "pose_landmarker_lite (33 body landmarks)",
+          model: "pose_landmarker_full (33 body landmarks)",
           delegate: activeDelegate
         });
       } catch (err) {
@@ -108,9 +108,9 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
         const tDecodeEnd = performance.now();
         const decodeDurationMs = Math.round(tDecodeEnd - tDecodeStart);
         try {
-          const targetWidth = 256;
-          const scale = targetWidth / (img.width || 256);
-          const targetHeight = Math.max(1, Math.round((img.height || 256) * scale));
+          const targetWidth = 480;
+          const scale = targetWidth / (img.width || 480);
+          const targetHeight = Math.max(1, Math.round((img.height || 480) * scale));
           if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
             canvas.width = targetWidth;
             canvas.height = targetHeight;

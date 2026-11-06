@@ -121,6 +121,9 @@ export const AppNavigator: React.FC = () => {
 
   // Track processed deep link URLs & codes to prevent duplicate callback executions
   const processedDeepLinksRef = useRef<Set<string>>(new Set());
+  // Track current auth screen to prevent duplicate alerts when user is on login screen
+  const authScreenRef = useRef(authScreen);
+  authScreenRef.current = authScreen;
 
   // Synchronize workspace data with Supabase Cloud (or explicit offline user cache)
   const syncWorkspaceWithCloud = useCallback(
@@ -221,18 +224,22 @@ export const AppNavigator: React.FC = () => {
     const unsubscribe = AuthService.onAuthStateChange((profile) => {
       if (!mounted) return;
       if (profile && profile.role !== 'admin' && profile.approvalStatus === 'pending') {
-        Alert.alert(
-          'Account Pending Approval',
-          'Your campus account is awaiting administrator approval. Please wait for verification before logging in.'
-        );
+        if (authScreenRef.current !== 'login') {
+          Alert.alert(
+            'Account Pending Approval',
+            'Your campus account is awaiting administrator approval. Please wait for verification before logging in.'
+          );
+        }
         setAuthenticatedProfile(null);
         return;
       }
       if (profile && profile.approvalStatus === 'rejected') {
-        Alert.alert(
-          'Account Notice',
-          'Your registration request was not approved. Please contact the PE Department administrator.'
-        );
+        if (authScreenRef.current !== 'login') {
+          Alert.alert(
+            'Account Notice',
+            'Your registration request was not approved. Please contact the PE Department administrator.'
+          );
+        }
         setAuthenticatedProfile(null);
         return;
       }
@@ -401,24 +408,7 @@ export const AppNavigator: React.FC = () => {
       );
       handleAuthenticated(profile);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to sign in.';
-      if (
-        message.includes('Account Pending Approval') ||
-        message.includes('pending administrator approval')
-      ) {
-        Alert.alert(
-          'Account Pending Approval',
-          'Your campus account is awaiting administrator approval. Please wait for confirmation.'
-        );
-      } else if (
-        message.includes('Account Notice') ||
-        message.includes('not approved')
-      ) {
-        Alert.alert(
-          'Account Notice',
-          'Your registration request was not approved. Please contact the PE Department administrator.'
-        );
-      }
+      // Let the caught error propagate directly to LoginScreen for inline display
       throw err;
     }
   };
