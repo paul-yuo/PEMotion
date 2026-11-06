@@ -10,6 +10,8 @@ import {
   mapRowToProfileRecord,
   toStudentProfileView,
   toTeacherProfileView,
+  toAdminProfileView,
+  formatFullName,
   mapActivityRowToModel,
   mapSubmissionRowToModel,
   mergeServerAndQueuedSubmissions,
@@ -970,4 +972,151 @@ console.log(
   console.log('✓ Test 16 passed: Student registration payload & role escalation defense verified');
 }
 
-console.log('ALL 16 PHASE 3 BACKEND, SECURITY, SYNC & EMAIL REDIRECT TESTS PASSED!');
+// Test 17: Admin Role Mapping, 3-Role View Models, and Name Formatting
+{
+  // 17.1 Admin database profile mapping
+  const mockDbAdminRow = {
+    id: 'user-uuid-admin-1',
+    email: 'admin.cvsu@cvsu.edu.ph',
+    full_name: 'Dr. Jane Admin',
+    role: 'admin',
+    admin_id: 'ADM-2026-001',
+    approval_status: 'approved',
+  };
+
+  const adminProfile = mapRowToProfileRecord(mockDbAdminRow);
+  assertEqual(adminProfile.role, 'admin', 'Admin profile role must map to admin');
+  assertEqual(adminProfile.adminId, 'ADM-2026-001', 'Admin ID preserved in mapped profile');
+  assertEqual(adminProfile.approvalStatus, 'approved', 'Admin approval status mapped');
+
+  // 17.2 toAdminProfileView extraction
+  const adminView = toAdminProfileView(adminProfile);
+  assertEqual(adminView.name, 'Dr. Jane Admin', 'Admin view model name mapped');
+  assertEqual(adminView.adminId, 'ADM-2026-001', 'Admin view model has adminId');
+  assertEqual(adminView.email, 'admin.cvsu@cvsu.edu.ph', 'Admin view model has email');
+  assertEqual(adminView.department, 'Office of the Administrator', 'Admin view model department mapped');
+
+  // 17.3 Malicious / unrecognized role fallback to 'student'
+  const mockUnknownRoleRow = {
+    id: 'user-uuid-rogue-1',
+    email: 'rogue@unknown.com',
+    full_name: 'Unknown User',
+    role: 'superadmin_infiltrator',
+  };
+  const safeProfile = mapRowToProfileRecord(mockUnknownRoleRow);
+  assertEqual(safeProfile.role, 'student', 'Unrecognized role must strictly fall back to student');
+
+  // 17.4 formatFullName with discrete institutional fields
+  const fullWithMiddle = formatFullName('Juan', 'Protacio', 'Rizal');
+  assertEqual(fullWithMiddle, 'Juan Protacio Rizal', 'Full name formatted with middle name');
+
+  const fullWithoutMiddle = formatFullName('Maria', undefined, 'Santos');
+  assertEqual(fullWithoutMiddle, 'Maria Santos', 'Full name formatted without middle name');
+
+  const fullWithEmptyMiddle = formatFullName('Pedro', '  ', 'Cruz');
+  assertEqual(fullWithEmptyMiddle, 'Pedro Cruz', 'Full name formatted with whitespace middle name trimmed');
+
+  // 17.5 computeInitials with first and last name overload
+  assertEqual(computeInitials('Juan', 'Rizal'), 'JR', 'Initials computed from separate first and last names');
+  assertEqual(computeInitials('Maria Clara'), 'MC', 'Initials computed from composite string');
+
+  console.log('✓ Test 17 passed: Admin profile mapping, role fallback, and name utilities verified');
+}
+
+// Test 18: Account Approval Workflow and Status Guards
+{
+  // 18.1 Pending student profile mapping
+  const pendingStudentRow = {
+    id: 'user-uuid-student-pending',
+    email: 'student.pending@cvsu.edu.ph',
+    full_name: 'Pending Student',
+    role: 'student',
+    student_number: '2026-99999',
+    approval_status: 'pending',
+  };
+  const pendingProfile = mapRowToProfileRecord(pendingStudentRow);
+  assertEqual(pendingProfile.approvalStatus, 'pending', 'Pending student profile retains pending approval_status');
+
+  // 18.2 Rejected teacher profile mapping
+  const rejectedTeacherRow = {
+    id: 'user-uuid-teacher-rejected',
+    email: 'teacher.rejected@cvsu.edu.ph',
+    full_name: 'Rejected Faculty',
+    role: 'teacher',
+    instructor_id: 'FAC-REJ-01',
+    approval_status: 'rejected',
+  };
+  const rejectedProfile = mapRowToProfileRecord(rejectedTeacherRow);
+  assertEqual(rejectedProfile.approvalStatus, 'rejected', 'Rejected teacher retains rejected approval_status');
+
+  // 18.3 Approved admin profile mapping
+  const approvedAdminRow = {
+    id: 'user-uuid-admin-approved',
+    email: 'superadmin@cvsu.edu.ph',
+    full_name: 'Campus Dean',
+    role: 'admin',
+    admin_id: 'ADM-001',
+    approval_status: 'approved',
+  };
+  const approvedAdmin = mapRowToProfileRecord(approvedAdminRow);
+  assertEqual(approvedAdmin.approvalStatus, 'approved', 'Admin profile retains approved approval_status');
+
+  // 18.4 Unspecified approval_status defaults safely to 'pending' for non-admin accounts
+  const unapprovedRow = {
+    id: 'user-uuid-unapproved',
+    email: 'new@cvsu.edu.ph',
+    full_name: 'New Registered User',
+    role: 'student',
+  };
+  const unapprovedProfile = mapRowToProfileRecord(unapprovedRow);
+  assertEqual(unapprovedProfile.approvalStatus, 'pending', 'Rows without explicit approval default safely to pending');
+
+  console.log('✓ Test 18 passed: Account approval statuses and backward compatibility verified');
+}
+
+// Test 19: Dynamic Activity Rubrics and Structured Target Count Persistence
+{
+  // 19.1 Activity with custom rubric JSONB and target_count
+  const mockActivityWithRubric = {
+    id: 'act-uuid-rubric-1',
+    title: 'Midterm Squat Proficiency',
+    description: 'Perform 20 squats adhering to CvSU biomechanical standards.',
+    exercise_type: 'squat',
+    target_count: 20,
+    rubric: {
+      completionWeight: 60,
+      formWeight: 40,
+      minFormThreshold: 70,
+    },
+    created_at: new Date().toISOString(),
+    is_active: true,
+  };
+
+  const activityModel = mapActivityRowToModel(mockActivityWithRubric, 'admin');
+  assertEqual(activityModel.targetCount, 20, 'Target count integer mapped correctly');
+  assertOk(Boolean(activityModel.rubric), 'Activity rubric object mapped');
+  assertEqual(activityModel.rubric?.completionWeight, 60, 'completionWeight preserved');
+  assertEqual(activityModel.rubric?.formWeight, 40, 'formWeight preserved');
+  assertEqual(activityModel.rubric?.minFormThreshold, 70, 'minFormThreshold preserved');
+
+  // 19.2 Legacy activity without rubric gracefully defaults
+  const mockLegacyActivity = {
+    id: 'act-uuid-legacy-1',
+    title: 'Baseline Pushups',
+    exercise_type: 'pushup',
+    target_count: 15,
+    rubric: null,
+    created_at: new Date().toISOString(),
+  };
+
+  const legacyModel = mapActivityRowToModel(mockLegacyActivity, 'student');
+  assertEqual(legacyModel.targetCount, 15, 'Legacy targetCount preserved');
+  assertEqual(legacyModel.rubric?.presetName, 'Balanced (70/30)', 'Missing rubric safely defaults to institutional Balanced preset');
+  assertEqual(legacyModel.rubric?.completionWeight, 70, 'Default rubric completionWeight is 70');
+  assertEqual(legacyModel.rubric?.formWeight, 30, 'Default rubric formWeight is 30');
+
+  console.log('✓ Test 19 passed: Dynamic activity rubric persistence & backward compatibility verified');
+}
+
+console.log('ALL 19 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC & APPROVAL TESTS PASSED!');
+

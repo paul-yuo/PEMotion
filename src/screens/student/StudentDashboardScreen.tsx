@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Activity, StudentProfile } from '../../types';
 import { Header } from '../../components/common/Header';
 import { Card } from '../../components/common/Card';
@@ -39,6 +40,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
   onNavigateTab,
   onOpenNotifications,
 }) => {
+  const { colors } = useTheme();
   const assignedCount = activities.length;
   const completedCount = activities.filter(
     (a) => a.isCompletedByStudent || a.status === 'Completed'
@@ -48,10 +50,11 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
   ).length;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Top Header */}
       <Header
         initials={profile.initials}
+        avatarUrl={profile.avatarUrl}
         subtitle={`Student • ${profile.section.split(' - ')[0]}`}
         title={`Hi, ${profile.name.split(' ')[0]}!`}
         onPressNotification={onOpenNotifications}
@@ -93,19 +96,25 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
 
         {/* Your Progress Section */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Your progress</Text>
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Your progress</Text>
           {onRefresh ? (
             <TouchableOpacity
-              style={styles.refreshBtn}
+              style={[
+                styles.refreshBtn,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}
               onPress={onRefresh}
               disabled={loading}
             >
               {loading ? (
-                <ActivityIndicator size="small" color={COLORS.primary} />
+                <ActivityIndicator size="small" color={colors.primary} />
               ) : (
                 <>
-                  <Feather name="refresh-cw" size={12} color={COLORS.primary} />
-                  <Text style={styles.refreshBtnText}>Sync</Text>
+                  <Feather name="refresh-cw" size={12} color={colors.primary} />
+                  <Text style={[styles.refreshBtnText, { color: colors.primaryDark }]}>Sync</Text>
                 </>
               )}
             </TouchableOpacity>
@@ -113,17 +122,41 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
         </View>
 
         <View style={styles.progressRow}>
-          <View style={styles.progressCard}>
-            <Text style={styles.progressNumber}>{assignedCount}</Text>
-            <Text style={styles.progressLabel}>Assigned</Text>
+          <View
+            style={[
+              styles.progressCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.progressNumber, { color: colors.textPrimary }]}>{assignedCount}</Text>
+            <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>Assigned</Text>
           </View>
-          <View style={styles.progressCard}>
-            <Text style={styles.progressNumber}>{completedCount}</Text>
-            <Text style={styles.progressLabel}>Completed</Text>
+          <View
+            style={[
+              styles.progressCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.progressNumber, { color: colors.textPrimary }]}>{completedCount}</Text>
+            <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>Completed</Text>
           </View>
-          <View style={styles.progressCard}>
-            <Text style={styles.progressNumber}>{pendingCount}</Text>
-            <Text style={styles.progressLabel}>Pending</Text>
+          <View
+            style={[
+              styles.progressCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.progressNumber, { color: colors.textPrimary }]}>{pendingCount}</Text>
+            <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>Pending</Text>
           </View>
         </View>
 

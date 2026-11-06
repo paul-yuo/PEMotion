@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Activity, Submission, TeacherProfile } from '../../types';
 import { Header } from '../../components/common/Header';
 import { Card } from '../../components/common/Card';
@@ -41,15 +42,17 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
   onNavigateTab,
   onOpenNotifications,
 }) => {
+  const { colors } = useTheme();
   const pendingSubmissions = submissions.filter(
     (s) => s.status === 'Pending Review'
   );
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Top Header */}
       <Header
         initials={profile.initials}
+        avatarUrl={profile.avatarUrl}
         subtitle={`Teacher • ${profile.department}`}
         title={`Hi, ${profile.name}!`}
         onPressNotification={onOpenNotifications}

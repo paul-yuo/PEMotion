@@ -128,7 +128,7 @@ export const DARK_THEME = {
  */
 export const COLORS = LIGHT_THEME;
 
-export type ThemeColors = typeof LIGHT_THEME;
+export type ThemeColors = Record<keyof typeof LIGHT_THEME, string>;
 
 export const SPACING = {
   xs: 4,

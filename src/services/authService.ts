@@ -6,10 +6,12 @@ import {
 } from './supabaseClient';
 import {
   computeInitials,
+  formatFullName,
   sanitizeAuthErrorMessage,
   mapRowToProfileRecord,
   toStudentProfileView,
   toTeacherProfileView,
+  toAdminProfileView,
   parseRecoveryUrl,
   parseAuthUrl,
   ParsedRecoveryParams,
@@ -18,6 +20,8 @@ import {
   AssessmentEligibility,
 } from './backendMappers';
 import {
+  AdminProfile,
+  ApprovalStatus,
   StudentProfile,
   TeacherProfile,
   UserProfileRecord,
@@ -40,10 +44,12 @@ export function getEmailConfirmationRedirectUrl(): string {
 
 export {
   computeInitials,
+  formatFullName,
   sanitizeAuthErrorMessage,
   mapRowToProfileRecord,
   toStudentProfileView,
   toTeacherProfileView,
+  toAdminProfileView,
   parseRecoveryUrl,
   parseAuthUrl,
   determineAssessmentEligibility,
@@ -51,13 +57,19 @@ export {
 export type { ParsedRecoveryParams, ParsedAuthUrlParams, AssessmentEligibility };
 
 export interface SignUpInput {
-  fullName: string;
+  fullName?: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
+  idNumber?: string;
   email: string;
   password: string;
   studentNumber?: string;
+  instructorId?: string;
+  adminId?: string;
   section?: string;
   department?: string;
-  requestedRole: UserRole;
+  requestedRole?: UserRole;
 }
 
 export interface AuthSessionResult {
@@ -172,13 +184,34 @@ export const AuthService = {
 
     const profile = await this.fetchOrCreateUserProfile(data.user);
 
-    // If the user selected "Teacher Login" on the UI but their database role is 'student',
-    // surface a clear authorization message explaining why teacher access was denied.
-    if (expectedRole === 'teacher' && profile.role !== 'teacher') {
+    // Approval status check: unapproved non-admin accounts are blocked at login
+    if (profile.role !== 'admin' && profile.approvalStatus === 'pending') {
       await supabase.auth.signOut();
       throw new Error(
-        'Access Denied: Your account is registered as a Student. Teacher access requires an authorized faculty email in Supabase.'
+        'Account Pending Approval: Your campus account is awaiting administrator approval. Please wait for confirmation.'
       );
+    }
+    if (profile.approvalStatus === 'rejected') {
+      await supabase.auth.signOut();
+      throw new Error(
+        'Account Notice: Your registration request was not approved. Please contact the PE Department administrator.'
+      );
+    }
+
+    // Role check if expectedRole is passed (backward compatible with legacy callers)
+    if (expectedRole && expectedRole !== profile.role) {
+      if (expectedRole === 'teacher' && profile.role !== 'teacher') {
+        await supabase.auth.signOut();
+        throw new Error(
+          'Access Denied: Your account is registered as a Student. Teacher access requires an authorized faculty email in Supabase.'
+        );
+      }
+      if (expectedRole === 'admin' && profile.role !== 'admin') {
+        await supabase.auth.signOut();
+        throw new Error(
+          'Access Denied: Administrator access requires an authorized administrator account.'
+        );
+      }
     }
 
     return profile;
@@ -186,15 +219,17 @@ export const AuthService = {
 
   /**
    * Registers a new account in Supabase Auth.
-   * Note: Database trigger assigns 'student' by default unless the email is in `authorized_teacher_emails`.
+   * Note: Database trigger assigns 'student' by default unless the email is in authorized tables.
    */
   async registerAccount(input: SignUpInput): Promise<AuthSessionResult> {
     assertSupabaseConfigured();
 
     const trimmedEmail = input.email.trim().toLowerCase();
-    const trimmedName = input.fullName.trim();
+    const fullName =
+      input.fullName?.trim() ||
+      formatFullName(input.firstName || '', input.middleName, input.lastName || '');
 
-    if (!trimmedName) {
+    if (!fullName) {
       throw new Error('Please enter your full name.');
     }
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
@@ -205,6 +240,7 @@ export const AuthService = {
     }
 
     const emailRedirectTo = getEmailConfirmationRedirectUrl();
+    const idNum = input.idNumber?.trim() || input.studentNumber?.trim() || null;
 
     const { data, error } = await supabase.auth.signUp({
       email: trimmedEmail,
@@ -212,12 +248,16 @@ export const AuthService = {
       options: {
         emailRedirectTo,
         data: {
-          full_name: trimmedName,
-          initials: computeInitials(trimmedName),
-          student_number: input.studentNumber?.trim() || null,
+          full_name: fullName,
+          first_name: input.firstName?.trim() || null,
+          middle_name: input.middleName?.trim() || null,
+          last_name: input.lastName?.trim() || null,
+          id_number: idNum,
+          student_number: idNum,
+          initials: computeInitials(fullName),
           section: input.section?.trim() || 'BSIT 1A - PE 1',
           department: input.department?.trim() || 'Physical Education Dept.',
-          requested_role: input.requestedRole,
+          requested_role: input.requestedRole || 'student',
         },
       },
     });
@@ -377,6 +417,62 @@ export const AuthService = {
     if (error) {
       throw new Error(sanitizeAuthErrorMessage(error.message));
     }
+  },
+
+  /**
+   * Admin Action: Fetches user profiles with optional approval status filter.
+   */
+  async fetchProfilesForApproval(
+    filter?: ApprovalStatus
+  ): Promise<UserProfileRecord[]> {
+    assertSupabaseConfigured();
+
+    let query = supabase
+      .from('profiles')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (filter) {
+      query = query.eq('approval_status', filter);
+    }
+
+    const { data, error } = await query;
+    if (error || !data) {
+      throw new Error(
+        `Failed to fetch user profiles: ${sanitizeAuthErrorMessage(
+          error?.message || 'Database query error.'
+        )}`
+      );
+    }
+
+    return data.map((row: Record<string, unknown>) => mapRowToProfileRecord(row));
+  },
+
+  /**
+   * Admin Action: Updates approval status for a user profile.
+   */
+  async updateProfileApproval(
+    profileId: string,
+    status: ApprovalStatus
+  ): Promise<UserProfileRecord> {
+    assertSupabaseConfigured();
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({ approval_status: status })
+      .eq('id', profileId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Failed to update approval status: ${sanitizeAuthErrorMessage(
+          error?.message || 'Database update error.'
+        )}`
+      );
+    }
+
+    return mapRowToProfileRecord(data as Record<string, unknown>);
   },
 
   /**

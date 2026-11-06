@@ -13,7 +13,7 @@
  * Only body joints (11..32: shoulders, elbows, wrists, hips, knees, ankles) are evaluated.
  */
 
-import type { ExerciseType, PoseLandmark, ExerciseSessionMetrics } from '../types/index.ts';
+import type { ActivityRubric, ExerciseType, PoseLandmark, ExerciseSessionMetrics } from '../types/index.ts';
 
 export const POSE_LANDMARK_INDEX = {
   LEFT_SHOULDER: 11,
@@ -971,7 +971,7 @@ export class ExercisePoseAnalyzer {
    * derived strictly from actual completed reps/hold duration and pose form accuracy.
    * Never fabricates a random score.
    */
-  public buildSessionSummary(): {
+  public buildSessionSummary(rubric?: ActivityRubric): {
     metrics: ExerciseSessionMetrics;
     preliminaryScore: number;
     completedSummaryText: string;
@@ -995,11 +995,21 @@ export class ExercisePoseAnalyzer {
       this.targetCount > 0 ? achievedValue / this.targetCount : 0
     );
 
-    // 75% weight on target completion, 25% weight on form accuracy (only if movement was performed)
+    const compWeight = rubric?.completionWeight ?? 75;
+    const formWeight = rubric?.formWeight ?? 25;
+    const minForm = rubric?.minFormThreshold ?? 0;
+
+    // Calculate form component only if minForm is respected
+    const effectiveFormAccuracy =
+      formAccuracyPercent >= minForm ? formAccuracyPercent : 0;
+
     const rawScore =
       achievedValue === 0
         ? 0
-        : Math.round(completionRatio * 75 + (formAccuracyPercent / 100) * 25);
+        : Math.round(
+            completionRatio * compWeight +
+              (effectiveFormAccuracy / 100) * formWeight
+          );
     const preliminaryScore = Math.max(0, Math.min(100, rawScore));
 
     const completedSummaryText = isPlank

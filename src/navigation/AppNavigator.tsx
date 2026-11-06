@@ -10,18 +10,21 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { COLORS, SPACING } from '../constants/theme';
+import { useTheme } from '../context/ThemeContext';
 import {
   UserRole,
   Activity,
   Submission,
   ExerciseSessionMetrics,
   UserProfileRecord,
+  ApprovalStatus,
 } from '../types';
 import { setupSupabaseAuthAppStateListener, checkSupabaseConfig } from '../services/supabaseClient';
 import {
   AuthService,
   toStudentProfileView,
   toTeacherProfileView,
+  toAdminProfileView,
   parseRecoveryUrl,
   parseAuthUrl,
 } from '../services/authService';
@@ -38,6 +41,11 @@ import { TeacherDashboardScreen } from '../screens/teacher/TeacherDashboardScree
 import { TeacherActivitiesScreen } from '../screens/teacher/TeacherActivitiesScreen';
 import { TeacherSubmissionsScreen } from '../screens/teacher/TeacherSubmissionsScreen';
 import { TeacherProfileScreen } from '../screens/teacher/TeacherProfileScreen';
+import { AdminDashboardScreen } from '../screens/admin/AdminDashboardScreen';
+import { AdminApprovalsScreen } from '../screens/admin/AdminApprovalsScreen';
+import { AdminFacultyScreen } from '../screens/admin/AdminFacultyScreen';
+import { AdminClassesScreen } from '../screens/admin/AdminClassesScreen';
+import { AdminProfileScreen } from '../screens/admin/AdminProfileScreen';
 import { BottomTabBar } from '../components/common/BottomTabBar';
 import { ActivityDetailModal } from '../components/modals/ActivityDetailModal';
 import { CreateActivityModal } from '../components/modals/CreateActivityModal';
@@ -58,6 +66,8 @@ function isNetworkFailure(err: unknown): boolean {
 }
 
 export const AppNavigator: React.FC = () => {
+  const { colors, isDark } = useTheme();
+
   // Authentication & Session State
   const [isRestoringSession, setIsRestoringSession] = useState(true);
   const [authenticatedProfile, setAuthenticatedProfile] =
@@ -70,6 +80,24 @@ export const AppNavigator: React.FC = () => {
   // Tab State
   const [studentTab, setStudentTab] = useState('home');
   const [teacherTab, setTeacherTab] = useState('home');
+  const [adminTab, setAdminTab] = useState<
+    'dashboard' | 'approvals' | 'faculty' | 'classes' | 'profile'
+  >('dashboard');
+
+  // Admin Data State
+  const [adminProfilesList, setAdminProfilesList] = useState<UserProfileRecord[]>([]);
+  const [adminFacultyList, setAdminFacultyList] = useState<UserProfileRecord[]>([]);
+  const [adminClassesList, setAdminClassesList] = useState<
+    Array<{
+      id: string;
+      code: string;
+      name: string;
+      section: string;
+      department: string;
+      totalStudents: number;
+    }>
+  >([]);
+  const [availableClasses, setAvailableClasses] = useState<string[]>([]);
 
   // Cloud & Cache Workspace State
   const [studentActivities, setStudentActivities] = useState<Activity[]>([]);
@@ -108,6 +136,27 @@ export const AppNavigator: React.FC = () => {
         setSubmissions(snapshot.submissions);
         setPendingSyncCount(snapshot.pendingSyncCount);
         setIsOfflineCached(false);
+
+        // Fetch section list for dropdowns
+        CloudAssessmentRepository.fetchClasses()
+          .then(setAvailableClasses)
+          .catch(() => {});
+
+        // Fetch admin-exclusive datasets if authenticated as admin
+        if (profile.role === 'admin') {
+          try {
+            const [profiles, faculty, classes] = await Promise.all([
+              AuthService.fetchProfilesForApproval(),
+              CloudAssessmentRepository.fetchFaculty(),
+              CloudAssessmentRepository.fetchAdminClasses(),
+            ]);
+            setAdminProfilesList(profiles);
+            setAdminFacultyList(faculty);
+            setAdminClassesList(classes);
+          } catch {
+            // Ignore transient administrative fetch errors
+          }
+        }
       } catch (err) {
         const errorText =
           err instanceof Error
@@ -315,8 +364,10 @@ export const AppNavigator: React.FC = () => {
     setLoginRolePreference(profile.role);
     if (profile.role === 'student') {
       setStudentTab('home');
-    } else {
+    } else if (profile.role === 'teacher') {
       setTeacherTab('home');
+    } else {
+      setAdminTab('dashboard');
     }
     syncWorkspaceWithCloud(profile);
   };
@@ -324,7 +375,7 @@ export const AppNavigator: React.FC = () => {
   const handleLoginSubmit = async (params: {
     email: string;
     password: string;
-    expectedRole: UserRole;
+    expectedRole?: UserRole;
   }) => {
     const profile = await AuthService.signInWithPassword(
       params.email,
@@ -336,25 +387,35 @@ export const AppNavigator: React.FC = () => {
 
   const handleRegisterSubmit = async (params: {
     fullName: string;
+    firstName?: string;
+    middleName?: string;
+    lastName?: string;
+    idNumber?: string;
     email: string;
     password: string;
-    requestedRole: UserRole;
+    requestedRole?: UserRole;
   }): Promise<{ requiresEmailConfirmation: boolean; roleNotice?: string }> => {
     const result = await AuthService.registerAccount({
       fullName: params.fullName,
+      firstName: params.firstName,
+      middleName: params.middleName,
+      lastName: params.lastName,
+      idNumber: params.idNumber,
       email: params.email,
       password: params.password,
-      requestedRole: params.requestedRole,
+      requestedRole: params.requestedRole || 'student',
     });
 
-    const roleNotice =
-      params.requestedRole === 'teacher' &&
-      result.profile &&
-      result.profile.role !== 'teacher'
-        ? 'Your account was created with Student access because your email is not yet listed in authorized_teacher_emails.'
-        : undefined;
+    const isPending = result.profile && result.profile.approvalStatus === 'pending';
+    const roleNotice = isPending
+      ? 'Your registration has been submitted and is pending administrator verification. An administrator must approve your account before you can log in.'
+      : undefined;
 
-    if (result.profile && !result.requiresEmailConfirmation) {
+    if (
+      result.profile &&
+      !result.requiresEmailConfirmation &&
+      result.profile.approvalStatus === 'approved'
+    ) {
       handleAuthenticated(result.profile);
     }
 
@@ -362,6 +423,55 @@ export const AppNavigator: React.FC = () => {
       requiresEmailConfirmation: Boolean(result.requiresEmailConfirmation),
       roleNotice,
     };
+  };
+
+  // Administrator Actions
+  const handleUpdateApproval = async (
+    profileId: string,
+    status: ApprovalStatus
+  ) => {
+    const updated = await AuthService.updateProfileApproval(profileId, status);
+    setAdminProfilesList((prev) =>
+      prev.map((p) => (p.id === profileId ? updated : p))
+    );
+    Alert.alert(
+      'Approval Status Updated',
+      `"${updated.fullName}" account status is now marked as "${status}".`
+    );
+  };
+
+  const handleAuthorizeFaculty = async (
+    email: string,
+    instructorId?: string,
+    department?: string
+  ) => {
+    await CloudAssessmentRepository.authorizeFacultyEmail(
+      email,
+      instructorId,
+      department
+    );
+    if (authenticatedProfile) {
+      const refreshedFaculty = await CloudAssessmentRepository.fetchFaculty();
+      setAdminFacultyList(refreshedFaculty);
+    }
+  };
+
+  const handleCreateAdminClass = async (input: {
+    code: string;
+    name: string;
+    section: string;
+    department?: string;
+  }) => {
+    const created = await CloudAssessmentRepository.createAdminClass(input);
+    setAdminClassesList((prev) => [
+      {
+        ...created,
+        department: input.department || 'Physical Education Department',
+        totalStudents: 0,
+      },
+      ...prev,
+    ]);
+    setAvailableClasses((prev) => [created.section, ...prev]);
   };
 
   const handleForgotPasswordSubmit = async (email: string) => {
@@ -451,11 +561,14 @@ export const AppNavigator: React.FC = () => {
           exerciseType: newAct.exerciseType,
           section: newAct.section,
           targetDescription: newAct.targetDescription,
+          targetCount: newAct.targetCount,
+          targetValue: newAct.targetValue,
           dueDate: newAct.dueDate,
           instructions:
             newAct.instructions ||
             'Follow the posture guidelines and maintain steady form.',
           totalStudents: newAct.totalStudents || 30,
+          rubric: newAct.rubric,
         }
       );
 
@@ -686,10 +799,10 @@ export const AppNavigator: React.FC = () => {
   // Render Startup Session Restore Screen
   if (isRestoringSession) {
     return (
-      <SafeAreaView style={styles.loadingScreen}>
-        <StatusBar style="dark" />
-        <ActivityIndicator size="large" color={COLORS.primary} />
-        <Text style={styles.loadingText}>Restoring PEMotion session...</Text>
+      <SafeAreaView style={[styles.loadingScreen, { backgroundColor: colors.background }]}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Restoring PEMotion session...</Text>
       </SafeAreaView>
     );
   }
@@ -699,8 +812,8 @@ export const AppNavigator: React.FC = () => {
 
   if (isRecoveryFlow || authScreen === 'reset_password') {
     return (
-      <SafeAreaView style={styles.safeArea}>
-        <StatusBar style="dark" />
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
         <ResetPasswordScreen
           onUpdatePassword={handleUpdateRecoveryPassword}
           onCancel={handleCancelRecovery}
@@ -712,8 +825,8 @@ export const AppNavigator: React.FC = () => {
   if (!authenticatedProfile) {
     if (authScreen === 'register') {
       return (
-        <SafeAreaView style={styles.safeArea}>
-          <StatusBar style="dark" />
+        <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+          <StatusBar style={isDark ? 'light' : 'dark'} />
           <RegisterScreen
             isSupabaseConfigured={supabaseConfig.isConfigured}
             onRegister={handleRegisterSubmit}
@@ -725,8 +838,8 @@ export const AppNavigator: React.FC = () => {
 
     if (authScreen === 'forgot_password') {
       return (
-        <SafeAreaView style={styles.safeArea}>
-          <StatusBar style="dark" />
+        <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+          <StatusBar style={isDark ? 'light' : 'dark'} />
           <ForgotPasswordScreen
             isSupabaseConfigured={supabaseConfig.isConfigured}
             onRequestPasswordReset={handleForgotPasswordSubmit}
@@ -737,8 +850,8 @@ export const AppNavigator: React.FC = () => {
     }
 
     return (
-      <SafeAreaView style={styles.safeArea}>
-        <StatusBar style="dark" />
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
         <LoginScreen
           initialRole={loginRolePreference}
           isSupabaseConfigured={supabaseConfig.isConfigured}
@@ -754,6 +867,15 @@ export const AppNavigator: React.FC = () => {
   const activeRole: UserRole = authenticatedProfile.role;
   const studentProfileView = toStudentProfileView(authenticatedProfile);
   const teacherProfileView = toTeacherProfileView(authenticatedProfile);
+
+  const handleUpdateAvatar = (newAvatarUrl: string | null) => {
+    if (authenticatedProfile) {
+      setAuthenticatedProfile({
+        ...authenticatedProfile,
+        avatarUrl: newAvatarUrl,
+      });
+    }
+  };
 
   // Render Authenticated Student Screens
   const renderStudentScreen = () => {
@@ -781,6 +903,7 @@ export const AppNavigator: React.FC = () => {
             profile={studentProfileView}
             onLogout={handleLogout}
             onChangePassword={(newPass) => AuthService.updatePassword(newPass)}
+            onUpdateAvatar={handleUpdateAvatar}
           />
         );
       case 'home':
@@ -829,6 +952,7 @@ export const AppNavigator: React.FC = () => {
             profile={teacherProfileView}
             onLogout={handleLogout}
             onChangePassword={(newPass) => AuthService.updatePassword(newPass)}
+            onUpdateAvatar={handleUpdateAvatar}
           />
         );
       case 'home':
@@ -851,26 +975,100 @@ export const AppNavigator: React.FC = () => {
     }
   };
 
+  // Render Authenticated Administrator Screens
+  const renderAdminScreen = () => {
+    const adminProfileView = toAdminProfileView(authenticatedProfile);
+    const pendingCount = adminProfilesList.filter(
+      (p) => p.approvalStatus === 'pending'
+    ).length;
+
+    switch (adminTab) {
+      case 'approvals':
+        return (
+          <AdminApprovalsScreen
+            profiles={adminProfilesList}
+            onUpdateApproval={handleUpdateApproval}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+          />
+        );
+      case 'faculty':
+        return (
+          <AdminFacultyScreen
+            facultyList={adminFacultyList}
+            onAuthorizeFaculty={handleAuthorizeFaculty}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+          />
+        );
+      case 'classes':
+        return (
+          <AdminClassesScreen
+            classes={adminClassesList}
+            onCreateClass={handleCreateAdminClass}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+          />
+        );
+      case 'profile':
+        return (
+          <AdminProfileScreen
+            adminProfile={adminProfileView}
+            isConfigured={checkSupabaseConfig().isConfigured}
+            onLogout={handleLogout}
+            onUpdateAvatar={handleUpdateAvatar}
+          />
+        );
+      case 'dashboard':
+      default:
+        return (
+          <AdminDashboardScreen
+            adminProfile={adminProfileView}
+            pendingApprovalsCount={pendingCount}
+            totalStudentsCount={
+              adminProfilesList.filter((p) => p.role === 'student').length
+            }
+            totalFacultyCount={adminFacultyList.length}
+            totalClassesCount={adminClassesList.length}
+            totalSubmissionsCount={submissions.length}
+            onNavigateTab={setAdminTab}
+          />
+        );
+    }
+  };
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar style="dark" />
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
 
       {/* Screen Body (Strictly Enforced by Authenticated Database Role) */}
       <View style={styles.screenContainer}>
         {activeRole === 'student'
           ? renderStudentScreen()
-          : renderTeacherScreen()}
+          : activeRole === 'teacher'
+          ? renderTeacherScreen()
+          : renderAdminScreen()}
       </View>
 
       {/* Persistent Bottom Tab Navigation */}
       <BottomTabBar
         role={activeRole}
-        activeTab={activeRole === 'student' ? studentTab : teacherTab}
+        activeTab={
+          activeRole === 'student'
+            ? studentTab
+            : activeRole === 'teacher'
+            ? teacherTab
+            : adminTab
+        }
+        badgeCount={
+          activeRole === 'admin'
+            ? adminProfilesList.filter((p) => p.approvalStatus === 'pending').length
+            : 0
+        }
         onSelectTab={(tabKey: string) => {
           if (activeRole === 'student') {
             setStudentTab(tabKey);
-          } else {
+          } else if (activeRole === 'teacher') {
             setTeacherTab(tabKey);
+          } else {
+            setAdminTab(tabKey as any);
           }
         }}
       />
@@ -891,6 +1089,7 @@ export const AppNavigator: React.FC = () => {
 
       <CreateActivityModal
         visible={isCreateActivityOpen}
+        availableClasses={availableClasses}
         onClose={() => setIsCreateActivityOpen(false)}
         onCreateActivity={handleCreateActivity}
       />

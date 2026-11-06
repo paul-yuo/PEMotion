@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Submission } from '../../types';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
@@ -25,6 +26,7 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
   studentName = 'Ana Santos',
   onRefresh,
 }) => {
+  const { colors } = useTheme();
   // Show submissions belonging to this authenticated student
   const studentSubmissions = submissions.filter((s) => {
     if (studentId && s.studentId) {
@@ -46,10 +48,10 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
       : 0;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Title Row */}
       <View style={styles.headerRow}>
-        <Text style={styles.screenTitle}>My Results</Text>
+        <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>My Results</Text>
         {onRefresh ? (
           <TouchableOpacity style={styles.refreshBtn} onPress={onRefresh}>
             <Feather name="refresh-cw" size={14} color={COLORS.primaryDark} />

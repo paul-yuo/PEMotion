@@ -1,4 +1,4 @@
-export type UserRole = 'student' | 'teacher';
+export type UserRole = 'student' | 'teacher' | 'admin';
 
 export type ExerciseType = 'Squat' | 'Push-up' | 'Jumping Jack' | 'Lunges' | 'Plank';
 
@@ -33,6 +33,15 @@ export interface ExerciseSessionMetrics {
   rightLungeReps?: number;
 }
 
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ActivityRubric {
+  completionWeight: number; // e.g. 70 (0 to 100)
+  formWeight: number;       // e.g. 30 (0 to 100)
+  minFormThreshold: number; // e.g. 60 (minimum form accuracy % required)
+  presetName?: string;
+}
+
 export interface Activity {
   id: string;
   classId?: string | null;
@@ -43,6 +52,8 @@ export interface Activity {
   section: string;
   targetDescription: string;
   targetValue?: number;
+  targetCount?: number;
+  rubric?: ActivityRubric;
   dueDate: string;
   status: ActivityStatus;
   submittedCount?: number;
@@ -98,6 +109,7 @@ export interface StudentProfile {
   section: string;
   email: string;
   campus: string;
+  avatarUrl?: string | null;
 }
 
 export interface TeacherProfile {
@@ -108,6 +120,18 @@ export interface TeacherProfile {
   department: string;
   campus: string;
   email: string;
+  avatarUrl?: string | null;
+}
+
+export interface AdminProfile {
+  id?: string;
+  name: string;
+  initials: string;
+  adminId: string;
+  department: string;
+  campus: string;
+  email: string;
+  avatarUrl?: string | null;
 }
 
 export interface UserProfileRecord {
@@ -116,10 +140,14 @@ export interface UserProfileRecord {
   fullName: string;
   initials: string;
   role: UserRole;
+  approvalStatus?: ApprovalStatus;
   studentNumber?: string | null;
   instructorId?: string | null;
+  adminId?: string | null;
   program?: string | null;
   section: string;
   department?: string | null;
   campus: string;
+  avatarUrl?: string | null;
+  createdAt?: string;
 }

@@ -1,5 +1,8 @@
 import type {
   Activity,
+  ActivityRubric,
+  AdminProfile,
+  ApprovalStatus,
   ExerciseSessionMetrics,
   ExerciseType,
   QueuedOfflineSubmission,
@@ -211,16 +214,45 @@ export function evaluateSupabaseEnv(
 }
 
 /**
- * Compute 2-letter uppercase initials from a full name.
+ * Compute 2-letter uppercase initials from a full name, or first and last name.
  */
-export function computeInitials(fullName: string): string {
-  const parts = fullName
+export function computeInitials(fullNameOrFirst: string, lastName?: string): string {
+  if (lastName !== undefined && lastName !== null) {
+    const f = (fullNameOrFirst || '').trim();
+    const l = (lastName || '').trim();
+    if (!f && !l) return 'PE';
+    if (!f) return l.slice(0, 2).toUpperCase();
+    if (!l) return f.slice(0, 2).toUpperCase();
+    return `${f[0]}${l[0]}`.toUpperCase();
+  }
+
+  const parts = (fullNameOrFirst || '')
     .trim()
     .split(/\s+/)
     .filter((p) => p.length > 0);
   if (parts.length === 0) return 'PE';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+/**
+ * Format discrete name parts (First Name, Middle Name, Last Name) into standard full name.
+ */
+export function formatFullName(
+  firstName: string,
+  middleName?: string,
+  lastName?: string
+): string {
+  const f = (firstName || '').trim();
+  const m = (middleName || '').trim();
+  const l = (lastName || '').trim();
+
+  let formattedMiddle = '';
+  if (m) {
+    formattedMiddle = m.length === 1 ? `${m}.` : m;
+  }
+
+  return [f, formattedMiddle, l].filter(Boolean).join(' ');
 }
 
 /**
@@ -248,15 +280,26 @@ export function sanitizeAuthErrorMessage(rawMessage: string): string {
 
 /**
  * Maps a raw `public.profiles` row into a strongly-typed `UserProfileRecord`.
- * Enforces strict role fallback: any role other than `'teacher'` is treated as `'student'`.
+ * Enforces strict role fallback: any role other than `'admin'` or `'teacher'` is treated as `'student'`.
  */
 export function mapRowToProfileRecord(
   row: Record<string, unknown>
 ): UserProfileRecord {
   const rawRole = String(row.role || 'student').toLowerCase();
-  const safeRole: UserRole = rawRole === 'teacher' ? 'teacher' : 'student';
+  const safeRole: UserRole =
+    rawRole === 'admin' ? 'admin' : rawRole === 'teacher' ? 'teacher' : 'student';
   const fullName = String(row.full_name || 'PEMotion User');
   const initials = String(row.initials || computeInitials(fullName));
+
+  const rawApproval = String(row.approval_status || '').toLowerCase();
+  const approvalStatus: ApprovalStatus =
+    rawApproval === 'approved'
+      ? 'approved'
+      : rawApproval === 'rejected'
+      ? 'rejected'
+      : safeRole === 'admin'
+      ? 'approved'
+      : 'pending';
 
   return {
     id: String(row.id),
@@ -264,14 +307,27 @@ export function mapRowToProfileRecord(
     fullName,
     initials,
     role: safeRole,
+    approvalStatus,
     studentNumber: row.student_number ? String(row.student_number) : '2026-00142',
     instructorId: row.instructor_id ? String(row.instructor_id) : 'FAC-2026-019',
+    adminId: row.admin_id
+      ? String(row.admin_id)
+      : safeRole === 'admin'
+      ? 'ADM-2026-001'
+      : undefined,
     program: row.program
       ? String(row.program)
       : 'BS Information Technology',
     section: String(row.section || 'BSIT 1A - PE 1'),
-    department: String(row.department || 'Physical Education Department'),
+    department: String(
+      row.department ||
+        (safeRole === 'admin'
+          ? 'Office of the Administrator'
+          : 'Physical Education Department')
+    ),
     campus: String(row.campus || 'CvSU-CCAT Campus'),
+    avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
+    createdAt: row.created_at ? String(row.created_at) : undefined,
   };
 }
 
@@ -287,6 +343,7 @@ export function toStudentProfileView(
     program: record.program || 'BS Information Technology',
     section: record.section || 'BSIT 1A - PE 1',
     campus: record.campus || 'CvSU-CCAT Campus',
+    avatarUrl: record.avatarUrl || null,
   };
 }
 
@@ -301,6 +358,22 @@ export function toTeacherProfileView(
     instructorId: record.instructorId || 'FAC-2026-019',
     department: record.department || 'Physical Education Department',
     campus: record.campus || 'CvSU-CCAT Campus',
+    avatarUrl: record.avatarUrl || null,
+  };
+}
+
+export function toAdminProfileView(
+  record: UserProfileRecord
+): AdminProfile {
+  return {
+    id: record.id,
+    name: record.fullName,
+    initials: record.initials,
+    email: record.email,
+    adminId: record.adminId || 'ADM-2026-001',
+    department: record.department || 'Office of the Administrator',
+    campus: record.campus || 'CvSU-CCAT Campus',
+    avatarUrl: record.avatarUrl || null,
   };
 }
 
@@ -397,6 +470,16 @@ export function determineAssessmentEligibility(
     };
   }
 
+  if (userRole === 'admin') {
+    return {
+      canStart: false,
+      reason: 'teacher_preview',
+      buttonTitle: 'Admin Preview',
+      buttonDisabled: true,
+      statusNotice: 'Administrators have review and oversight access but cannot submit student assessments.',
+    };
+  }
+
   // 1. Canonical activity status check: Closed activities block all submissions
   if (activity.status === 'Closed') {
     return {
@@ -442,9 +525,9 @@ export function determineAssessmentEligibility(
 
 export function mapActivityRowToModel(
   row: Record<string, unknown>,
-  role: 'student' | 'teacher',
-  studentCompletedActivityIds: Set<string>,
-  submissionCountByActivityId: Map<string, number>
+  role: 'student' | 'teacher' | 'admin',
+  studentCompletedActivityIds: Set<string> = new Set(),
+  submissionCountByActivityId: Map<string, number> = new Map()
 ): Activity {
   const id = String(row.id);
   const rawStatus = String(row.status || 'Ongoing');
@@ -463,11 +546,15 @@ export function mapActivityRowToModel(
   const rawReps =
     row.target_reps !== null && row.target_reps !== undefined
       ? Number(row.target_reps)
+      : row.target_count !== null && row.target_count !== undefined
+      ? Number(row.target_count)
       : null;
   const rawDuration =
     row.target_duration_seconds !== null &&
     row.target_duration_seconds !== undefined
       ? Number(row.target_duration_seconds)
+      : row.target_count !== null && row.target_count !== undefined
+      ? Number(row.target_count)
       : null;
 
   // Repetition exercises (Squat, Push-up, Jumping Jack, Lunges) prefer rawReps;
@@ -485,6 +572,32 @@ export function mapActivityRowToModel(
         : parseTargetValue(exerciseType, targetDescription);
   }
 
+  const defaultRubric: ActivityRubric = {
+    completionWeight: 70,
+    formWeight: 30,
+    minFormThreshold: 60,
+    presetName: 'Balanced (70/30)',
+  };
+  const rawRubric = row.rubric as Partial<ActivityRubric> | null | undefined;
+  const rubric: ActivityRubric =
+    rawRubric && typeof rawRubric === 'object'
+      ? {
+          completionWeight:
+            typeof rawRubric.completionWeight === 'number'
+              ? rawRubric.completionWeight
+              : 70,
+          formWeight:
+            typeof rawRubric.formWeight === 'number'
+              ? rawRubric.formWeight
+              : 30,
+          minFormThreshold:
+            typeof rawRubric.minFormThreshold === 'number'
+              ? rawRubric.minFormThreshold
+              : 60,
+          presetName: rawRubric.presetName || 'Balanced (70/30)',
+        }
+      : defaultRubric;
+
   return {
     id,
     title: exerciseType,
@@ -492,6 +605,8 @@ export function mapActivityRowToModel(
     section: String(row.section || 'BSIT 1A - PE 1'),
     targetDescription,
     targetValue,
+    targetCount: targetValue,
+    rubric,
     dueDate: String(row.due_date || '25 Oct 2026'),
     status,
     isCompletedByStudent,

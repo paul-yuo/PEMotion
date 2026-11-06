@@ -9,27 +9,102 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
+import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { StudentProfile } from '../../types';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
+import { ThemeToggle } from '../../components/common/ThemeToggle';
+import { UserAvatar } from '../../components/common/UserAvatar';
+import { AvatarActionModal } from '../../components/modals/AvatarActionModal';
+import { AvatarService } from '../../services/avatarService';
 
 interface StudentProfileScreenProps {
   profile: StudentProfile;
   onLogout: () => void;
   onChangePassword?: (newPassword: string) => Promise<void>;
+  onUpdateAvatar?: (avatarUrl: string | null) => void;
 }
 
 export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
   profile,
   onLogout,
   onChangePassword,
+  onUpdateAvatar,
 }) => {
+  const { colors } = useTheme();
+  const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [isPassModalOpen, setIsPassModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPass, setSavingPass] = useState(false);
+
+  const handleTakePhoto = async () => {
+    try {
+      const localUri = await AvatarService.captureFromCamera();
+      if (!localUri) return;
+      setIsUploadingAvatar(true);
+      if (profile.id) {
+        const publicUrl = await AvatarService.uploadAvatar(profile.id, localUri);
+        onUpdateAvatar?.(publicUrl);
+        Alert.alert('Profile Photo Updated', 'Your new photo has been saved to your institutional profile.');
+      }
+    } catch (err) {
+      Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
+    } finally {
+      setIsUploadingAvatar(false);
+      setIsAvatarModalOpen(false);
+    }
+  };
+
+  const handleChooseGallery = async () => {
+    try {
+      const localUri = await AvatarService.pickFromGallery();
+      if (!localUri) return;
+      setIsUploadingAvatar(true);
+      if (profile.id) {
+        const publicUrl = await AvatarService.uploadAvatar(profile.id, localUri);
+        onUpdateAvatar?.(publicUrl);
+        Alert.alert('Profile Photo Updated', 'Your new photo has been saved to your institutional profile.');
+      }
+    } catch (err) {
+      Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
+    } finally {
+      setIsUploadingAvatar(false);
+      setIsAvatarModalOpen(false);
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    Alert.alert(
+      'Remove Photo',
+      'Are you sure you want to remove your profile photo and revert to your initials?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setIsUploadingAvatar(true);
+              if (profile.id) {
+                await AvatarService.removeAvatar(profile.id);
+                onUpdateAvatar?.(null);
+                Alert.alert('Photo Removed', 'Your profile now displays your institutional initials.');
+              }
+            } catch (err) {
+              Alert.alert('Error', err instanceof Error ? err.message : 'Unable to remove photo.');
+            } finally {
+              setIsUploadingAvatar(false);
+              setIsAvatarModalOpen(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleSavePassword = async () => {
     if (newPassword.length < 6) {
@@ -71,8 +146,8 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
   };
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.screenTitle}>My Profile</Text>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>My Profile</Text>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -80,39 +155,55 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
       >
         {/* Profile Card */}
         <Card style={styles.profileHeaderCard}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{profile.initials}</Text>
-          </View>
-          <Text style={styles.userName}>{profile.name}</Text>
-          <Text style={styles.studentIdLabel}>Student ID: {profile.studentId}</Text>
-          <Text style={styles.sectionLabel}>{profile.section.split(' - ')[0]}</Text>
+          <UserAvatar
+            uri={profile.avatarUrl}
+            initials={profile.initials}
+            size={84}
+            showEditBadge
+            loading={isUploadingAvatar}
+            onEditPress={() => setIsAvatarModalOpen(true)}
+            style={{ marginBottom: SPACING.md }}
+          />
+          <Text style={[styles.userName, { color: colors.textPrimary }]}>{profile.name}</Text>
+          <Text style={[styles.studentIdLabel, { color: colors.textSecondary }]}>
+            Student ID: {profile.studentId}
+          </Text>
+          <Text style={[styles.sectionLabel, { color: colors.primary }]}>
+            {profile.section.split(' - ')[0]}
+          </Text>
         </Card>
 
         {/* Personal Information */}
-        <Text style={styles.sectionHeading}>Personal Information</Text>
+        <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>Personal Information</Text>
         <Card style={styles.infoCard}>
           <View style={styles.infoItem}>
-            <Text style={styles.infoFieldLabel}>Email address</Text>
-            <Text style={styles.infoFieldValue}>{profile.email}</Text>
+            <Text style={[styles.infoFieldLabel, { color: colors.textMuted }]}>Email address</Text>
+            <Text style={[styles.infoFieldValue, { color: colors.textPrimary }]}>{profile.email}</Text>
           </View>
 
-          <View style={styles.infoDivider} />
+          <View style={[styles.infoDivider, { backgroundColor: colors.border }]} />
 
           <View style={styles.infoItem}>
-            <Text style={styles.infoFieldLabel}>Course</Text>
-            <Text style={styles.infoFieldValue}>{profile.program}</Text>
+            <Text style={[styles.infoFieldLabel, { color: colors.textMuted }]}>Course</Text>
+            <Text style={[styles.infoFieldValue, { color: colors.textPrimary }]}>{profile.program}</Text>
           </View>
 
-          <View style={styles.infoDivider} />
+          <View style={[styles.infoDivider, { backgroundColor: colors.border }]} />
 
           <View style={styles.infoItem}>
-            <Text style={styles.infoFieldLabel}>Section</Text>
-            <Text style={styles.infoFieldValue}>{profile.section}</Text>
+            <Text style={[styles.infoFieldLabel, { color: colors.textMuted }]}>Section</Text>
+            <Text style={[styles.infoFieldValue, { color: colors.textPrimary }]}>{profile.section}</Text>
           </View>
         </Card>
 
+        {/* Appearance Settings */}
+        <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>Appearance</Text>
+        <Card style={styles.appearanceCard}>
+          <ThemeToggle />
+        </Card>
+
         {/* Account Settings */}
-        <Text style={styles.sectionHeading}>Account settings</Text>
+        <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>Account settings</Text>
         <Card style={styles.actionsCard}>
           <Button
             title="Change Password"
@@ -125,14 +216,14 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
             variant="outline"
             onPress={handleConfirmLogout}
             style={styles.actionBtn}
-            textStyle={{ color: COLORS.error }}
+            textStyle={{ color: colors.error }}
           />
         </Card>
 
         {/* Campus Affiliation */}
         <View style={styles.footerInfo}>
-          <Text style={styles.footerCampus}>{profile.campus}</Text>
-          <Text style={styles.footerAccountType}>
+          <Text style={[styles.footerCampus, { color: colors.textSecondary }]}>{profile.campus}</Text>
+          <Text style={[styles.footerAccountType, { color: colors.textMuted }]}>
             Verified Student Account (Supabase RLS)
           </Text>
         </View>
@@ -145,15 +236,17 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
         animationType="slide"
         onRequestClose={() => setIsPassModalOpen(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
+        <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+          <View style={[styles.modalContainer, { backgroundColor: colors.surface }]}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Change Account Password</Text>
+              <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
+                Change Account Password
+              </Text>
               <TouchableOpacity
                 onPress={() => setIsPassModalOpen(false)}
-                style={styles.closeBtn}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}
               >
-                <Feather name="x" size={20} color={COLORS.textSecondary} />
+                <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
@@ -183,16 +276,26 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
                 style={{ flex: 1, marginRight: SPACING.sm }}
               />
               <Button
-                title="Update Password"
+                title="Update"
                 variant="primary"
-                loading={savingPass}
                 onPress={handleSavePassword}
-                style={{ flex: 1.4 }}
+                loading={savingPass}
+                style={{ flex: 1, marginLeft: SPACING.sm }}
               />
             </View>
           </View>
         </View>
       </Modal>
+
+      <AvatarActionModal
+        visible={isAvatarModalOpen}
+        onClose={() => setIsAvatarModalOpen(false)}
+        onTakePhoto={handleTakePhoto}
+        onChooseGallery={handleChooseGallery}
+        onRemovePhoto={handleRemovePhoto}
+        hasExistingAvatar={Boolean(profile.avatarUrl)}
+        loading={isUploadingAvatar}
+      />
     </View>
   );
 };
@@ -200,14 +303,12 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
     paddingHorizontal: SPACING.lg,
     paddingTop: 16,
   },
   screenTitle: {
     fontSize: 22,
     fontWeight: '700',
-    color: COLORS.textPrimary,
     marginBottom: SPACING.md,
   },
   scrollContent: {
@@ -222,9 +323,7 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: SPACING.md,
@@ -232,31 +331,30 @@ const styles = StyleSheet.create({
   avatarText: {
     fontSize: 22,
     fontWeight: '700',
-    color: COLORS.primaryDark,
   },
   userName: {
     fontSize: 20,
     fontWeight: '700',
-    color: COLORS.textPrimary,
   },
   studentIdLabel: {
     fontSize: 12,
-    color: COLORS.textSecondary,
     marginTop: 4,
   },
   sectionLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: COLORS.primary,
     marginTop: 2,
   },
   sectionHeading: {
     fontSize: 14,
     fontWeight: '700',
-    color: COLORS.textPrimary,
     marginBottom: SPACING.xs,
   },
   infoCard: {
+    padding: SPACING.md,
+    marginBottom: SPACING.lg,
+  },
+  appearanceCard: {
     padding: SPACING.md,
     marginBottom: SPACING.lg,
   },
@@ -265,17 +363,14 @@ const styles = StyleSheet.create({
   },
   infoFieldLabel: {
     fontSize: 11,
-    color: COLORS.textMuted,
     marginBottom: 2,
   },
   infoFieldValue: {
     fontSize: 14,
     fontWeight: '600',
-    color: COLORS.textPrimary,
   },
   infoDivider: {
     height: 1,
-    backgroundColor: COLORS.border,
     marginVertical: 4,
   },
   actionsCard: {
@@ -292,21 +387,17 @@ const styles = StyleSheet.create({
   },
   footerCampus: {
     fontSize: 12,
-    color: COLORS.textSecondary,
     fontWeight: '600',
   },
   footerAccountType: {
     fontSize: 11,
-    color: COLORS.textMuted,
     marginTop: 2,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: COLORS.overlay,
     justifyContent: 'flex-end',
   },
   modalContainer: {
-    backgroundColor: COLORS.surface,
     borderTopLeftRadius: RADIUS.xl,
     borderTopRightRadius: RADIUS.xl,
     padding: SPACING.xl,
@@ -321,12 +412,10 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: COLORS.textPrimary,
   },
   closeBtn: {
     padding: SPACING.xs,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.surfaceSubtle,
   },
   modalFooter: {
     flexDirection: 'row',

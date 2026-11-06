@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Submission } from '../../types';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
@@ -32,6 +33,7 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
   onClose,
   onApproveGrade,
 }) => {
+  const { colors } = useTheme();
   const [finalGrade, setFinalGrade] = useState(
     submission?.finalGrade !== undefined
       ? String(submission.finalGrade)
@@ -88,25 +90,41 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View style={styles.overlay}>
-        <View style={styles.modalContainer}>
+      <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
+        <View style={[styles.modalContainer, { backgroundColor: colors.surface }]}>
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.studentInfo}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>
+              <View
+                style={[
+                  styles.avatar,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}
+              >
+                <Text style={[styles.avatarText, { color: colors.primaryDark }]}>
                   {submission.studentInitials}
                 </Text>
               </View>
               <View>
-                <Text style={styles.studentName}>{submission.studentName}</Text>
-                <Text style={styles.subtext}>
+                <Text style={[styles.studentName, { color: colors.textPrimary }]}>
+                  {submission.studentName}
+                </Text>
+                <Text style={[styles.subtext, { color: colors.textSecondary }]}>
                   {submission.exercise} • {submission.section}
                 </Text>
               </View>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Feather name="x" size={20} color={COLORS.textSecondary} />
+            <TouchableOpacity
+              onPress={onClose}
+              style={[
+                styles.closeBtn,
+                { backgroundColor: colors.surfaceSubtle },
+              ]}
+            >
+              <Feather name="x" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
@@ -118,7 +136,15 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                 <View
                   style={[
                     styles.sourceTag,
-                    isLivePose ? styles.sourceTagLive : styles.sourceTagSeed,
+                    isLivePose
+                      ? styles.sourceTagLive
+                      : [
+                          styles.sourceTagSeed,
+                          {
+                            backgroundColor: colors.surfaceSubtle,
+                            borderColor: colors.border,
+                          },
+                        ],
                   ]}
                 >
                   <Text
@@ -126,41 +152,72 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                       styles.sourceTagText,
                       isLivePose
                         ? styles.sourceTagTextLive
-                        : styles.sourceTagTextSeed,
+                        : [
+                            styles.sourceTagTextSeed,
+                            { color: colors.textSecondary },
+                          ],
                     ]}
                   >
                     {isLivePose ? 'MediaPipe Pose Verified' : 'Historical Demo'}
                   </Text>
                 </View>
               </View>
-              <Text style={styles.dateText}>
+              <Text style={[styles.dateText, { color: colors.textSecondary }]}>
                 Submitted: {submission.submittedDate}
               </Text>
             </View>
 
             {/* Score Comparison Box */}
-            <View style={styles.scoreBox}>
+            <View
+              style={[
+                styles.scoreBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
               <View style={styles.scoreColumn}>
-                <Text style={styles.scoreLabel}>Preliminary Score</Text>
-                <Text style={styles.scoreValue}>
+                <Text style={[styles.scoreLabel, { color: colors.textSecondary }]}>
+                  Preliminary Score
+                </Text>
+                <Text style={[styles.scoreValue, { color: colors.textPrimary }]}>
                   {submission.preliminaryScore}/100
                 </Text>
-                <Text style={styles.scoreCaption}>Pose Landmarker</Text>
+                <Text style={[styles.scoreCaption, { color: colors.textMuted }]}>
+                  Pose Landmarker
+                </Text>
               </View>
-              <View style={styles.divider} />
+              <View
+                style={[styles.divider, { backgroundColor: colors.border }]}
+              />
               <View style={styles.scoreColumn}>
-                <Text style={styles.scoreLabel}>Final Approved Grade</Text>
+                <Text style={[styles.scoreLabel, { color: colors.textSecondary }]}>
+                  Final Approved Grade
+                </Text>
                 <View style={styles.gradeInputRow}>
                   <TextInput
-                    style={styles.gradeInput}
+                    style={[
+                      styles.gradeInput,
+                      { color: colors.primary, borderColor: colors.primary },
+                    ]}
                     value={finalGrade}
                     onChangeText={setFinalGrade}
                     keyboardType="number-pad"
                     maxLength={3}
                   />
-                  <Text style={styles.gradeDenom}>/ 100</Text>
+                  <Text
+                    style={[
+                      styles.gradeDenom,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    / 100
+                  </Text>
                 </View>
-                <Text style={styles.scoreCaption}>Teacher Verified</Text>
+                <Text style={[styles.scoreCaption, { color: colors.textMuted }]}>
+                  Teacher Verified
+                </Text>
               </View>
             </View>
 
@@ -178,20 +235,57 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
             </View>
 
             {/* Performance Summary */}
-            <Text style={styles.sectionHeading}>
+            <Text
+              style={[
+                styles.sectionHeading,
+                { color: colors.textPrimary },
+              ]}
+            >
               Pose Estimation Telemetry
             </Text>
-            <View style={styles.metricsBox}>
+            <View
+              style={[
+                styles.metricsBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
               <View style={styles.metricRow}>
                 <View style={styles.metricItem}>
-                  <Text style={styles.metricLabel}>Recorded Output</Text>
-                  <Text style={styles.metricValue}>
+                  <Text
+                    style={[
+                      styles.metricLabel,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    Recorded Output
+                  </Text>
+                  <Text
+                    style={[
+                      styles.metricValue,
+                      { color: colors.textPrimary },
+                    ]}
+                  >
                     {submission.completedRepsOrDuration}
                   </Text>
                 </View>
                 <View style={styles.metricItem}>
-                  <Text style={styles.metricLabel}>Form Accuracy</Text>
-                  <Text style={[styles.metricValue, { color: COLORS.primary }]}>
+                  <Text
+                    style={[
+                      styles.metricLabel,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    Form Accuracy
+                  </Text>
+                  <Text
+                    style={[
+                      styles.metricValue,
+                      { color: colors.primary },
+                    ]}
+                  >
                     {metrics
                       ? `${metrics.formAccuracyPercent}% valid posture`
                       : '88% (Seed record)'}
@@ -202,15 +296,39 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
               {metrics ? (
                 <View style={[styles.metricRow, { marginTop: SPACING.sm }]}>
                   <View style={styles.metricItem}>
-                    <Text style={styles.metricLabel}>Landmark Visibility</Text>
-                    <Text style={styles.metricValue}>
+                    <Text
+                      style={[
+                        styles.metricLabel,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      Landmark Visibility
+                    </Text>
+                    <Text
+                      style={[
+                        styles.metricValue,
+                        { color: colors.textPrimary },
+                      ]}
+                    >
                       {metrics.avgVisibility}% avg ({metrics.validPoseFrames}/
                       {metrics.framesProcessed} frames)
                     </Text>
                   </View>
                   <View style={styles.metricItem}>
-                    <Text style={styles.metricLabel}>Session Duration</Text>
-                    <Text style={styles.metricValue}>
+                    <Text
+                      style={[
+                        styles.metricLabel,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      Session Duration
+                    </Text>
+                    <Text
+                      style={[
+                        styles.metricValue,
+                        { color: colors.textPrimary },
+                      ]}
+                    >
                       {metrics.totalSessionSeconds}s •{' '}
                       {metrics.primaryMetricSummary}
                     </Text>
@@ -220,20 +338,34 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
             </View>
 
             {/* Teacher Feedback Input */}
-            <Text style={styles.sectionHeading}>Teacher Feedback</Text>
+            <Text
+              style={[
+                styles.sectionHeading,
+                { color: colors.textPrimary },
+              ]}
+            >
+              Teacher Feedback
+            </Text>
             <TextInput
-              style={styles.feedbackInput}
+              style={[
+                styles.feedbackInput,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  color: colors.textPrimary,
+                },
+              ]}
               value={feedback}
               onChangeText={setFeedback}
               placeholder="Enter constructive exercise critique..."
-              placeholderTextColor={COLORS.textMuted}
+              placeholderTextColor={colors.textMuted}
               multiline
               numberOfLines={4}
             />
           </ScrollView>
 
           {/* Action Footer */}
-          <View style={styles.footer}>
+          <View style={[styles.footer, { borderTopColor: colors.border }]}>
             <Button
               title="Cancel"
               variant="outline"

@@ -9,6 +9,7 @@
     "expo": "~58.0.21",
     "expo-camera": "~58.0.14",
     "expo-font": "~58.0.11",
+    "expo-image-picker": "^58.0.10",
     "expo-status-bar": "~58.0.4",
     "react": "19.3.0",
     "react-native": "0.88.1",
@@ -30,7 +31,10 @@
     "test:lifecycle": "node src/utils/__tests__/cameraLifecycle.test.ts",
     "test:phase3": "node src/services/__tests__/phase3Backend.test.ts",
     "test:theme": "node src/constants/__tests__/greenTheme.test.ts",
-    "test": "node src/utils/__tests__/poseAssessmentEngine.test.ts && node src/utils/__tests__/coordinateTransform.test.ts && node src/utils/__tests__/cameraLifecycle.test.ts && node src/services/__tests__/phase3Backend.test.ts && node src/constants/__tests__/greenTheme.test.ts"
+    "test:theme-context": "node src/context/__tests__/themeContext.test.ts",
+    "test:password": "node src/utils/__tests__/passwordStrength.test.ts",
+    "test:avatar": "node src/services/__tests__/avatarService.test.ts",
+    "test": "node src/utils/__tests__/poseAssessmentEngine.test.ts && node src/utils/__tests__/coordinateTransform.test.ts && node src/utils/__tests__/cameraLifecycle.test.ts && node src/services/__tests__/phase3Backend.test.ts && node src/constants/__tests__/greenTheme.test.ts && node src/context/__tests__/themeContext.test.ts && node src/utils/__tests__/passwordStrength.test.ts && node src/services/__tests__/avatarService.test.ts"
   },
   "private": true
 }

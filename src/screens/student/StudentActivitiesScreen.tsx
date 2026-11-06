@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Activity } from '../../types';
 import { Input } from '../../components/common/Input';
 import { FilterTabs } from '../../components/common/FilterTabs';
@@ -25,6 +26,7 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
   onSelectActivity,
   onRefresh,
 }) => {
+  const { colors } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
 
@@ -42,14 +44,23 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
   });
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Title Row */}
       <View style={styles.headerRow}>
-        <Text style={styles.screenTitle}>My Activities</Text>
+        <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>My Activities</Text>
         {onRefresh ? (
-          <TouchableOpacity style={styles.refreshBtn} onPress={onRefresh}>
-            <Feather name="refresh-cw" size={14} color={COLORS.primaryDark} />
-            <Text style={styles.refreshBtnText}>Refresh</Text>
+          <TouchableOpacity
+            style={[
+              styles.refreshBtn,
+              {
+                backgroundColor: colors.primarySoft,
+                borderColor: colors.primaryBorder,
+              },
+            ]}
+            onPress={onRefresh}
+          >
+            <Feather name="refresh-cw" size={14} color={colors.primaryDark} />
+            <Text style={[styles.refreshBtnText, { color: colors.primaryDark }]}>Refresh</Text>
           </TouchableOpacity>
         ) : null}
       </View>

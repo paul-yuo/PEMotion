@@ -707,7 +707,7 @@ export const CameraAssessmentPreviewModal: React.FC<
       return;
     }
 
-    const summary = analyzerRef.current.buildSessionSummary();
+    const summary = analyzerRef.current.buildSessionSummary(activity.rubric);
     const achieved = isPlank
       ? summary.metrics.validHoldSeconds
       : summary.metrics.completedReps;

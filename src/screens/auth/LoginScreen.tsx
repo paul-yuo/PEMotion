@@ -10,10 +10,10 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SHADOWS, SPACING, GREEN_PALETTE } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { UserRole } from '../../types';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
-import { RoleToggle } from '../../components/common/RoleToggle';
 import { AnimatedWaveBackground } from '../../components/auth/AnimatedWaveBackground';
 
 interface LoginScreenProps {
@@ -23,30 +23,25 @@ interface LoginScreenProps {
   onLogin: (params: {
     email: string;
     password: string;
-    expectedRole: UserRole;
+    expectedRole?: UserRole;
   }) => Promise<void>;
   onNavigateRegister: () => void;
   onNavigateForgotPassword: () => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
-  initialRole = 'student',
+  initialRole,
   isSupabaseConfigured = true,
   configErrorMessage = null,
   onLogin,
   onNavigateRegister,
   onNavigateForgotPassword,
 }) => {
-  const [role, setRole] = useState<UserRole>(initialRole);
+  const { colors } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-
-  const handleRoleChange = (newRole: UserRole) => {
-    setRole(newRole);
-    setAuthError(null);
-  };
 
   const handleLoginPress = async () => {
     setAuthError(null);
@@ -60,7 +55,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       await onLogin({
         email: email.trim(),
         password,
-        expectedRole: role,
+        expectedRole: initialRole,
       });
     } catch (err) {
       setAuthError(
@@ -72,7 +67,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Background Animated Green Waves */}
       <AnimatedWaveBackground testID="login-animated-waves" />
 
@@ -90,8 +85,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <View style={styles.logoBadge}>
               <Text style={styles.logoBadgeText}>PEMotion</Text>
             </View>
-            <Text style={styles.appTitle}>PE Activity & Assessment</Text>
-            <Text style={styles.appSubtitle}>
+            <Text style={[styles.appTitle, { color: colors.textPrimary }]}>PE Activity & Assessment</Text>
+            <Text style={[styles.appSubtitle, { color: colors.textSecondary }]}>
               Your activities, progress and assessments. All in one place.
             </Text>
           </View>
@@ -102,7 +97,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <Feather
                 name="alert-triangle"
                 size={18}
-                color={COLORS.error}
+                color={colors.error}
                 style={{ marginRight: 8, marginTop: 1 }}
               />
               <View style={{ flex: 1 }}>
@@ -115,13 +110,33 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           ) : null}
 
           {/* Form Card with high contrast against animated wave background */}
-          <View style={styles.authCard}>
-            {/* Role Toggle Switcher */}
-            <RoleToggle
-              selectedRole={role}
-              onSelectRole={handleRoleChange}
-              labelPrefix="Log in as"
-            />
+          <View
+            style={[
+              styles.authCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            {/* Unified Institutional Portal Banner */}
+            <View
+              style={[
+                styles.unifiedNotice,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}
+            >
+              <Feather name="shield" size={16} color={colors.primary} style={{ marginRight: 8, marginTop: 2 }} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.unifiedNoticeTitle, { color: colors.primaryDark }]}>Unified Campus Sign In</Text>
+                <Text style={[styles.unifiedNoticeBody, { color: colors.textSecondary }]}>
+                  Students, Instructors, and Administrators are automatically directed to their authorized portal.
+                </Text>
+              </View>
+            </View>
 
             {/* Authentication Error Banner */}
             {authError ? (
@@ -138,12 +153,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
             {/* Input Form */}
             <Input
-              label="Email"
-              placeholder={
-                role === 'student'
-                  ? 'e.g. ana.santos@cvsu.edu.ph'
-                  : 'e.g. miguel.reyes@cvsu.edu.ph'
-              }
+              label="Campus Email"
+              placeholder="e.g. username@cvsu.edu.ph"
               value={email}
               onChangeText={(text) => {
                 setEmail(text);
@@ -197,7 +208,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           {/* Campus Affiliation Footer */}
           <View style={styles.footerContainer}>
             <Text style={styles.campusTitle}>CvSU-CCAT Campus</Text>
-            <Text style={styles.departmentSubtitle}>Physical Education</Text>
+            <Text style={styles.departmentSubtitle}>Physical Education Department</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -238,11 +249,11 @@ const styles = StyleSheet.create({
     fontSize: 19,
     fontWeight: '800',
     color: COLORS.primary,
-    letterSpacing: 0.8,
+    letterSpacing: 1,
   },
   appTitle: {
-    fontSize: 21,
-    fontWeight: '700',
+    fontSize: 22,
+    fontWeight: '800',
     color: COLORS.textPrimary,
     marginBottom: 4,
     textAlign: 'center',
@@ -251,13 +262,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textSecondary,
     textAlign: 'center',
-    maxWidth: 270,
+    lineHeight: 18,
+    paddingHorizontal: SPACING.md,
   },
   configErrorBox: {
     flexDirection: 'row',
-    backgroundColor: COLORS.errorLight,
-    borderWidth: 1,
-    borderColor: COLORS.errorBorder,
+    alignItems: 'flex-start',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1.5,
+    borderColor: '#FCA5A5',
     borderRadius: RADIUS.md,
     padding: SPACING.md,
     marginBottom: SPACING.md,
@@ -265,55 +278,77 @@ const styles = StyleSheet.create({
   configErrorTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.error,
-    marginBottom: 2,
+    color: '#991B1B',
+    marginBottom: 4,
   },
   configErrorBody: {
     fontSize: 12,
-    color: COLORS.textSecondary,
+    color: '#7F1D1D',
     lineHeight: 17,
   },
   authCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.xl,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.lg,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.card,
-    marginVertical: SPACING.sm,
+    borderColor: COLORS.borderLight,
+    ...SHADOWS.modal,
+    marginBottom: SPACING.md,
+  },
+  unifiedNotice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: GREEN_PALETTE[50],
+    borderWidth: 1,
+    borderColor: GREEN_PALETTE[200],
+    borderRadius: RADIUS.md,
+    padding: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
+  unifiedNoticeTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+    marginBottom: 2,
+  },
+  unifiedNoticeBody: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    lineHeight: 15,
   },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.errorLight,
+    backgroundColor: '#FEF2F2',
     borderWidth: 1,
-    borderColor: COLORS.errorBorder,
+    borderColor: '#FECACA',
     borderRadius: RADIUS.md,
-    padding: SPACING.sm,
-    marginBottom: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 10,
+    marginBottom: SPACING.md,
   },
   errorBannerText: {
-    fontSize: 12,
-    color: COLORS.error,
-    fontWeight: '600',
     flex: 1,
+    fontSize: 13,
+    color: COLORS.error,
+    fontWeight: '500',
+    lineHeight: 17,
   },
   forgotPassButton: {
     alignSelf: 'flex-end',
-    marginBottom: SPACING.lg,
-    marginTop: -2,
+    marginBottom: SPACING.md,
+    paddingVertical: 4,
   },
   forgotPassText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
+    fontSize: 13,
+    color: COLORS.primary,
     fontWeight: '600',
   },
   loginButton: {
-    width: '100%',
-    marginBottom: SPACING.md,
+    marginBottom: SPACING.sm,
   },
   campusAccountHelp: {
-    fontSize: 12,
+    fontSize: 11,
     color: COLORS.textMuted,
     textAlign: 'center',
     marginBottom: SPACING.md,
@@ -321,7 +356,10 @@ const styles = StyleSheet.create({
   registerPrompt: {
     flexDirection: 'row',
     justifyContent: 'center',
-    paddingTop: SPACING.xs,
+    alignItems: 'center',
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
   },
   promptText: {
     fontSize: 13,
@@ -329,13 +367,12 @@ const styles = StyleSheet.create({
   },
   registerLink: {
     fontSize: 13,
-    fontWeight: '700',
     color: COLORS.primary,
+    fontWeight: '700',
   },
   footerContainer: {
     alignItems: 'center',
-    marginTop: 'auto',
-    paddingTop: SPACING.lg,
+    paddingVertical: SPACING.sm,
   },
   campusTitle: {
     fontSize: 13,
@@ -344,7 +381,7 @@ const styles = StyleSheet.create({
   },
   departmentSubtitle: {
     fontSize: 12,
-    color: COLORS.textMuted,
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
 });

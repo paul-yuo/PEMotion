@@ -20,7 +20,8 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES"
       ],
       "predictiveBackGestureEnabled": false
     },
@@ -34,6 +35,13 @@
         {
           "cameraPermission": "Allow PEMotion to access your camera for real-time exercise pose estimation and repetition assessment.",
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow PEMotion to access your photos to select a profile picture.",
+          "cameraPermission": "Allow PEMotion to access your camera to take a profile photo."
         }
       ]
     ],

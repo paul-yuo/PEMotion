@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Activity, Submission, UserRole } from '../../types';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
@@ -31,6 +32,7 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
   onClose,
   onStartAssessment,
 }) => {
+  const { colors } = useTheme();
   if (!activity) return null;
 
   const eligibility = determineAssessmentEligibility(
@@ -46,8 +48,8 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View style={styles.overlay}>
-        <View style={styles.modalContainer}>
+      <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
+        <View style={[styles.modalContainer, { backgroundColor: colors.surface }]}>
           {/* Header */}
           <View style={styles.header}>
             <View>
@@ -57,19 +59,19 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
                   <Badge status={studentSubmission.status} />
                 ) : null}
               </View>
-              <Text style={styles.title}>{activity.title}</Text>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>{activity.title}</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Feather name="x" size={20} color={COLORS.textSecondary} />
+            <TouchableOpacity onPress={onClose} style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
+              <Feather name="x" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
           <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
             {/* Eligibility / Status Notice */}
             {eligibility.statusNotice && !eligibility.canStart ? (
-              <View style={[styles.tipBox, { backgroundColor: COLORS.surfaceSecondary, borderColor: COLORS.border, marginBottom: SPACING.md }]}>
-                <Feather name="info" size={16} color={COLORS.primary} style={{ marginRight: 8 }} />
-                <Text style={[styles.tipText, { color: COLORS.textPrimary }]}>
+              <View style={[styles.tipBox, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border, marginBottom: SPACING.md }]}>
+                <Feather name="info" size={16} color={colors.primary} style={{ marginRight: 8 }} />
+                <Text style={[styles.tipText, { color: colors.textPrimary }]}>
                   {eligibility.statusNotice}
                 </Text>
               </View>

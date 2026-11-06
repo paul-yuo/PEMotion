@@ -7,7 +7,8 @@ import {
   ViewStyle,
   TextStyle,
 } from 'react-native';
-import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface ButtonProps {
   title: string;
@@ -32,31 +33,53 @@ export const Button: React.FC<ButtonProps> = ({
   textStyle,
   icon,
 }) => {
-  const getContainerStyle = () => {
+  const { colors } = useTheme();
+
+  const getContainerStyle = (): ViewStyle => {
     switch (variant) {
       case 'secondary':
-        return styles.secondaryContainer;
+        return {
+          backgroundColor: colors.surfaceSecondary,
+        };
       case 'outline':
-        return styles.outlineContainer;
+        return {
+          backgroundColor: colors.surface,
+          borderWidth: 1,
+          borderColor: colors.border,
+        };
       case 'danger':
-        return styles.dangerContainer;
+        return {
+          backgroundColor: colors.errorLight,
+          borderWidth: 1,
+          borderColor: colors.error,
+        };
       case 'primary':
       default:
-        return styles.primaryContainer;
+        return {
+          backgroundColor: colors.primary,
+        };
     }
   };
 
-  const getTextStyle = () => {
+  const getTextStyle = (): TextStyle => {
     switch (variant) {
       case 'secondary':
-        return styles.secondaryText;
+        return {
+          color: colors.textPrimary,
+        };
       case 'outline':
-        return styles.outlineText;
+        return {
+          color: colors.textPrimary,
+        };
       case 'danger':
-        return styles.dangerText;
+        return {
+          color: colors.error,
+        };
       case 'primary':
       default:
-        return styles.primaryText;
+        return {
+          color: colors.textInverse,
+        };
     }
   };
 
@@ -88,7 +111,7 @@ export const Button: React.FC<ButtonProps> = ({
       {loading ? (
         <ActivityIndicator
           size="small"
-          color={variant === 'outline' ? COLORS.primary : COLORS.textInverse}
+          color={variant === 'outline' ? colors.primary : colors.textInverse}
         />
       ) : (
         <>
@@ -97,7 +120,7 @@ export const Button: React.FC<ButtonProps> = ({
             style={[
               styles.baseText,
               getTextStyle(),
-              disabled && styles.disabledText,
+              disabled && { color: colors.textMuted },
               icon ? { marginLeft: SPACING.xs } : null,
               textStyle,
             ]}
@@ -116,22 +139,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: RADIUS.md,
-  },
-  primaryContainer: {
-    backgroundColor: COLORS.primary,
-  },
-  secondaryContainer: {
-    backgroundColor: COLORS.primaryDark,
-  },
-  outlineContainer: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  dangerContainer: {
-    backgroundColor: COLORS.errorLight,
-    borderWidth: 1,
-    borderColor: COLORS.error,
   },
   disabledContainer: {
     opacity: 0.5,
@@ -153,24 +160,6 @@ const styles = StyleSheet.create({
   baseText: {
     fontWeight: '600',
     textAlign: 'center',
-  },
-  primaryText: {
-    color: COLORS.textInverse,
     fontSize: 15,
-  },
-  secondaryText: {
-    color: COLORS.textInverse,
-    fontSize: 15,
-  },
-  outlineText: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
-  },
-  dangerText: {
-    color: COLORS.error,
-    fontSize: 14,
-  },
-  disabledText: {
-    color: COLORS.textMuted,
   },
 });

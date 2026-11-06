@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
 import { AnimatedWaveBackground } from '../../components/auth/AnimatedWaveBackground';
@@ -25,6 +26,7 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
   onRequestPasswordReset,
   onBackToLogin,
 }) => {
+  const { colors } = useTheme();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
@@ -53,7 +55,7 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Background Animated Green Waves */}
       <AnimatedWaveBackground testID="forgot-password-animated-waves" />
 
@@ -70,15 +72,23 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
             <View style={styles.logoBadge}>
               <Text style={styles.logoBadgeText}>PEMotion</Text>
             </View>
-            <Text style={styles.appTitle}>PE Activity & Assessment</Text>
-            <Text style={styles.appSubtitle}>
+            <Text style={[styles.appTitle, { color: colors.textPrimary }]}>PE Activity & Assessment</Text>
+            <Text style={[styles.appSubtitle, { color: colors.textSecondary }]}>
               Your activities, progress and assessments. All in one place.
             </Text>
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.formTitle}>Forgot Password?</Text>
-            <Text style={styles.instructions}>
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.formTitle, { color: colors.textPrimary }]}>Forgot Password?</Text>
+            <Text style={[styles.instructions, { color: colors.textSecondary }]}>
               Enter your campus email and Supabase Auth will send you a password recovery link.
             </Text>
 

@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Submission } from '../../types';
 import { FilterTabs } from '../../components/common/FilterTabs';
 import { Card } from '../../components/common/Card';
@@ -24,6 +25,7 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
   onReviewSubmission,
   onRefresh,
 }) => {
+  const { colors } = useTheme();
   const [activeFilter, setActiveFilter] = useState('All');
 
   // Derive unique sections from available submissions dynamically
@@ -43,10 +45,10 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
   });
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Title Row */}
       <View style={styles.headerRow}>
-        <Text style={styles.screenTitle}>Student Submissions</Text>
+        <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>Student Submissions</Text>
         {onRefresh ? (
           <TouchableOpacity style={styles.refreshBtn} onPress={onRefresh}>
             <Feather name="refresh-cw" size={14} color={COLORS.primaryDark} />

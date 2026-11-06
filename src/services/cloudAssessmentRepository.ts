@@ -4,12 +4,14 @@ import {
   formatDisplayDate,
   generateClientUuid,
   mapActivityRowToModel,
+  mapRowToProfileRecord,
   mapSubmissionRowToModel,
   mergeServerAndQueuedSubmissions,
   parseTargetValue,
 } from './backendMappers';
 import {
   Activity,
+  ActivityRubric,
   ExerciseSessionMetrics,
   QueuedOfflineSubmission,
   Submission,
@@ -291,15 +293,22 @@ export const CloudAssessmentRepository = {
       exerciseType: Activity['exerciseType'];
       section: string;
       targetDescription: string;
+      targetCount?: number;
+      targetValue?: number;
       dueDate: string;
       instructions: string;
       totalStudents?: number;
+      rubric?: ActivityRubric;
     }
   ): Promise<Activity> {
     assertSupabaseConfigured();
 
     const targetDesc = input.targetDescription.trim();
-    const parsedTarget = parseTargetValue(input.exerciseType, targetDesc);
+    const explicitTarget = input.targetCount ?? input.targetValue;
+    const parsedTarget =
+      explicitTarget && explicitTarget > 0
+        ? explicitTarget
+        : parseTargetValue(input.exerciseType, targetDesc);
     const targetReps = input.exerciseType === 'Plank' ? null : parsedTarget;
     const targetDurationSeconds = input.exerciseType === 'Plank' ? parsedTarget : null;
 
@@ -317,6 +326,12 @@ export const CloudAssessmentRepository = {
         total_students: input.totalStudents || 30,
         instructions: input.instructions.trim(),
         created_by: profile.id,
+        rubric: input.rubric || {
+          completionWeight: 70,
+          formWeight: 30,
+          minFormThreshold: 60,
+          presetName: 'Balanced (70/30)',
+        },
       })
       .select('*')
       .single();
@@ -548,5 +563,151 @@ export const CloudAssessmentRepository = {
     }
 
     return mapSubmissionRowToModel(data as Record<string, unknown>, 'synced');
+  },
+
+  /**
+   * Fetches available class sections from public.classes for dropdown selection.
+   * Falls back to standard campus sections if offline or unconfigured.
+   */
+  async fetchClasses(): Promise<string[]> {
+    const fallbackSections = [
+      'BSIT 1A - PE 1',
+      'BSIT 1B - PE 1',
+      'BSCS 1A - PE 1',
+      'BSEMC 1A - PE 1',
+    ];
+
+    try {
+      if (!supabase) return fallbackSections;
+      const { data, error } = await supabase
+        .from('classes')
+        .select('section')
+        .order('section', { ascending: true });
+
+      if (error || !data || data.length === 0) {
+        return fallbackSections;
+      }
+
+      const sections = Array.from(
+        new Set(
+          data
+            .map((c: { section?: string }) => c.section?.trim())
+            .filter((s): s is string => Boolean(s))
+        )
+      );
+
+      return sections.length > 0 ? sections : fallbackSections;
+    } catch {
+      return fallbackSections;
+    }
+  },
+
+  /**
+   * Admin action: Fetches all faculty profiles.
+   */
+  async fetchFaculty(): Promise<UserProfileRecord[]> {
+    assertSupabaseConfigured();
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('role', 'teacher')
+      .order('full_name', { ascending: true });
+
+    if (error || !data) {
+      throw new Error(`Failed to load faculty: ${error?.message || 'Unknown database error'}`);
+    }
+
+    return data.map((row: Record<string, unknown>) => mapRowToProfileRecord(row));
+  },
+
+  /**
+   * Admin action: Authorizes a new faculty email so when they register, they receive 'teacher' role and auto-approval.
+   */
+  async authorizeFacultyEmail(
+    email: string,
+    instructorId?: string,
+    department?: string
+  ): Promise<void> {
+    assertSupabaseConfigured();
+    const trimmedEmail = email.trim().toLowerCase();
+    const { error } = await supabase
+      .from('authorized_teacher_emails')
+      .insert({
+        email: trimmedEmail,
+        instructor_id: instructorId?.trim() || `FAC-2026-${Math.floor(100 + Math.random() * 900)}`,
+        department: department?.trim() || 'Physical Education Department',
+      });
+
+    if (error) {
+      throw new Error(`Failed to authorize faculty email: ${error.message}`);
+    }
+  },
+
+  /**
+   * Admin action: Fetches all managed classes.
+   */
+  async fetchAdminClasses(): Promise<Array<{
+    id: string;
+    code: string;
+    name: string;
+    section: string;
+    department: string;
+    totalStudents: number;
+    createdAt?: string;
+  }>> {
+    assertSupabaseConfigured();
+    const { data, error } = await supabase
+      .from('classes')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error || !data) {
+      throw new Error(`Failed to fetch classes: ${error?.message || 'Unknown database error'}`);
+    }
+
+    return data.map((c: Record<string, unknown>) => ({
+      id: String(c.id),
+      code: String(c.code || 'PE101'),
+      name: String(c.name || 'Physical Education'),
+      section: String(c.section || 'BSIT 1A - PE 1'),
+      department: String(c.department || 'Physical Education Department'),
+      totalStudents: Number(c.total_students || 30),
+      createdAt: c.created_at ? String(c.created_at) : undefined,
+    }));
+  },
+
+  /**
+   * Admin action: Creates a new class section in public.classes.
+   */
+  async createAdminClass(input: {
+    code: string;
+    name: string;
+    section: string;
+    department?: string;
+    teacherId?: string;
+  }): Promise<{ id: string; code: string; name: string; section: string }> {
+    assertSupabaseConfigured();
+    const { data, error } = await supabase
+      .from('classes')
+      .insert({
+        code: input.code.trim().toUpperCase(),
+        name: input.name.trim(),
+        section: input.section.trim(),
+        department: input.department?.trim() || 'Physical Education Department',
+        teacher_id: input.teacherId || null,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(`Failed to create class: ${error?.message || 'Unknown database error'}`);
+    }
+
+    return {
+      id: String(data.id),
+      code: String(data.code),
+      name: String(data.name),
+      section: String(data.section),
+    };
   },
 };

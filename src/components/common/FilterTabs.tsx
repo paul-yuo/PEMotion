@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface FilterTabsProps {
   tabs: string[];
@@ -13,6 +14,8 @@ export const FilterTabs: React.FC<FilterTabsProps> = ({
   activeTab,
   onSelectTab,
 }) => {
+  const { colors } = useTheme();
+
   return (
     <View style={styles.container}>
       {tabs.map((tab) => {
@@ -20,11 +23,30 @@ export const FilterTabs: React.FC<FilterTabsProps> = ({
         return (
           <TouchableOpacity
             key={tab}
-            style={[styles.tab, isActive && styles.tabActive]}
+            style={[
+              styles.tab,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+              isActive && [
+                styles.tabActive,
+                {
+                  backgroundColor: colors.primary,
+                  borderColor: colors.primary,
+                },
+              ],
+            ]}
             onPress={() => onSelectTab(tab)}
             activeOpacity={0.7}
           >
-            <Text style={[styles.tabText, isActive && styles.tabTextActive]}>
+            <Text
+              style={[
+                styles.tabText,
+                { color: colors.textSecondary },
+                isActive && [styles.tabTextActive, { color: colors.textInverse }],
+              ]}
+            >
               {tab}
             </Text>
           </TouchableOpacity>
@@ -43,22 +65,17 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 14,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.surfaceSubtle,
     marginRight: SPACING.sm,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   tabActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
+    elevation: 1,
   },
   tabText: {
     fontSize: 12,
     fontWeight: '500',
-    color: COLORS.textSecondary,
   },
   tabTextActive: {
-    color: COLORS.textInverse,
     fontWeight: '700',
   },
 });

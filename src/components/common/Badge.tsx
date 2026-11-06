@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, ViewStyle } from 'react-native';
-import { COLORS, RADIUS } from '../../constants/theme';
+import { RADIUS } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { ActivityStatus, SubmissionStatus } from '../../types';
 
 interface BadgeProps {
@@ -9,34 +10,31 @@ interface BadgeProps {
 }
 
 export const Badge: React.FC<BadgeProps> = ({ status, style }) => {
+  const { colors } = useTheme();
+
   const getBadgeStyle = () => {
     switch (status) {
       case 'Completed':
       case 'Graded':
         return {
-          bg: COLORS.successLight,
-          border: COLORS.successBorder,
-          text: COLORS.success,
+          bg: colors.successLight,
+          border: colors.successBorder,
+          text: colors.success,
         };
       case 'Pending':
       case 'Pending Review':
       case 'Ongoing':
         return {
-          bg: COLORS.warningLight,
-          border: COLORS.warningBorder,
-          text: COLORS.warning,
+          bg: colors.warningLight,
+          border: colors.warningBorder,
+          text: colors.warning,
         };
       case 'Closed':
-        return {
-          bg: COLORS.surfaceSubtle,
-          border: COLORS.border,
-          text: COLORS.textSecondary,
-        };
       default:
         return {
-          bg: COLORS.surfaceSubtle,
-          border: COLORS.border,
-          text: COLORS.textSecondary,
+          bg: colors.surfaceSubtle,
+          border: colors.border,
+          text: colors.textSecondary,
         };
     }
   };

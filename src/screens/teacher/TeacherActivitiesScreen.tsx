@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Activity } from '../../types';
 import { Input } from '../../components/common/Input';
 import { FilterTabs } from '../../components/common/FilterTabs';
@@ -31,6 +32,7 @@ export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = (
   onToggleActivityStatus,
   onDeleteActivity,
 }) => {
+  const { colors } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
 
@@ -78,9 +80,9 @@ export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = (
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Title */}
-      <Text style={styles.screenTitle}>Manage Activities</Text>
+      <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>Manage Activities</Text>
 
       {/* Search Bar */}
       <Input

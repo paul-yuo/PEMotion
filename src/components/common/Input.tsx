@@ -9,7 +9,8 @@ import {
   TextInputProps,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface InputProps extends TextInputProps {
   label?: string;
@@ -27,31 +28,45 @@ export const Input: React.FC<InputProps> = ({
   error,
   ...restProps
 }) => {
+  const { colors } = useTheme();
   const [showPassword, setShowPassword] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
 
   return (
     <View style={[styles.wrapper, containerStyle]}>
-      {label ? <Text style={styles.label}>{label}</Text> : null}
+      {label ? (
+        <Text style={[styles.label, { color: colors.textSecondary }]}>{label}</Text>
+      ) : null}
       <View
         style={[
           styles.inputContainer,
-          isFocused && styles.inputFocused,
-          error ? styles.inputError : null,
+          {
+            backgroundColor: colors.surfaceSubtle,
+            borderColor: colors.border,
+          },
+          isFocused && {
+            borderColor: colors.primary,
+            backgroundColor: colors.surface,
+          },
+          error ? { borderColor: colors.error } : null,
         ]}
       >
         {leftIcon ? (
           <Feather
             name={leftIcon}
             size={18}
-            color={isFocused ? COLORS.primary : COLORS.textMuted}
+            color={isFocused ? colors.primary : colors.textMuted}
             style={styles.leftIcon}
           />
         ) : null}
 
         <TextInput
-          style={[styles.input, leftIcon ? { paddingLeft: 0 } : null]}
-          placeholderTextColor={COLORS.textMuted}
+          style={[
+            styles.input,
+            { color: colors.textPrimary },
+            leftIcon ? { paddingLeft: 0 } : null,
+          ]}
+          placeholderTextColor={colors.textMuted}
           secureTextEntry={isPassword && !showPassword}
           onFocus={() => setIsFocused(true)}
           onBlur={() => setIsFocused(false)}
@@ -67,12 +82,14 @@ export const Input: React.FC<InputProps> = ({
             <Feather
               name={showPassword ? 'eye' : 'eye-off'}
               size={18}
-              color={COLORS.textMuted}
+              color={colors.textMuted}
             />
           </TouchableOpacity>
         ) : null}
       </View>
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+      {error ? (
+        <Text style={[styles.errorText, { color: colors.error }]}>{error}</Text>
+      ) : null}
     </View>
   );
 };
@@ -84,25 +101,15 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: '500',
-    color: COLORS.textSecondary,
     marginBottom: SPACING.xs,
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
     borderRadius: RADIUS.md,
     paddingHorizontal: SPACING.md,
     height: 48,
-  },
-  inputFocused: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.surface,
-  },
-  inputError: {
-    borderColor: COLORS.error,
   },
   leftIcon: {
     marginRight: SPACING.sm,
@@ -113,12 +120,10 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     fontSize: 14,
-    color: COLORS.textPrimary,
     height: '100%',
   },
   errorText: {
     fontSize: 12,
-    color: COLORS.error,
-    marginTop: 3,
+    marginTop: SPACING.xs,
   },
 });

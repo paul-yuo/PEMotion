@@ -1,12 +1,15 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
+import { UserAvatar } from './UserAvatar';
 
 interface HeaderProps {
   initials: string;
   subtitle: string;
   title: string;
+  avatarUrl?: string | null;
   onPressNotification?: () => void;
   onPressAvatar?: () => void;
 }
@@ -15,9 +18,12 @@ export const Header: React.FC<HeaderProps> = ({
   initials,
   subtitle,
   title,
+  avatarUrl,
   onPressNotification,
   onPressAvatar,
 }) => {
+  const { colors } = useTheme();
+
   return (
     <View style={styles.header}>
       <TouchableOpacity
@@ -25,21 +31,30 @@ export const Header: React.FC<HeaderProps> = ({
         onPress={onPressAvatar}
         activeOpacity={0.8}
       >
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{initials}</Text>
-        </View>
+        <UserAvatar
+          size={44}
+          uri={avatarUrl}
+          initials={initials}
+          style={{ marginRight: SPACING.md }}
+        />
         <View style={styles.titleGroup}>
-          <Text style={styles.subtitle}>{subtitle}</Text>
-          <Text style={styles.title}>{title}</Text>
+          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
+          <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>
         </View>
       </TouchableOpacity>
 
       <TouchableOpacity
-        style={styles.notificationButton}
+        style={[
+          styles.notificationButton,
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
+          },
+        ]}
         onPress={onPressNotification}
         activeOpacity={0.7}
       >
-        <Feather name="bell" size={20} color={COLORS.textPrimary} />
+        <Feather name="bell" size={20} color={colors.textPrimary} />
       </TouchableOpacity>
     </View>
   );
@@ -62,9 +77,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: SPACING.md,
@@ -72,28 +85,23 @@ const styles = StyleSheet.create({
   avatarText: {
     fontSize: 15,
     fontWeight: '700',
-    color: COLORS.primaryDark,
   },
   titleGroup: {
     flex: 1,
   },
   subtitle: {
     fontSize: 12,
-    color: COLORS.textSecondary,
     marginBottom: 2,
   },
   title: {
     fontSize: 20,
     fontWeight: '700',
-    color: COLORS.textPrimary,
   },
   notificationButton: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
   },

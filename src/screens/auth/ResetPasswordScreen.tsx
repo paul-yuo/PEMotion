@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
 import { AnimatedWaveBackground } from '../../components/auth/AnimatedWaveBackground';
@@ -23,6 +24,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
   onUpdatePassword,
   onCancel,
 }) => {
+  const { colors } = useTheme();
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -56,7 +58,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       <AnimatedWaveBackground testID="reset-password-animated-waves" />
 
       <KeyboardAvoidingView
@@ -72,15 +74,23 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
             <View style={styles.logoBadge}>
               <Text style={styles.logoBadgeText}>PEMotion</Text>
             </View>
-            <Text style={styles.appTitle}>Password Recovery</Text>
-            <Text style={styles.appSubtitle}>
+            <Text style={[styles.appTitle, { color: colors.textPrimary }]}>Password Recovery</Text>
+            <Text style={[styles.appSubtitle, { color: colors.textSecondary }]}>
               Create a new secure password for your PEMotion campus account.
             </Text>
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.formTitle}>Set New Password</Text>
-            <Text style={styles.instructions}>
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.formTitle, { color: colors.textPrimary }]}>Set New Password</Text>
+            <Text style={[styles.instructions, { color: colors.textSecondary }]}>
               Enter a new password with at least 6 characters.
             </Text>
 

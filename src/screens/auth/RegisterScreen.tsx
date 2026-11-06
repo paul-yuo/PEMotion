@@ -10,20 +10,26 @@ import {
   Alert,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
+import { COLORS, RADIUS, SHADOWS, SPACING, GREEN_PALETTE } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { UserRole } from '../../types';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
-import { RoleToggle } from '../../components/common/RoleToggle';
 import { AnimatedWaveBackground } from '../../components/auth/AnimatedWaveBackground';
+import { PasswordStrengthMeter } from '../../components/auth/PasswordStrengthMeter';
+import { formatFullName } from '../../services/backendMappers';
 
 interface RegisterScreenProps {
   isSupabaseConfigured?: boolean;
   onRegister: (params: {
     fullName: string;
+    firstName?: string;
+    middleName?: string;
+    lastName?: string;
+    idNumber?: string;
     email: string;
     password: string;
-    requestedRole: UserRole;
+    requestedRole?: UserRole;
   }) => Promise<{ requiresEmailConfirmation: boolean; roleNotice?: string }>;
   onNavigateLogin: () => void;
 }
@@ -33,8 +39,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   onRegister,
   onNavigateLogin,
 }) => {
-  const [role, setRole] = useState<UserRole>('student');
-  const [fullName, setFullName] = useState('');
+  const { colors } = useTheme();
+  const [firstName, setFirstName] = useState('');
+  const [middleName, setMiddleName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [idNumber, setIdNumber] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -43,38 +52,63 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 
   const handleRegister = async () => {
     setErrorMsg(null);
-    if (!fullName.trim() || !email.trim() || !password) {
-      setErrorMsg('Please fill in all required fields.');
+
+    const fName = firstName.trim();
+    const lName = lastName.trim();
+    const idNum = idNumber.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+
+    if (!fName || !lName) {
+      setErrorMsg('Please enter both your First Name and Surname.');
       return;
     }
-    if (password.length < 6) {
+    if (!idNum) {
+      setErrorMsg('Please enter your Student or Employee ID Number.');
+      return;
+    }
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setErrorMsg('Please enter a valid campus email address.');
+      return;
+    }
+    if (!password || password.length < 6) {
       setErrorMsg('Password must be at least 6 characters long.');
       return;
     }
     if (password !== confirmPassword) {
-      setErrorMsg('Passwords do not match.');
+      setErrorMsg('Passwords do not match. Please re-check both password fields.');
       return;
     }
+
+    const assembledFullName = formatFullName(fName, middleName, lName);
 
     setLoading(true);
     try {
       const result = await onRegister({
-        fullName: fullName.trim(),
-        email: email.trim(),
+        fullName: assembledFullName,
+        firstName: fName,
+        middleName: middleName.trim() || undefined,
+        lastName: lName,
+        idNumber: idNum,
+        email: trimmedEmail,
         password,
-        requestedRole: role,
+        requestedRole: 'student',
       });
 
       if (result.requiresEmailConfirmation) {
         Alert.alert(
           'Verify Your Campus Email',
-          `A confirmation link has been sent to ${email.trim()}. Please verify your email before logging in.${
+          `A confirmation link has been sent to ${trimmedEmail}. Please verify your email before logging in.${
             result.roleNotice ? `\n\n${result.roleNotice}` : ''
           }`,
           [{ text: 'Back to Login', onPress: onNavigateLogin }]
         );
-      } else if (result.roleNotice) {
-        Alert.alert('Account Registered', result.roleNotice);
+      } else {
+        Alert.alert(
+          'Account Registration Submitted',
+          result.roleNotice ||
+            'Your account registration has been submitted successfully and is queued for administrator approval. You will be able to log in once confirmed.',
+          [{ text: 'Back to Login', onPress: onNavigateLogin }]
+        );
       }
     } catch (err) {
       setErrorMsg(
@@ -88,7 +122,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Background Animated Green Waves */}
       <AnimatedWaveBackground testID="register-animated-waves" />
 
@@ -106,14 +140,41 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             <View style={styles.logoBadge}>
               <Text style={styles.logoBadgeText}>PEMotion</Text>
             </View>
-            <Text style={styles.appTitle}>PE Activity & Assessment</Text>
-            <Text style={styles.appSubtitle}>
-              Your activities, progress and assessments. All in one place.
+            <Text style={[styles.appTitle, { color: colors.textPrimary }]}>PE Activity & Assessment</Text>
+            <Text style={[styles.appSubtitle, { color: colors.textSecondary }]}>
+              Create your unified campus account to track fitness assessments and activities.
             </Text>
           </View>
 
           {/* Form Card */}
-          <View style={styles.authCard}>
+          <View
+            style={[
+              styles.authCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            {/* Unified Registration Notice */}
+            <View
+              style={[
+                styles.unifiedNotice,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}
+            >
+              <Feather name="info" size={16} color={colors.primary} style={{ marginRight: 8, marginTop: 2 }} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.unifiedNoticeTitle, { color: colors.primaryDark }]}>Unified Campus Registration</Text>
+                <Text style={[styles.unifiedNoticeBody, { color: colors.textSecondary }]}>
+                  Student and faculty accounts are registered and verified by campus administrators. Pre-authorized emails are automatically routed to faculty portals.
+                </Text>
+              </View>
+            </View>
+
             {errorMsg ? (
               <View style={styles.errorBanner}>
                 <Feather
@@ -126,40 +187,56 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               </View>
             ) : null}
 
-            <RoleToggle
-              selectedRole={role}
-              onSelectRole={setRole}
-              labelPrefix="Register as"
-            />
-
-            {role === 'teacher' ? (
-              <View style={styles.roleNoticeBox}>
-                <Feather
-                  name="shield"
-                  size={14}
-                  color={COLORS.info}
-                  style={{ marginRight: 6, marginTop: 1 }}
+            {/* Discrete Institutional Name Fields */}
+            <View style={styles.nameRow}>
+              <View style={{ flex: 1, marginRight: SPACING.xs }}>
+                <Input
+                  label="First Name *"
+                  placeholder="e.g. Maria"
+                  value={firstName}
+                  onChangeText={(text) => {
+                    setFirstName(text);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  leftIcon="user"
                 />
-                <Text style={styles.roleNoticeText}>
-                  Instructor privileges are restricted to emails pre-authorized in Supabase (`authorized_teacher_emails`). Unlisted emails register as Student until approved by an admin.
-                </Text>
               </View>
-            ) : null}
+              <View style={{ flex: 1, marginLeft: SPACING.xs }}>
+                <Input
+                  label="Middle Name"
+                  placeholder="(Optional)"
+                  value={middleName}
+                  onChangeText={setMiddleName}
+                  leftIcon="user"
+                />
+              </View>
+            </View>
 
             <Input
-              label="Full Name"
-              placeholder="Enter your full name"
-              value={fullName}
+              label="Surname / Last Name *"
+              placeholder="e.g. Santos"
+              value={lastName}
               onChangeText={(text) => {
-                setFullName(text);
+                setLastName(text);
                 if (errorMsg) setErrorMsg(null);
               }}
               leftIcon="user"
             />
 
             <Input
-              label="Campus Email"
-              placeholder="Enter your campus email"
+              label="Student / Employee ID Number *"
+              placeholder="e.g. 2026-00142 or FAC-2026-019"
+              value={idNumber}
+              onChangeText={(text) => {
+                setIdNumber(text);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              leftIcon="credit-card"
+            />
+
+            <Input
+              label="Campus Email *"
+              placeholder="e.g. username@cvsu.edu.ph"
               value={email}
               onChangeText={(text) => {
                 setEmail(text);
@@ -171,8 +248,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             />
 
             <Input
-              label="Password"
-              placeholder="At least 6 characters"
+              label="Password *"
+              placeholder="Enter secure password"
               value={password}
               onChangeText={(text) => {
                 setPassword(text);
@@ -182,8 +259,15 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               isPassword
             />
 
+            {/* Real-Time Password Strength Evaluator & Suggestion Meter */}
+            <PasswordStrengthMeter
+              password={password}
+              confirmPassword={confirmPassword}
+              showCriteria
+            />
+
             <Input
-              label="Confirm Password"
+              label="Confirm Password *"
               placeholder="Re-enter your password"
               value={confirmPassword}
               onChangeText={(text) => {
@@ -195,7 +279,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             />
 
             <Button
-              title="Register"
+              title="Create Campus Account"
               onPress={handleRegister}
               loading={loading}
               disabled={!isSupabaseConfigured}
@@ -213,7 +297,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           {/* Campus Affiliation Footer */}
           <View style={styles.footerContainer}>
             <Text style={styles.campusTitle}>CvSU-CCAT Campus</Text>
-            <Text style={styles.departmentSubtitle}>Physical Education</Text>
+            <Text style={styles.departmentSubtitle}>Physical Education Department</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -254,11 +338,11 @@ const styles = StyleSheet.create({
     fontSize: 19,
     fontWeight: '800',
     color: COLORS.primary,
-    letterSpacing: 0.8,
+    letterSpacing: 1,
   },
   appTitle: {
-    fontSize: 21,
-    fontWeight: '700',
+    fontSize: 22,
+    fontWeight: '800',
     color: COLORS.textPrimary,
     marginBottom: 4,
     textAlign: 'center',
@@ -267,58 +351,71 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textSecondary,
     textAlign: 'center',
-    maxWidth: 270,
+    lineHeight: 18,
+    paddingHorizontal: SPACING.md,
   },
   authCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.xl,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.lg,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.card,
-    marginVertical: SPACING.sm,
+    borderColor: COLORS.borderLight,
+    ...SHADOWS.modal,
+    marginBottom: SPACING.md,
+  },
+  unifiedNotice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: GREEN_PALETTE[50],
+    borderWidth: 1,
+    borderColor: GREEN_PALETTE[200],
+    borderRadius: RADIUS.md,
+    padding: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
+  unifiedNoticeTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+    marginBottom: 2,
+  },
+  unifiedNoticeBody: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    lineHeight: 15,
   },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.errorLight,
+    backgroundColor: '#FEF2F2',
     borderWidth: 1,
-    borderColor: COLORS.errorBorder,
+    borderColor: '#FECACA',
     borderRadius: RADIUS.md,
-    padding: SPACING.sm,
-    marginBottom: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 10,
+    marginBottom: SPACING.md,
   },
   errorBannerText: {
-    fontSize: 12,
+    flex: 1,
+    fontSize: 13,
     color: COLORS.error,
-    fontWeight: '600',
-    flex: 1,
-  },
-  roleNoticeBox: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.infoLight,
-    borderWidth: 1,
-    borderColor: COLORS.infoBorder,
-    borderRadius: RADIUS.md,
-    padding: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  roleNoticeText: {
-    fontSize: 12,
-    color: COLORS.info,
-    lineHeight: 16,
-    flex: 1,
     fontWeight: '500',
+    lineHeight: 17,
+  },
+  nameRow: {
+    flexDirection: 'row',
   },
   registerButton: {
-    width: '100%',
     marginTop: SPACING.sm,
-    marginBottom: SPACING.md,
+    marginBottom: SPACING.sm,
   },
   loginPrompt: {
     flexDirection: 'row',
     justifyContent: 'center',
-    paddingTop: SPACING.xs,
+    alignItems: 'center',
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
   },
   promptText: {
     fontSize: 13,
@@ -326,13 +423,12 @@ const styles = StyleSheet.create({
   },
   loginLink: {
     fontSize: 13,
-    fontWeight: '700',
     color: COLORS.primary,
+    fontWeight: '700',
   },
   footerContainer: {
     alignItems: 'center',
-    marginTop: 'auto',
-    paddingTop: SPACING.lg,
+    paddingVertical: SPACING.sm,
   },
   campusTitle: {
     fontSize: 13,
@@ -341,7 +437,7 @@ const styles = StyleSheet.create({
   },
   departmentSubtitle: {
     fontSize: 12,
-    color: COLORS.textMuted,
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
 });

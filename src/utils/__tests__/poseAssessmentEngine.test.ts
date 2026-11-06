@@ -541,4 +541,87 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
   console.log('✓ Test 16 passed: Push-up missing ankle fallback to knees evaluates correctly');
 }
 
-console.log('ALL 16 POSE ENGINE HARDENING TESTS PASSED!');
+// 17. Dynamic rubric scoring weights (70/30, 50/50, 80/20)
+{
+  const fullPlank = new ExercisePoseAnalyzer('Plank', 30);
+  let t = 1000;
+  // 75 frames * 400ms = 30.0 seconds of valid hold
+  for (let i = 0; i < 75; i++) {
+    fullPlank.processFrame(buildPlankPose(true), (t += 400));
+  }
+  const fullSummary = fullPlank.buildSessionSummary();
+  assertEqual(fullSummary.preliminaryScore, 100, '30s hold on 30s target with default rubric must yield 100');
+
+  // Test partial completion: 38 frames * 400ms = 15.2s hold on 30s target (50% completion, 100% form accuracy)
+  const partialPlank = new ExercisePoseAnalyzer('Plank', 30);
+  let t2 = 1000;
+  for (let i = 0; i < 38; i++) {
+    partialPlank.processFrame(buildPlankPose(true), (t2 += 400));
+  }
+
+  // 50% completion ratio (15s / 30s), 100% form accuracy
+  // With 70/30: 0.5 * 70 + 1.0 * 30 = 35 + 30 = 65
+  const partial7030 = partialPlank.buildSessionSummary({
+    completionWeight: 70,
+    formWeight: 30,
+    minFormThreshold: 60,
+  });
+  assertEqual(partial7030.preliminaryScore, 65, '50% completion + 100% form with 70/30 rubric must yield 65');
+
+  // With 50/50: 0.5 * 50 + 1.0 * 50 = 25 + 50 = 75
+  const partial5050 = partialPlank.buildSessionSummary({
+    completionWeight: 50,
+    formWeight: 50,
+    minFormThreshold: 60,
+  });
+  assertEqual(partial5050.preliminaryScore, 75, '50% completion + 100% form with 50/50 rubric must yield 75');
+
+  // With 80/20: 0.5 * 80 + 1.0 * 20 = 40 + 20 = 60
+  const partial8020 = partialPlank.buildSessionSummary({
+    completionWeight: 80,
+    formWeight: 20,
+    minFormThreshold: 60,
+  });
+  assertEqual(partial8020.preliminaryScore, 60, '50% completion + 100% form with 80/20 rubric must yield 60');
+
+  console.log('✓ Test 17 passed: Dynamic rubric weighting (70/30, 50/50, 80/20) verified');
+}
+
+// 18. Rubric minFormThreshold enforcement
+{
+  const plankAnalyzer = new ExercisePoseAnalyzer('Plank', 30);
+  let t = 1000;
+  // Feed 38 frames of valid horizontal plank (15.2s hold -> 50% completion)
+  for (let i = 0; i < 38; i++) {
+    plankAnalyzer.processFrame(buildPlankPose(true), (t += 400));
+  }
+  // Feed 62 frames of standing upright posture (invalid for plank, hold paused, total = 100 frames, 38 valid)
+  for (let i = 0; i < 62; i++) {
+    plankAnalyzer.processFrame(buildPlankPose(false), (t += 400));
+  }
+
+  const formAcc = plankAnalyzer.getFormAccuracyPercent();
+  assertOk(formAcc < 60, `Form accuracy should be < 60% (got ${formAcc}%)`);
+
+  // With minFormThreshold = 60%: Form accuracy (38%) is below threshold, so 0 form points
+  // 15s / 30s target = 50% completion. 50% * 70 = 35 score
+  const belowThresholdSummary = plankAnalyzer.buildSessionSummary({
+    completionWeight: 70,
+    formWeight: 30,
+    minFormThreshold: 60,
+  });
+  assertEqual(belowThresholdSummary.preliminaryScore, 35, 'Form below minFormThreshold must yield 0 form points (35 total)');
+
+  // Without threshold (minFormThreshold = 0):
+  // 50% * 70 + (38 / 100) * 30 = 35 + 11.4 = 46 score
+  const standardSummary = plankAnalyzer.buildSessionSummary({
+    completionWeight: 70,
+    formWeight: 30,
+    minFormThreshold: 0,
+  });
+  assertEqual(standardSummary.preliminaryScore, 46, 'Without minFormThreshold, partial form points are awarded (46 total)');
+
+  console.log('✓ Test 18 passed: Rubric minFormThreshold successfully enforces technique standards');
+}
+
+console.log('ALL 18 POSE ENGINE HARDENING TESTS PASSED!');
