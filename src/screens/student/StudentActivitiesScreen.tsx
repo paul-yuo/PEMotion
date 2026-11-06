@@ -88,9 +88,9 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
       >
         {filteredActivities.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Feather name="inbox" size={40} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>No activities found</Text>
-            <Text style={styles.emptySubtitle}>
+            <Feather name="inbox" size={40} color={colors.textMuted} />
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No activities found</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
               Try adjusting your search query or filter selection.
             </Text>
           </View>
@@ -99,19 +99,25 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
             <Card key={activity.id} style={styles.activityCard}>
               <View style={styles.cardHeader}>
                 <View>
-                  <Text style={styles.activityTitle}>{activity.title}</Text>
-                  <Text style={styles.activityTarget}>{activity.targetDescription}</Text>
-                  <Text style={styles.activityDeadline}>Due {activity.dueDate}</Text>
+                  <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>
+                  <Text style={[styles.activityTarget, { color: colors.textSecondary }]}>{activity.targetDescription}</Text>
+                  <Text style={[styles.activityDeadline, { color: colors.textMuted }]}>Due {activity.dueDate}</Text>
                 </View>
                 <Badge status={activity.isCompletedByStudent ? 'Completed' : activity.status} />
               </View>
 
               <TouchableOpacity
-                style={styles.detailButton}
+                style={[
+                  styles.detailButton,
+                  {
+                    borderColor: colors.border,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}
                 onPress={() => onSelectActivity(activity)}
                 activeOpacity={0.7}
               >
-                <Text style={styles.detailButtonText}>View Details</Text>
+                <Text style={[styles.detailButtonText, { color: colors.primary }]}>View Details</Text>
               </TouchableOpacity>
             </Card>
           ))

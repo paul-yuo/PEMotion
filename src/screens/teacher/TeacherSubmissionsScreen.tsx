@@ -50,9 +50,18 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
       <View style={styles.headerRow}>
         <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>Student Submissions</Text>
         {onRefresh ? (
-          <TouchableOpacity style={styles.refreshBtn} onPress={onRefresh}>
-            <Feather name="refresh-cw" size={14} color={COLORS.primaryDark} />
-            <Text style={styles.refreshBtnText}>Refresh</Text>
+          <TouchableOpacity
+            style={[
+              styles.refreshBtn,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}
+            onPress={onRefresh}
+          >
+            <Feather name="refresh-cw" size={14} color={colors.primary} />
+            <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
           </TouchableOpacity>
         ) : null}
       </View>
@@ -71,7 +80,8 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
                 key={sec}
                 style={[
                   styles.sectionPill,
-                  isSelected && styles.sectionPillActive,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+                  isSelected && [styles.sectionPillActive, { backgroundColor: colors.primary, borderColor: colors.primary }],
                   { marginRight: SPACING.sm },
                 ]}
                 onPress={() => setSelectedSection(sec)}
@@ -79,13 +89,14 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
                 <Feather
                   name="book-open"
                   size={12}
-                  color={isSelected ? '#FFFFFF' : COLORS.primary}
+                  color={isSelected ? colors.textInverse : colors.primary}
                   style={{ marginRight: 5 }}
                 />
                 <Text
                   style={[
                     styles.sectionPillText,
-                    isSelected && styles.sectionPillTextActive,
+                    { color: colors.primary },
+                    isSelected && [styles.sectionPillTextActive, { color: colors.textInverse }],
                   ]}
                 >
                   {sec === 'All' ? 'All Sections' : sec}
@@ -95,14 +106,14 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
           })}
         </ScrollView>
       ) : (
-        <View style={styles.sectionPill}>
+        <View style={[styles.sectionPill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
           <Feather
             name="book-open"
             size={14}
-            color={COLORS.primary}
+            color={colors.primary}
             style={{ marginRight: 6 }}
           />
-          <Text style={styles.sectionPillText}>
+          <Text style={[styles.sectionPillText, { color: colors.primary }]}>
             {availableSections[0] || 'BSIT 1A - PE 1'}
           </Text>
         </View>
@@ -120,13 +131,13 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        <Text style={styles.listHeading}>Recent submissions</Text>
+        <Text style={[styles.listHeading, { color: colors.textPrimary }]}>Recent submissions</Text>
 
         {filteredSubmissions.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Feather name="check-circle" size={40} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>No submissions found</Text>
-            <Text style={styles.emptySubtitle}>
+            <Feather name="check-circle" size={40} color={colors.textMuted} />
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No submissions found</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
               All submissions in this category have been processed.
             </Text>
           </View>
@@ -135,26 +146,26 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
             <Card key={sub.id} style={styles.subCard}>
               <View style={styles.cardHeader}>
                 <View style={styles.studentInfo}>
-                  <View style={styles.avatar}>
-                    <Text style={styles.avatarText}>{sub.studentInitials}</Text>
+                  <View style={[styles.avatar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                    <Text style={[styles.avatarText, { color: colors.primary }]}>{sub.studentInitials}</Text>
                   </View>
                   <View>
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Text style={styles.studentName}>{sub.studentName}</Text>
+                      <Text style={[styles.studentName, { color: colors.textPrimary }]}>{sub.studentName}</Text>
                       <View
                         style={[
                           styles.sourceChip,
                           sub.dataSource === 'live_mediapipe_pose'
-                            ? styles.sourceChipLive
-                            : styles.sourceChipSeed,
+                            ? [styles.sourceChipLive, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]
+                            : [styles.sourceChipSeed, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }],
                         ]}
                       >
                         <Text
                           style={[
                             styles.sourceChipText,
                             sub.dataSource === 'live_mediapipe_pose'
-                              ? styles.sourceChipTextLive
-                              : styles.sourceChipTextSeed,
+                              ? [styles.sourceChipTextLive, { color: colors.primary }]
+                              : [styles.sourceChipTextSeed, { color: colors.textSecondary }],
                           ]}
                         >
                           {sub.dataSource === 'live_mediapipe_pose'
@@ -163,10 +174,10 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
                         </Text>
                       </View>
                     </View>
-                    <Text style={styles.exerciseDetails}>
+                    <Text style={[styles.exerciseDetails, { color: colors.textSecondary }]}>
                       {sub.exercise} • {sub.completedRepsOrDuration}
                     </Text>
-                    <Text style={styles.submissionDate}>
+                    <Text style={[styles.submissionDate, { color: colors.textMuted }]}>
                       Submitted {sub.submittedDate}
                     </Text>
                   </View>
@@ -174,16 +185,16 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
                 <Badge status={sub.status} />
               </View>
 
-              <View style={styles.scoreRow}>
+              <View style={[styles.scoreRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderLight, borderWidth: 1 }]}>
                 <View>
-                  <Text style={styles.scoreLabel}>Preliminary score</Text>
-                  <Text style={styles.scoreDigit}>{sub.preliminaryScore} / 100</Text>
+                  <Text style={[styles.scoreLabel, { color: colors.textSecondary }]}>Preliminary score</Text>
+                  <Text style={[styles.scoreDigit, { color: colors.textPrimary }]}>{sub.preliminaryScore} / 100</Text>
                 </View>
 
                 {sub.finalGrade !== undefined ? (
                   <View style={{ alignItems: 'flex-end' }}>
-                    <Text style={styles.scoreLabel}>Final Grade</Text>
-                    <Text style={[styles.scoreDigit, { color: COLORS.primary }]}>
+                    <Text style={[styles.scoreLabel, { color: colors.textSecondary }]}>Final Grade</Text>
+                    <Text style={[styles.scoreDigit, { color: colors.primary }]}>
                       {sub.finalGrade} / 100
                     </Text>
                   </View>
@@ -191,22 +202,22 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
               </View>
 
               <TouchableOpacity
-                style={styles.reviewButton}
+                style={[styles.reviewButton, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}
                 onPress={() => onReviewSubmission(sub)}
                 activeOpacity={0.7}
               >
-                <Text style={styles.reviewButtonText}>Review Submission</Text>
+                <Text style={[styles.reviewButtonText, { color: colors.primary }]}>Review Submission</Text>
               </TouchableOpacity>
             </Card>
           ))
         )}
 
         {/* Guidance Note */}
-        <View style={styles.guidanceBox}>
-          <Feather name="info" size={16} color={COLORS.info} style={{ marginRight: 8 }} />
+        <View style={[styles.guidanceBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+          <Feather name="info" size={16} color={colors.primary} style={{ marginRight: 8 }} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.guidanceTitle}>Review before assigning a final grade</Text>
-            <Text style={styles.guidanceBody}>
+            <Text style={[styles.guidanceTitle, { color: colors.primary }]}>Review before assigning a final grade</Text>
+            <Text style={[styles.guidanceBody, { color: colors.textSecondary }]}>
               Preliminary scores are automated. Check each student's form and add your feedback.
             </Text>
           </View>

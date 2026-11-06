@@ -89,8 +89,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         >
           {/* App Logo & Header */}
           <View style={styles.brandHeader}>
-            <View style={styles.logoBadge}>
-              <Text style={styles.logoBadgeText}>PEMotion</Text>
+            <View style={[styles.logoBadge, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={[styles.logoBadgeText, { color: colors.primary }]}>PEMotion</Text>
             </View>
             <Text style={[styles.appTitle, { color: colors.textPrimary }]}>PE Activity & Assessment</Text>
             <Text style={[styles.appSubtitle, { color: colors.textSecondary }]}>
@@ -191,7 +191,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               onPress={onNavigateForgotPassword}
               activeOpacity={0.7}
             >
-              <Text style={styles.forgotPassText}>Forgot Password?</Text>
+              <Text style={[styles.forgotPassText, { color: colors.primary }]}>Forgot Password?</Text>
             </TouchableOpacity>
 
             <Button
@@ -202,22 +202,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               style={styles.loginButton}
             />
 
-            <Text style={styles.campusAccountHelp}>
+            <Text style={[styles.campusAccountHelp, { color: colors.textSecondary }]}>
               Authenticated via Supabase Auth • CvSU-CCAT Campus
             </Text>
 
             <View style={styles.registerPrompt}>
-              <Text style={styles.promptText}>Don't have an account yet? </Text>
+              <Text style={[styles.promptText, { color: colors.textSecondary }]}>Don't have an account yet? </Text>
               <TouchableOpacity onPress={onNavigateRegister}>
-                <Text style={styles.registerLink}>Register</Text>
+                <Text style={[styles.registerLink, { color: colors.primary }]}>Register</Text>
               </TouchableOpacity>
             </View>
           </View>
 
           {/* Campus Affiliation Footer */}
           <View style={styles.footerContainer}>
-            <Text style={styles.campusTitle}>CvSU-CCAT Campus</Text>
-            <Text style={styles.departmentSubtitle}>Physical Education Department</Text>
+            <Text style={[styles.campusTitle, { color: colors.textSecondary }]}>CvSU-CCAT Campus</Text>
+            <Text style={[styles.departmentSubtitle, { color: colors.textMuted }]}>Physical Education Department</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

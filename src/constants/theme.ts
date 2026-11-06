@@ -77,52 +77,52 @@ export const LIGHT_THEME = {
 
 export const DARK_THEME = {
   // Canvas & Background
-  background: GREEN_PALETTE[950],        // #071309
-  surface: GREEN_PALETTE[900],           // #123519
-  surfaceSecondary: GREEN_PALETTE[800],  // #1E5728
-  surfaceSubtle: '#0D2412',
-  border: GREEN_PALETTE[700],            // #2D853D
-  borderLight: GREEN_PALETTE[800],       // #1E5728
-  borderFocused: '#10B981',              // #10B981 - Matching ThemeColors type
+  background: '#101E15',                 // Deep pine dark canvas based on wireframes
+  surface: '#1C2D21',                    // Elevated dark pine card & container surface
+  surfaceSecondary: '#17281C',           // Subtle container / input field background
+  surfaceSubtle: '#101E15',              // Deep canvas inset
+  border: '#365D42',                     // Balanced pine green border matching wireframes
+  borderLight: '#243D2C',                // Subtle dividers and borders
+  borderFocused: '#54BC6D',              // Vibrant athletic green focused boundary
 
   // Primary Brand & Interactive
-  accent: GREEN_PALETTE[400],            // #63CA76
-  primary: GREEN_PALETTE[500],           // #41BE58
-  primaryPressed: GREEN_PALETTE[600],    // #359C48
-  primaryDark: GREEN_PALETTE[700],       // #2D853D
-  primaryLight: GREEN_PALETTE[300],      // #85D594
-  primarySoft: '#102E16',
-  primaryBorder: GREEN_PALETTE[600],     // #359C48
-  secondary: GREEN_PALETTE[400],         // #63CA76
+  accent: '#54BC6D',                     // Vibrant athletic green accent
+  primary: '#54BC6D',                    // Vibrant athletic green CTA & active highlights
+  primaryPressed: '#41A85A',             // Pressed green button
+  primaryDark: '#32874B',                // Deep brand green
+  primaryLight: '#69C47F',               // Light green highlight
+  primarySoft: '#17281C',                // Soft button background
+  primaryBorder: '#365D42',              // Button outline border
+  secondary: '#54BC6D',                  // Secondary interactive green
 
   // Typography
-  textPrimary: '#F4FBF5',
-  textSecondary: GREEN_PALETTE[200],     // #A8E1B2
-  textMuted: GREEN_PALETTE[300],         // #85D594
-  textInverse: GREEN_PALETTE[950],       // #071309
+  textPrimary: '#FFFFFF',                // Crisp white high-contrast headings & primary text
+  textSecondary: '#A7C7AF',              // Soft mint sage for subtitles & secondary labels
+  textMuted: '#84A08B',                  // Muted grey-green for hints, icons & timestamps
+  textInverse: '#FFFFFF',                // Button text on green background
 
   // Dark Canvas Tokens
-  darkBackground: GREEN_PALETTE[950],
-  darkSurface: GREEN_PALETTE[900],
+  darkBackground: '#101E15',
+  darkSurface: '#1C2D21',
 
   // Semantic Status Colors
-  success: GREEN_PALETTE[400],           // #63CA76
-  successLight: '#0E2913',
-  successBorder: GREEN_PALETTE[600],
+  success: '#54BC6D',                    // Athletic green success
+  successLight: '#17281C',
+  successBorder: '#365D42',
 
-  warning: '#FBBF24',
-  warningLight: '#2C1E03',
-  warningBorder: '#78350F',
+  warning: '#F4C257',                    // Amber badge text matching wireframes
+  warningLight: '#493C1B',               // Dark amber badge background matching wireframes
+  warningBorder: '#6D5523',
 
-  error: '#F87171',
-  errorLight: '#2B0E0E',
-  errorBorder: '#991B1B',
+  error: '#EF4444',                      // Red danger text for Log Out matching wireframes
+  errorLight: '#3B1818',
+  errorBorder: '#7F1D1D',
 
-  info: GREEN_PALETTE[400],
-  infoLight: '#0E2913',
-  infoBorder: GREEN_PALETTE[600],
+  info: '#54BC6D',
+  infoLight: '#17281C',
+  infoBorder: '#365D42',
 
-  overlay: 'rgba(0, 0, 0, 0.80)',
+  overlay: 'rgba(16, 30, 21, 0.75)',    // Semi-transparent pine overlay
 };
 
 /**

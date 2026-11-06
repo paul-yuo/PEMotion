@@ -53,28 +53,37 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
       <View style={styles.headerRow}>
         <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>My Results</Text>
         {onRefresh ? (
-          <TouchableOpacity style={styles.refreshBtn} onPress={onRefresh}>
-            <Feather name="refresh-cw" size={14} color={COLORS.primaryDark} />
-            <Text style={styles.refreshBtnText}>Sync</Text>
+          <TouchableOpacity
+            style={[
+              styles.refreshBtn,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}
+            onPress={onRefresh}
+          >
+            <Feather name="refresh-cw" size={14} color={colors.primary} />
+            <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Sync</Text>
           </TouchableOpacity>
         ) : null}
       </View>
 
       {/* Overview Metric Cards */}
       <View style={styles.summaryRow}>
-        <View style={styles.summaryCard}>
-          <Text style={styles.summaryNumber}>{completedCount}</Text>
-          <Text style={styles.summaryLabel}>Submitted</Text>
+        <View style={[styles.summaryCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Text style={[styles.summaryNumber, { color: colors.textPrimary }]}>{completedCount}</Text>
+          <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Submitted</Text>
         </View>
-        <View style={styles.summaryCard}>
-          <Text style={styles.summaryNumber}>
+        <View style={[styles.summaryCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Text style={[styles.summaryNumber, { color: colors.textPrimary }]}>
             {gradedList.length > 0 ? `${avgGrade}%` : '--'}
           </Text>
-          <Text style={styles.summaryLabel}>Verified Average</Text>
+          <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Verified Average</Text>
         </View>
       </View>
 
-      <Text style={styles.sectionHeader}>Assessment records</Text>
+      <Text style={[styles.sectionHeader, { color: colors.textPrimary }]}>Assessment records</Text>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -82,9 +91,9 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
       >
         {studentSubmissions.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Feather name="award" size={40} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>No assessment results yet</Text>
-            <Text style={styles.emptySubtitle}>
+            <Feather name="award" size={40} color={colors.textMuted} />
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No assessment results yet</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
               Complete a camera pose assessment to see preliminary scores and instructor feedback.
             </Text>
           </View>
@@ -97,38 +106,38 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
                 <View style={styles.cardHeader}>
                   <View style={{ flex: 1, paddingRight: SPACING.xs }}>
                     <View style={styles.titleBadgeRow}>
-                      <Text style={styles.exerciseName}>{item.exercise}</Text>
+                      <Text style={[styles.exerciseName, { color: colors.textPrimary }]}>{item.exercise}</Text>
                       <View
                         style={[
                           styles.sourceChip,
                           isLivePose
-                            ? styles.sourceChipLive
-                            : styles.sourceChipSeed,
+                            ? [styles.sourceChipLive, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]
+                            : [styles.sourceChipSeed, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }],
                         ]}
                       >
                         <Text
                           style={[
                             styles.sourceChipText,
                             isLivePose
-                              ? styles.sourceChipTextLive
-                              : styles.sourceChipTextSeed,
+                              ? [styles.sourceChipTextLive, { color: colors.primary }]
+                              : [styles.sourceChipTextSeed, { color: colors.textSecondary }],
                           ]}
                         >
                           {isLivePose ? 'Live Pose' : 'Historical'}
                         </Text>
                       </View>
                       {isPendingSync ? (
-                        <View style={styles.syncPendingChip}>
-                          <Text style={styles.syncPendingChipText}>
+                        <View style={[styles.syncPendingChip, { backgroundColor: colors.warningLight, borderColor: colors.warningBorder }]}>
+                          <Text style={[styles.syncPendingChipText, { color: colors.warning }]}>
                             Pending Sync
                           </Text>
                         </View>
                       ) : null}
                     </View>
-                    <Text style={styles.repDetails}>
+                    <Text style={[styles.repDetails, { color: colors.textSecondary }]}>
                       {item.completedRepsOrDuration}
                     </Text>
-                    <Text style={styles.dateText}>
+                    <Text style={[styles.dateText, { color: colors.textMuted }]}>
                       Submitted {item.submittedDate}
                     </Text>
                   </View>
@@ -136,26 +145,26 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
                 </View>
 
                 {/* Score Split Box */}
-                <View style={styles.scoreRow}>
+                <View style={[styles.scoreRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderLight, borderWidth: 1 }]}>
                   <View style={styles.scoreBox}>
-                    <Text style={styles.scoreType}>Preliminary score</Text>
-                    <Text style={styles.scoreDigit}>
+                    <Text style={[styles.scoreType, { color: colors.textSecondary }]}>Preliminary score</Text>
+                    <Text style={[styles.scoreDigit, { color: colors.textPrimary }]}>
                       {item.preliminaryScore} / 100
                     </Text>
-                    <Text style={styles.scoreSubtext}>
+                    <Text style={[styles.scoreSubtext, { color: colors.textMuted }]}>
                       MediaPipe Pose assessment
                     </Text>
                   </View>
                   <View style={styles.scoreBox}>
-                    <Text style={styles.scoreType}>Final grade</Text>
+                    <Text style={[styles.scoreType, { color: colors.textSecondary }]}>Final grade</Text>
                     <Text
                       style={[
                         styles.scoreDigit,
                         {
                           color:
                             item.finalGrade !== undefined
-                              ? COLORS.primary
-                              : COLORS.textMuted,
+                              ? colors.primary
+                              : colors.textMuted,
                         },
                       ]}
                     >
@@ -163,7 +172,7 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
                         ? `${item.finalGrade} / 100`
                         : 'Pending'}
                     </Text>
-                    <Text style={styles.scoreSubtext}>
+                    <Text style={[styles.scoreSubtext, { color: colors.textMuted }]}>
                       {item.finalGrade !== undefined
                         ? 'Verified by teacher'
                         : 'Awaiting instructor review'}
@@ -173,14 +182,14 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
 
                 {/* Session Pose Metrics if available */}
                 {item.sessionMetrics ? (
-                  <View style={styles.telemetryStrip}>
+                  <View style={[styles.telemetryStrip, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderLight, borderWidth: 1 }]}>
                     <Feather
                       name="activity"
                       size={13}
-                      color={COLORS.primaryDark}
+                      color={colors.primary}
                       style={{ marginRight: 6 }}
                     />
-                    <Text style={styles.telemetryStripText}>
+                    <Text style={[styles.telemetryStripText, { color: colors.textSecondary }]}>
                       Form accuracy: {item.sessionMetrics.formAccuracyPercent}% •
                       Visibility: {item.sessionMetrics.avgVisibility}% •{' '}
                       {item.sessionMetrics.primaryMetricSummary}
@@ -190,12 +199,12 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
 
                 {/* Teacher Feedback Box */}
                 {item.teacherFeedback ? (
-                  <View style={styles.feedbackContainer}>
-                    <Text style={styles.feedbackHeading}>Teacher feedback</Text>
-                    <Text style={styles.feedbackBody}>
+                  <View style={[styles.feedbackContainer, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderLight, borderWidth: 1 }]}>
+                    <Text style={[styles.feedbackHeading, { color: colors.primary }]}>Teacher feedback</Text>
+                    <Text style={[styles.feedbackBody, { color: colors.textSecondary }]}>
                       {item.teacherFeedback}
                     </Text>
-                    <Text style={styles.feedbackMeta}>
+                    <Text style={[styles.feedbackMeta, { color: colors.textMuted }]}>
                       {item.gradedBy || 'PE Instructor'} •{' '}
                       {item.gradedDate || item.submittedDate}
                     </Text>
@@ -207,18 +216,18 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
         )}
 
         {/* Policy Explanatory Note */}
-        <View style={styles.policyNotice}>
+        <View style={[styles.policyNotice, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
           <Feather
             name="info"
             size={16}
-            color={COLORS.info}
+            color={colors.primary}
             style={{ marginRight: 8 }}
           />
           <View style={{ flex: 1 }}>
-            <Text style={styles.policyTitle}>
+            <Text style={[styles.policyTitle, { color: colors.primary }]}>
               Your final grade is teacher-reviewed
             </Text>
-            <Text style={styles.policyBody}>
+            <Text style={[styles.policyBody, { color: colors.textSecondary }]}>
               Automated pose scores are preliminary. Only the instructor-approved final grade contributes to your verified average.
             </Text>
           </View>

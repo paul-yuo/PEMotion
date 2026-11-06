@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { evaluatePasswordStrength } from '../../utils/passwordStrength';
 
 interface PasswordStrengthMeterProps {
@@ -15,6 +16,7 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
   confirmPassword,
   showCriteria = true,
 }) => {
+  const { colors } = useTheme();
   const result = evaluatePasswordStrength(password);
   const hasInput = password.length > 0;
 
@@ -27,10 +29,10 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
   const tierIndex = result.level === 'strong' ? 3 : result.level === 'medium' ? 2 : hasInput ? 1 : 0;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
       {/* Visual 3-Tier Strength Bar */}
       <View style={styles.barHeader}>
-        <Text style={styles.label}>Password Security</Text>
+        <Text style={[styles.label, { color: colors.textPrimary }]}>Password Security</Text>
         <Text style={[styles.ratingLabel, { color: result.color }]}>
           {result.label}
         </Text>
@@ -39,7 +41,7 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
       <View style={styles.barContainer}>
         {[1, 2, 3].map((seg) => {
           const isActive = seg <= tierIndex;
-          const segColor = isActive ? result.color : COLORS.borderLight;
+          const segColor = isActive ? result.color : colors.border;
           return (
             <View
               key={seg}
@@ -70,12 +72,13 @@ export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
               <Feather
                 name={crit.met ? 'check-circle' : 'circle'}
                 size={13}
-                color={crit.met ? '#10B981' : COLORS.textMuted}
+                color={crit.met ? colors.primary : colors.textMuted}
                 style={{ marginRight: 6 }}
               />
               <Text
                 style={[
                   styles.criteriaText,
+                  { color: crit.met ? colors.textPrimary : colors.textMuted },
                   crit.met && styles.criteriaTextMet,
                 ]}
               >

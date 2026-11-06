@@ -71,8 +71,8 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.brandHeader}>
-            <View style={styles.logoBadge}>
-              <Text style={styles.logoBadgeText}>PEMotion</Text>
+            <View style={[styles.logoBadge, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={[styles.logoBadgeText, { color: colors.primary }]}>PEMotion</Text>
             </View>
             <Text style={[styles.appTitle, { color: colors.textPrimary }]}>Password Recovery</Text>
             <Text style={[styles.appSubtitle, { color: colors.textSecondary }]}>
@@ -161,7 +161,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
                   onPress={onCancel}
                   disabled={loading}
                 >
-                  <Text style={styles.cancelLinkText}>Cancel & Back to Sign In</Text>
+                  <Text style={[styles.cancelLinkText, { color: colors.primary }]}>Cancel & Back to Sign In</Text>
                 </TouchableOpacity>
               </>
             )}

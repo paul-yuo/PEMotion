@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { GREEN_PALETTE } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface AnimatedWaveBackgroundProps {
   /**
@@ -92,6 +93,7 @@ export const AnimatedWaveBackground: React.FC<AnimatedWaveBackgroundProps> = ({
   testID = 'animated-wave-background',
   disableAnimation = false,
 }) => {
+  const { isDark, colors } = useTheme();
   const [reduceMotion, setReduceMotion] = useState(false);
   const windowWidth = Dimensions.get('window').width;
   const periodW = Math.max(windowWidth, 420);
@@ -355,8 +357,8 @@ export const AnimatedWaveBackground: React.FC<AnimatedWaveBackgroundProps> = ({
       importantForAccessibility="no-hide-descendants"
       testID={testID}
     >
-      {/* Base soothing green background #ECF8EE */}
-      <View style={styles.baseCanvas} />
+      {/* Base soothing green background #ECF8EE / wireframe dark #101E15 */}
+      <View style={[styles.baseCanvas, { backgroundColor: colors.background }]} />
 
       {/* Top gentle ambient aura */}
       <View style={styles.topContainer}>
@@ -368,7 +370,7 @@ export const AnimatedWaveBackground: React.FC<AnimatedWaveBackgroundProps> = ({
           >
             <Path
               d={pathTopCrest}
-              fill={GREEN_PALETTE[100]}
+              fill={isDark ? '#17281C' : GREEN_PALETTE[100]}
               opacity={0.35}
             />
           </Svg>
@@ -377,7 +379,7 @@ export const AnimatedWaveBackground: React.FC<AnimatedWaveBackgroundProps> = ({
 
       {/* Bottom organic parallax green waves */}
       <View style={styles.bottomContainer}>
-        {/* Layer 1: Soft secondary wave #CAEDD0 (deepest back layer) */}
+        {/* Layer 1: Soft secondary wave */}
         <Animated.View style={[styles.waveRow, transformWave1]}>
           <Svg
             width={periodW * 2}
@@ -386,13 +388,13 @@ export const AnimatedWaveBackground: React.FC<AnimatedWaveBackgroundProps> = ({
           >
             <Path
               d={pathLayer1}
-              fill={GREEN_PALETTE[100]}
+              fill={isDark ? '#17281C' : GREEN_PALETTE[100]}
               opacity={0.9}
             />
           </Svg>
         </Animated.View>
 
-        {/* Layer 2: Medium green wave #85D594 */}
+        {/* Layer 2: Medium green wave */}
         <Animated.View style={[styles.waveRow, transformWave2]}>
           <Svg
             width={periodW * 2}
@@ -401,13 +403,13 @@ export const AnimatedWaveBackground: React.FC<AnimatedWaveBackgroundProps> = ({
           >
             <Path
               d={pathLayer2}
-              fill={GREEN_PALETTE[300]}
+              fill={isDark ? '#243D2C' : GREEN_PALETTE[300]}
               opacity={0.65}
             />
           </Svg>
         </Animated.View>
 
-        {/* Layer 3: Prominent accent wave #41BE58 */}
+        {/* Layer 3: Prominent accent wave */}
         <Animated.View style={[styles.waveRow, transformWave3]}>
           <Svg
             width={periodW * 2}
@@ -416,13 +418,13 @@ export const AnimatedWaveBackground: React.FC<AnimatedWaveBackgroundProps> = ({
           >
             <Path
               d={pathLayer3}
-              fill={GREEN_PALETTE[500]}
+              fill={isDark ? '#2C7542' : GREEN_PALETTE[500]}
               opacity={0.45}
             />
           </Svg>
         </Animated.View>
 
-        {/* Layer 4: Subtle depth wave #2D853D (front wave) */}
+        {/* Layer 4: Subtle depth wave */}
         <Animated.View style={[styles.waveRow, transformWave4]}>
           <Svg
             width={periodW * 2}
@@ -431,7 +433,7 @@ export const AnimatedWaveBackground: React.FC<AnimatedWaveBackgroundProps> = ({
           >
             <Path
               d={pathLayer4}
-              fill={GREEN_PALETTE[700]}
+              fill={isDark ? '#365D42' : GREEN_PALETTE[700]}
               opacity={0.25}
             />
           </Svg>

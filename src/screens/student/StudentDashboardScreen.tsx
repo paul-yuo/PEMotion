@@ -162,17 +162,17 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
 
         {/* Your Activities Section */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Your activities</Text>
-          <Text style={styles.sectionSubtitle}>
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Your activities</Text>
+          <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>
             {profile.section.split(' - ')[1] || 'PE 1'} • Active
           </Text>
         </View>
 
         {activities.length === 0 ? (
           <Card style={styles.emptyCard}>
-            <Feather name="inbox" size={28} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>No assigned activities yet</Text>
-            <Text style={styles.emptySubtitle}>
+            <Feather name="inbox" size={28} color={colors.textMuted} />
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No assigned activities yet</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
               Activities created by your instructor for {profile.section} will appear here automatically.
             </Text>
           </Card>
@@ -182,23 +182,29 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
               <View style={styles.activityMain}>
                 <View style={styles.activityLeft}>
                   <View style={styles.titleRow}>
-                    <Text style={styles.activityTitle}>{activity.title}</Text>
+                    <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>
                     <Badge status={activity.isCompletedByStudent ? 'Completed' : activity.status} />
                   </View>
-                  <Text style={styles.activityMeta}>
+                  <Text style={[styles.activityMeta, { color: colors.textSecondary }]}>
                     {activity.targetDescription}
                   </Text>
-                  <Text style={styles.activityDueDate}>
+                  <Text style={[styles.activityDueDate, { color: colors.textMuted }]}>
                     Due {activity.dueDate}
                   </Text>
                 </View>
 
                 <TouchableOpacity
-                  style={styles.viewButton}
+                  style={[
+                    styles.viewButton,
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.surfaceSubtle,
+                    },
+                  ]}
                   onPress={() => onSelectActivity(activity)}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.viewButtonText}>View</Text>
+                  <Text style={[styles.viewButtonText, { color: colors.primary }]}>View</Text>
                 </TouchableOpacity>
               </View>
             </Card>
@@ -206,20 +212,20 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
         )}
 
         {/* Cloud & Offline Outbox Status Banner */}
-        <View style={styles.offlineBanner}>
+        <View style={[styles.offlineBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Feather
             name={pendingSyncCount > 0 ? 'upload-cloud' : 'cloud'}
             size={18}
-            color={pendingSyncCount > 0 ? COLORS.warning : COLORS.primaryDark}
+            color={pendingSyncCount > 0 ? colors.warning : colors.primary}
             style={{ marginRight: SPACING.md }}
           />
           <View style={{ flex: 1 }}>
-            <Text style={styles.offlineTitle}>
+            <Text style={[styles.offlineTitle, { color: colors.textPrimary }]}>
               {pendingSyncCount > 0
                 ? `${pendingSyncCount} Assessment(s) Queued for Cloud Sync`
                 : 'Supabase Cloud Sync Active'}
             </Text>
-            <Text style={styles.offlineSubtitle}>
+            <Text style={[styles.offlineSubtitle, { color: colors.textSecondary }]}>
               {pendingSyncCount > 0
                 ? 'Queued assessments will upload automatically when connectivity is restored.'
                 : 'Exercise assessments and pose metrics are backed up to Supabase with offline outbox protection.'}

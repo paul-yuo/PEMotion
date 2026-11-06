@@ -94,41 +94,47 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
 
         {/* Overview Row */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Overview</Text>
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Overview</Text>
           {onRefresh ? (
             <TouchableOpacity
-              style={styles.refreshBtn}
+              style={[
+                styles.refreshBtn,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}
               onPress={onRefresh}
               disabled={loading}
             >
               {loading ? (
-                <ActivityIndicator size="small" color={COLORS.primary} />
+                <ActivityIndicator size="small" color={colors.primary} />
               ) : (
                 <>
-                  <Feather name="refresh-cw" size={12} color={COLORS.primary} />
-                  <Text style={styles.refreshBtnText}>Sync</Text>
+                  <Feather name="refresh-cw" size={12} color={colors.primary} />
+                  <Text style={[styles.refreshBtnText, { color: colors.primaryDark }]}>Sync</Text>
                 </>
               )}
             </TouchableOpacity>
           ) : (
-            <Text style={styles.sectionSubtitle}>This week</Text>
+            <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>This week</Text>
           )}
         </View>
 
         <View style={styles.overviewRow}>
-          <View style={styles.overviewCard}>
-            <Text style={styles.overviewNumber}>{activities.length}</Text>
-            <Text style={styles.overviewLabel}>Activities</Text>
+          <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.overviewNumber, { color: colors.textPrimary }]}>{activities.length}</Text>
+            <Text style={[styles.overviewLabel, { color: colors.textSecondary }]}>Activities</Text>
           </View>
-          <View style={styles.overviewCard}>
-            <Text style={styles.overviewNumber}>{pendingSubmissions.length}</Text>
-            <Text style={styles.overviewLabel}>Reviews</Text>
+          <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.overviewNumber, { color: colors.textPrimary }]}>{pendingSubmissions.length}</Text>
+            <Text style={[styles.overviewLabel, { color: colors.textSecondary }]}>Reviews</Text>
           </View>
-          <View style={styles.overviewCard}>
-            <Text style={styles.overviewNumber}>
+          <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.overviewNumber, { color: colors.textPrimary }]}>
               {Math.max(1, new Set(activities.map((a) => a.section)).size || 2)}
             </Text>
-            <Text style={styles.overviewLabel}>Classes</Text>
+            <Text style={[styles.overviewLabel, { color: colors.textSecondary }]}>Classes</Text>
           </View>
         </View>
 
@@ -142,16 +148,16 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
 
         {/* Recent Activities */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Recent activities</Text>
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Recent activities</Text>
           <TouchableOpacity onPress={() => onNavigateTab('activities')}>
-            <Text style={styles.viewAllText}>View all [{activities.length}]</Text>
+            <Text style={[styles.viewAllText, { color: colors.primary }]}>View all [{activities.length}]</Text>
           </TouchableOpacity>
         </View>
 
         {activities.length === 0 ? (
           <Card style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>No activities created yet</Text>
-            <Text style={styles.emptySubtitle}>
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No activities created yet</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
               Tap "+ Create Activity" above to assign an exercise assessment to your class.
             </Text>
           </Card>
@@ -160,12 +166,12 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
             <Card key={activity.id} style={styles.activityCard}>
               <View style={styles.activityTop}>
                 <View>
-                  <Text style={styles.activityTitle}>{activity.title}</Text>
-                  <Text style={styles.activityDate}>Due {activity.dueDate}</Text>
+                  <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>
+                  <Text style={[styles.activityDate, { color: colors.textMuted }]}>Due {activity.dueDate}</Text>
                 </View>
                 <View style={styles.rightMeta}>
-                  <Text style={styles.sectionTag}>{activity.section}</Text>
-                  <Text style={styles.progressCounter}>
+                  <Text style={[styles.sectionTag, { color: colors.textSecondary }]}>{activity.section}</Text>
+                  <Text style={[styles.progressCounter, { color: colors.textPrimary }]}>
                     {activity.submittedCount || 0}/{activity.totalStudents || 30}{' '}
                     submitted
                   </Text>
@@ -177,9 +183,9 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
 
         {/* Pending Student Reviews */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Pending student reviews</Text>
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Pending student reviews</Text>
           <TouchableOpacity onPress={() => onNavigateTab('submissions')}>
-            <Text style={styles.viewAllText}>
+            <Text style={[styles.viewAllText, { color: colors.primary }]}>
               View all [{pendingSubmissions.length}]
             </Text>
           </TouchableOpacity>
@@ -187,8 +193,8 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
 
         {pendingSubmissions.length === 0 ? (
           <Card style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>All caught up!</Text>
-            <Text style={styles.emptySubtitle}>
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>All caught up!</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
               No pending student exercise submissions require grading right now.
             </Text>
           </Card>
@@ -196,31 +202,26 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
           pendingSubmissions.slice(0, 3).map((sub) => (
             <TouchableOpacity
               key={sub.id}
-              style={styles.reviewItem}
+              style={[styles.reviewItem, { backgroundColor: colors.surface, borderColor: colors.border }]}
               onPress={() => onReviewSubmission(sub)}
               activeOpacity={0.7}
             >
               <View style={styles.reviewLeft}>
-                <View style={styles.studentAvatar}>
-                  <Text style={styles.avatarInitials}>
+                <View style={[styles.studentAvatar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
+                  <Text style={[styles.avatarInitials, { color: colors.primary }]}>
                     {sub.studentInitials}
                   </Text>
                 </View>
                 <View>
-                  <Text style={styles.studentName}>{sub.studentName}</Text>
-                  <Text style={styles.submissionDetail}>
+                  <Text style={[styles.studentName, { color: colors.textPrimary }]}>{sub.studentName}</Text>
+                  <Text style={[styles.submissionDetail, { color: colors.textSecondary }]}>
                     {sub.exercise} • {sub.section.split(' - ')[0]}
                   </Text>
                 </View>
               </View>
-
               <View style={styles.reviewAction}>
-                <Text style={styles.reviewText}>Review</Text>
-                <Feather
-                  name="chevron-right"
-                  size={16}
-                  color={COLORS.textSecondary}
-                />
+                <Text style={[styles.reviewText, { color: colors.textSecondary }]}>Review</Text>
+                <Feather name="chevron-right" size={16} color={colors.textSecondary} />
               </View>
             </TouchableOpacity>
           ))

@@ -69,8 +69,8 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.brandHeader}>
-            <View style={styles.logoBadge}>
-              <Text style={styles.logoBadgeText}>PEMotion</Text>
+            <View style={[styles.logoBadge, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={[styles.logoBadgeText, { color: colors.primary }]}>PEMotion</Text>
             </View>
             <Text style={[styles.appTitle, { color: colors.textPrimary }]}>PE Activity & Assessment</Text>
             <Text style={[styles.appSubtitle, { color: colors.textSecondary }]}>
@@ -141,13 +141,13 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
               onPress={onBackToLogin}
               activeOpacity={0.7}
             >
-              <Text style={styles.backText}>Back to Login</Text>
+              <Text style={[styles.backText, { color: colors.primary }]}>Back to Login</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.footerContainer}>
-            <Text style={styles.campusTitle}>CvSU-CCAT Campus</Text>
-            <Text style={styles.departmentSubtitle}>Physical Education</Text>
+            <Text style={[styles.campusTitle, { color: colors.textSecondary }]}>CvSU-CCAT Campus</Text>
+            <Text style={[styles.departmentSubtitle, { color: colors.textMuted }]}>Physical Education</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

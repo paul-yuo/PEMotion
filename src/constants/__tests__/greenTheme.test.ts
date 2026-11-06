@@ -98,11 +98,11 @@ assertOk(
 );
 console.log(`✓ Test 3 passed: WCAG contrast verified (Heading: ${contrastHeadingOnWhite.toFixed(1)}:1, Secondary: ${contrastSecondaryOnWhite.toFixed(1)}:1, Button: ${contrastInverseOnPrimary.toFixed(1)}:1)`);
 
-// 4. Verify DARK_THEME tokens map to green palette
-assertEqual(DARK_THEME.background, '#071309', 'Dark mode background must be #071309');
-assertEqual(DARK_THEME.surface, '#123519', 'Dark mode surface must be #123519');
-assertEqual(DARK_THEME.primary, '#41BE58', 'Dark mode primary must be vibrant green #41BE58');
-console.log('✓ Test 4 passed: Dark theme mode tokens properly mapped to green palette');
+// 4. Verify DARK_THEME tokens map to wireframes palette
+assertEqual(DARK_THEME.background, '#101E15', 'Dark mode background must match wireframes #101E15');
+assertEqual(DARK_THEME.surface, '#1C2D21', 'Dark mode surface must match wireframes #1C2D21');
+assertEqual(DARK_THEME.primary, '#54BC6D', 'Dark mode primary must match wireframes #54BC6D');
+console.log('✓ Test 4 passed: Dark theme mode tokens properly mapped to wireframes dark palette');
 
 // 5. Verify active COLORS export defaults to LIGHT_THEME
 assertEqual(COLORS.primary, LIGHT_THEME.primary, 'Active COLORS.primary should default to LIGHT_THEME');

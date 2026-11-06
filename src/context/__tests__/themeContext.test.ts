@@ -50,10 +50,10 @@ assertEqual(LIGHT_THEME.background, '#ECF8EE', 'LIGHT_THEME background must be #
 assertEqual(LIGHT_THEME.surface, '#FFFFFF', 'LIGHT_THEME surface must be #FFFFFF');
 assertEqual(LIGHT_THEME.textPrimary, '#123519', 'LIGHT_THEME textPrimary must be #123519');
 
-assertEqual(DARK_THEME.background, '#071309', 'DARK_THEME background must be #071309');
-assertEqual(DARK_THEME.surface, '#123519', 'DARK_THEME surface must be #123519');
-assertEqual(DARK_THEME.textPrimary, '#F4FBF5', 'DARK_THEME textPrimary must be #F4FBF5');
-console.log('✓ Test 2 passed: LIGHT_THEME and DARK_THEME tokens map cleanly to green palette');
+assertEqual(DARK_THEME.background, '#101E15', 'DARK_THEME background must be #101E15');
+assertEqual(DARK_THEME.surface, '#1C2D21', 'DARK_THEME surface must be #1C2D21');
+assertEqual(DARK_THEME.textPrimary, '#FFFFFF', 'DARK_THEME textPrimary must be #FFFFFF');
+console.log('✓ Test 2 passed: LIGHT_THEME and DARK_THEME tokens map cleanly to wireframe palette');
 
 // =========================================================================
 // TEST 3: AsyncStorage key and input validation

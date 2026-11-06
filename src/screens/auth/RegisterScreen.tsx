@@ -137,8 +137,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         >
           {/* App Logo & Header */}
           <View style={styles.brandHeader}>
-            <View style={styles.logoBadge}>
-              <Text style={styles.logoBadgeText}>PEMotion</Text>
+            <View style={[styles.logoBadge, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={[styles.logoBadgeText, { color: colors.primary }]}>PEMotion</Text>
             </View>
             <Text style={[styles.appTitle, { color: colors.textPrimary }]}>PE Activity & Assessment</Text>
             <Text style={[styles.appSubtitle, { color: colors.textSecondary }]}>
@@ -287,17 +287,17 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             />
 
             <View style={styles.loginPrompt}>
-              <Text style={styles.promptText}>Already have an account? </Text>
+              <Text style={[styles.promptText, { color: colors.textSecondary }]}>Already have an account? </Text>
               <TouchableOpacity onPress={onNavigateLogin}>
-                <Text style={styles.loginLink}>Log In</Text>
+                <Text style={[styles.loginLink, { color: colors.primary }]}>Log In</Text>
               </TouchableOpacity>
             </View>
           </View>
 
           {/* Campus Affiliation Footer */}
           <View style={styles.footerContainer}>
-            <Text style={styles.campusTitle}>CvSU-CCAT Campus</Text>
-            <Text style={styles.departmentSubtitle}>Physical Education Department</Text>
+            <Text style={[styles.campusTitle, { color: colors.textSecondary }]}>CvSU-CCAT Campus</Text>
+            <Text style={[styles.departmentSubtitle, { color: colors.textMuted }]}>Physical Education Department</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

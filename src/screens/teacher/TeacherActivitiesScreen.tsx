@@ -115,9 +115,9 @@ export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = (
       >
         {filteredActivities.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Feather name="folder" size={40} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>No matching activities</Text>
-            <Text style={styles.emptySubtitle}>
+            <Feather name="folder" size={40} color={colors.textMuted} />
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No matching activities</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
               Try adjusting your search query or create a new PE activity above.
             </Text>
           </View>
@@ -127,36 +127,49 @@ export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = (
               <View style={styles.cardTop}>
                 <View style={styles.titleInfo}>
                   <View style={styles.titleBadgeRow}>
-                    <Text style={styles.activityTitle}>{activity.title}</Text>
+                    <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>
                     <Badge status={activity.status} />
                   </View>
-                  <Text style={styles.sectionSubtitle}>{activity.section}</Text>
+                  <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>{activity.section}</Text>
                 </View>
                 <View style={styles.targetInfo}>
-                  <Text style={styles.targetLabel}>{activity.targetDescription}</Text>
-                  <Text style={styles.deadlineLabel}>Due {activity.dueDate}</Text>
+                  <Text style={[styles.targetLabel, { color: colors.textPrimary }]}>{activity.targetDescription}</Text>
+                  <Text style={[styles.deadlineLabel, { color: colors.textMuted }]}>Due {activity.dueDate}</Text>
                 </View>
               </View>
 
-              <View style={styles.counterRow}>
-                <Text style={styles.submittedCounter}>
+              <View style={[styles.counterRow, { borderTopColor: colors.border }]}>
+                <Text style={[styles.submittedCounter, { color: colors.textSecondary }]}>
                   {activity.submittedCount || 0}/{activity.totalStudents || 30} submitted
                 </Text>
                 <View style={styles.buttonGroup}>
                   <TouchableOpacity
-                    style={styles.actionBtnOutline}
+                    style={[
+                      styles.actionBtnOutline,
+                      {
+                        borderColor: colors.border,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}
                     onPress={() => handleManageActivity(activity)}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.actionBtnText}>Manage</Text>
+                    <Text style={[styles.actionBtnText, { color: colors.textPrimary }]}>Manage</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    style={[styles.actionBtnOutline, { marginLeft: SPACING.sm }]}
+                    style={[
+                      styles.actionBtnOutline,
+                      {
+                        marginLeft: SPACING.sm,
+                        borderColor: colors.border,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}
                     onPress={() => onSelectActivity(activity)}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.actionBtnText}>View Details</Text>
+                    <Text style={[styles.actionBtnText, { color: colors.textPrimary }]}>View Details</Text>
                   </TouchableOpacity>
                 </View>
               </View>
