@@ -220,6 +220,22 @@ export const AppNavigator: React.FC = () => {
 
     const unsubscribe = AuthService.onAuthStateChange((profile) => {
       if (!mounted) return;
+      if (profile && profile.role !== 'admin' && profile.approvalStatus === 'pending') {
+        Alert.alert(
+          'Account Pending Approval',
+          'Your campus account is awaiting administrator approval. Please wait for verification before logging in.'
+        );
+        setAuthenticatedProfile(null);
+        return;
+      }
+      if (profile && profile.approvalStatus === 'rejected') {
+        Alert.alert(
+          'Account Notice',
+          'Your registration request was not approved. Please contact the PE Department administrator.'
+        );
+        setAuthenticatedProfile(null);
+        return;
+      }
       setAuthenticatedProfile(profile);
       if (!profile) {
         setStudentActivities([]);
@@ -377,12 +393,34 @@ export const AppNavigator: React.FC = () => {
     password: string;
     expectedRole?: UserRole;
   }) => {
-    const profile = await AuthService.signInWithPassword(
-      params.email,
-      params.password,
-      params.expectedRole
-    );
-    handleAuthenticated(profile);
+    try {
+      const profile = await AuthService.signInWithPassword(
+        params.email,
+        params.password,
+        params.expectedRole
+      );
+      handleAuthenticated(profile);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to sign in.';
+      if (
+        message.includes('Account Pending Approval') ||
+        message.includes('pending administrator approval')
+      ) {
+        Alert.alert(
+          'Account Pending Approval',
+          'Your campus account is awaiting administrator approval. Please wait for confirmation.'
+        );
+      } else if (
+        message.includes('Account Notice') ||
+        message.includes('not approved')
+      ) {
+        Alert.alert(
+          'Account Notice',
+          'Your registration request was not approved. Please contact the PE Department administrator.'
+        );
+      }
+      throw err;
+    }
   };
 
   const handleRegisterSubmit = async (params: {

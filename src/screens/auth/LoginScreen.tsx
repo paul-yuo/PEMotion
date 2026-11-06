@@ -119,25 +119,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               },
             ]}
           >
-            {/* Unified Institutional Portal Banner */}
-            <View
-              style={[
-                styles.unifiedNotice,
-                {
-                  backgroundColor: colors.primarySoft,
-                  borderColor: colors.primaryBorder,
-                },
-              ]}
-            >
-              <Feather name="shield" size={16} color={colors.primary} style={{ marginRight: 8, marginTop: 2 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.unifiedNoticeTitle, { color: colors.primaryDark }]}>Unified Campus Sign In</Text>
-                <Text style={[styles.unifiedNoticeBody, { color: colors.textSecondary }]}>
-                  Students, Instructors, and Administrators are automatically directed to their authorized portal.
-                </Text>
-              </View>
-            </View>
-
             {/* Authentication Error Banner */}
             {authError ? (
               <View style={styles.errorBanner}>
@@ -294,27 +275,6 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderLight,
     ...SHADOWS.modal,
     marginBottom: SPACING.md,
-  },
-  unifiedNotice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: GREEN_PALETTE[50],
-    borderWidth: 1,
-    borderColor: GREEN_PALETTE[200],
-    borderRadius: RADIUS.md,
-    padding: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  unifiedNoticeTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primary,
-    marginBottom: 2,
-  },
-  unifiedNoticeBody: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    lineHeight: 15,
   },
   errorBanner: {
     flexDirection: 'row',

@@ -1061,15 +1061,15 @@ console.log(
   const approvedAdmin = mapRowToProfileRecord(approvedAdminRow);
   assertEqual(approvedAdmin.approvalStatus, 'approved', 'Admin profile retains approved approval_status');
 
-  // 18.4 Unspecified approval_status defaults safely to 'pending' for non-admin accounts
-  const unapprovedRow = {
-    id: 'user-uuid-unapproved',
-    email: 'new@cvsu.edu.ph',
-    full_name: 'New Registered User',
+  // 18.4 Unspecified/legacy approval_status defaults safely to 'approved' for backward compatibility
+  const legacyRow = {
+    id: 'user-uuid-legacy',
+    email: 'legacy@cvsu.edu.ph',
+    full_name: 'Legacy Registered User',
     role: 'student',
   };
-  const unapprovedProfile = mapRowToProfileRecord(unapprovedRow);
-  assertEqual(unapprovedProfile.approvalStatus, 'pending', 'Rows without explicit approval default safely to pending');
+  const legacyProfile = mapRowToProfileRecord(legacyRow);
+  assertEqual(legacyProfile.approvalStatus, 'approved', 'Legacy rows without explicit approval status default safely to approved');
 
   console.log('✓ Test 18 passed: Account approval statuses and backward compatibility verified');
 }

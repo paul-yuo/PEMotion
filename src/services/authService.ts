@@ -153,7 +153,16 @@ export const AuthService = {
       return null;
     }
 
-    return this.fetchOrCreateUserProfile(session.user);
+    const profile = await this.fetchOrCreateUserProfile(session.user);
+    if (profile.role !== 'admin' && profile.approvalStatus === 'pending') {
+      await supabase.auth.signOut();
+      return null;
+    }
+    if (profile.approvalStatus === 'rejected') {
+      await supabase.auth.signOut();
+      return null;
+    }
+    return profile;
   },
 
   /**
@@ -499,6 +508,17 @@ export const AuthService = {
       ) {
         try {
           const profile = await this.fetchOrCreateUserProfile(session.user);
+          // Guard against unapproved accounts: do NOT pass to authenticated callback
+          if (profile.role !== 'admin' && profile.approvalStatus === 'pending') {
+            await supabase.auth.signOut();
+            callback(null);
+            return;
+          }
+          if (profile.approvalStatus === 'rejected') {
+            await supabase.auth.signOut();
+            callback(null);
+            return;
+          }
           callback(profile);
         } catch {
           // Ignore transient profile fetch error during token refresh

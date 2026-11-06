@@ -291,15 +291,15 @@ export function mapRowToProfileRecord(
   const fullName = String(row.full_name || 'PEMotion User');
   const initials = String(row.initials || computeInitials(fullName));
 
-  const rawApproval = String(row.approval_status || '').toLowerCase();
+  const rawApproval = String(row.approval_status || '').toLowerCase().trim();
   const approvalStatus: ApprovalStatus =
     rawApproval === 'approved'
       ? 'approved'
       : rawApproval === 'rejected'
       ? 'rejected'
-      : safeRole === 'admin'
-      ? 'approved'
-      : 'pending';
+      : rawApproval === 'pending'
+      ? (safeRole === 'admin' ? 'approved' : 'pending')
+      : 'approved'; // Default legacy rows without explicit 'pending' status to 'approved'
 
   return {
     id: String(row.id),
