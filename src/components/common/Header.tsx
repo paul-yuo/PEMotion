@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { RADIUS, SPACING } from '../../constants/theme';
+import { SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { UserAvatar } from './UserAvatar';
 
@@ -10,6 +10,7 @@ interface HeaderProps {
   subtitle: string;
   title: string;
   avatarUrl?: string | null;
+  notificationCount?: number;
   onPressNotification?: () => void;
   onPressAvatar?: () => void;
 }
@@ -19,6 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   subtitle,
   title,
   avatarUrl,
+  notificationCount,
   onPressNotification,
   onPressAvatar,
 }) => {
@@ -55,6 +57,21 @@ export const Header: React.FC<HeaderProps> = ({
         activeOpacity={0.7}
       >
         <Feather name="bell" size={20} color={colors.textPrimary} />
+        {typeof notificationCount === 'number' && notificationCount > 0 ? (
+          <View
+            style={[
+              styles.badgeContainer,
+              {
+                backgroundColor: colors.error || '#EF4444',
+                borderColor: colors.background,
+              },
+            ]}
+          >
+            <Text style={styles.badgeText}>
+              {notificationCount > 9 ? '9+' : notificationCount}
+            </Text>
+          </View>
+        ) : null}
       </TouchableOpacity>
     </View>
   );
@@ -72,19 +89,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
-  },
-  avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: SPACING.md,
-  },
-  avatarText: {
-    fontSize: 15,
-    fontWeight: '700',
   },
   titleGroup: {
     flex: 1,
@@ -104,5 +108,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+  },
+  badgeContainer: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+  },
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
   },
 });

@@ -27,6 +27,7 @@ interface TeacherDashboardScreenProps {
   onReviewSubmission: (submission: Submission) => void;
   onNavigateTab: (tabKey: string) => void;
   onOpenNotifications: () => void;
+  notificationCount?: number;
 }
 
 export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
@@ -36,6 +37,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
   loading = false,
   errorMessage = null,
   isOfflineCached = false,
+  notificationCount,
   onRefresh,
   onCreateActivityPress,
   onReviewSubmission,
@@ -55,6 +57,11 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
         avatarUrl={profile.avatarUrl}
         subtitle={`Teacher • ${profile.department}`}
         title={`Hi, ${profile.name}!`}
+        notificationCount={
+          notificationCount !== undefined
+            ? notificationCount
+            : pendingSubmissions.length
+        }
         onPressNotification={onOpenNotifications}
         onPressAvatar={() => onNavigateTab('profile')}
       />

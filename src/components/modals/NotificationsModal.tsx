@@ -1,0 +1,804 @@
+import React from 'react';
+import {
+  Modal,
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+} from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
+import { Activity, Submission, UserRole } from '../../types';
+
+interface NotificationsModalProps {
+  visible: boolean;
+  role: UserRole;
+  pendingActivities?: Activity[];
+  gradedSubmissions?: Submission[];
+  pendingReviews?: Submission[];
+  onClose: () => void;
+  onSelectActivity: (activity: Activity) => void;
+  onNavigateTab: (tabKey: string) => void;
+}
+
+export const NotificationsModal: React.FC<NotificationsModalProps> = ({
+  visible,
+  role,
+  pendingActivities = [],
+  gradedSubmissions = [],
+  pendingReviews = [],
+  onClose,
+  onSelectActivity,
+  onNavigateTab,
+}) => {
+  const { colors, isDark } = useTheme();
+
+  const isStudent = role === 'student';
+  const isTeacher = role === 'teacher';
+
+  const totalStudentNotifications =
+    pendingActivities.length + gradedSubmissions.length;
+  const totalTeacherNotifications = pendingReviews.length;
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
+      <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
+        <View style={[styles.modalContainer, { backgroundColor: colors.surface }]}>
+          {/* Header */}
+          <View
+            style={[
+              styles.header,
+              { borderBottomColor: colors.borderLight },
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <View style={styles.titleRow}>
+                <Feather
+                  name="bell"
+                  size={18}
+                  color={colors.primary}
+                  style={{ marginRight: 8 }}
+                />
+                <Text style={[styles.title, { color: colors.textPrimary }]}>
+                  Notifications
+                </Text>
+                {(isStudent && totalStudentNotifications > 0) ||
+                (isTeacher && totalTeacherNotifications > 0) ? (
+                  <View
+                    style={[
+                      styles.counterBadge,
+                      { backgroundColor: colors.primarySoft },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.counterBadgeText,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      {isStudent
+                        ? totalStudentNotifications
+                        : totalTeacherNotifications}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+                {isStudent
+                  ? 'Your active assignments and grade announcements'
+                  : isTeacher
+                  ? 'Submissions and activities requiring instructor attention'
+                  : 'Institutional updates and administrative alerts'}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              onPress={onClose}
+              style={[
+                styles.closeBtn,
+                { backgroundColor: colors.surfaceSubtle },
+              ]}
+              activeOpacity={0.7}
+            >
+              <Feather name="x" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
+          {/* Scrollable Content */}
+          <ScrollView
+            style={styles.body}
+            contentContainerStyle={styles.bodyContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {/* STUDENT VIEW */}
+            {isStudent ? (
+              <>
+                {/* Section 1: Pending Activities */}
+                {pendingActivities.length > 0 ? (
+                  <View style={styles.sectionContainer}>
+                    <View style={styles.sectionHeader}>
+                      <Feather
+                        name="clock"
+                        size={15}
+                        color={colors.primary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.sectionTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        Pending Activities to Complete ({pendingActivities.length})
+                      </Text>
+                    </View>
+
+                    {pendingActivities.map((act) => (
+                      <View
+                        key={act.id}
+                        style={[
+                          styles.card,
+                          {
+                            backgroundColor: colors.surfaceSubtle,
+                            borderColor: colors.borderLight,
+                          },
+                        ]}
+                      >
+                        <View style={styles.cardHeader}>
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.cardTitle,
+                                { color: colors.textPrimary },
+                              ]}
+                            >
+                              {act.title}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.cardSection,
+                                { color: colors.textSecondary },
+                              ]}
+                            >
+                              {act.section}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.targetBadge,
+                              {
+                                backgroundColor: colors.primarySoft,
+                                borderColor: colors.primaryBorder,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.targetBadgeText,
+                                { color: colors.primary },
+                              ]}
+                            >
+                              {act.targetCount
+                                ? `${act.targetCount} ${
+                                    act.title === 'Plank' ? 'sec' : 'reps'
+                                  }`
+                                : act.targetDescription}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={styles.cardFooter}>
+                          <View style={styles.dueRow}>
+                            <Feather
+                              name="calendar"
+                              size={13}
+                              color={colors.textSecondary}
+                              style={{ marginRight: 4 }}
+                            />
+                            <Text
+                              style={[
+                                styles.dueText,
+                                { color: colors.textSecondary },
+                              ]}
+                            >
+                              Due: {act.dueDate}
+                            </Text>
+                          </View>
+
+                          <TouchableOpacity
+                            style={[
+                              styles.actionBtn,
+                              { backgroundColor: colors.primary },
+                            ]}
+                            onPress={() => onSelectActivity(act)}
+                            activeOpacity={0.8}
+                          >
+                            <Feather
+                              name="play"
+                              size={12}
+                              color="#FFFFFF"
+                              style={{ marginRight: 4 }}
+                            />
+                            <Text style={styles.actionBtnText}>
+                              Start Assessment
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                {/* Section 2: Recent Verified Grades */}
+                {gradedSubmissions.length > 0 ? (
+                  <View style={styles.sectionContainer}>
+                    <View style={styles.sectionHeader}>
+                      <Feather
+                        name="check-circle"
+                        size={15}
+                        color={colors.primary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.sectionTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        Recent Verified Grades ({gradedSubmissions.length})
+                      </Text>
+                    </View>
+
+                    {gradedSubmissions.map((sub) => (
+                      <View
+                        key={sub.id}
+                        style={[
+                          styles.card,
+                          {
+                            backgroundColor: colors.surfaceSubtle,
+                            borderColor: colors.borderLight,
+                          },
+                        ]}
+                      >
+                        <View style={styles.cardHeader}>
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.cardTitle,
+                                { color: colors.textPrimary },
+                              ]}
+                            >
+                              {sub.exercise}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.cardSection,
+                                { color: colors.textSecondary },
+                              ]}
+                            >
+                              Submitted: {sub.submittedDate}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.gradeBadge,
+                              {
+                                backgroundColor: isDark
+                                  ? 'rgba(16, 185, 129, 0.15)'
+                                  : '#ECFDF5',
+                                borderColor: isDark
+                                  ? 'rgba(16, 185, 129, 0.4)'
+                                  : '#A7F3D0',
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.gradeBadgeText,
+                                {
+                                  color: isDark ? '#34D399' : '#065F46',
+                                },
+                              ]}
+                            >
+                              {sub.finalGrade ?? sub.preliminaryScore}/100
+                            </Text>
+                          </View>
+                        </View>
+
+                        {sub.teacherFeedback ? (
+                          <View
+                            style={[
+                              styles.feedbackBox,
+                              {
+                                backgroundColor: colors.surface,
+                                borderColor: colors.borderLight,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.feedbackLabel,
+                                { color: colors.textMuted },
+                              ]}
+                            >
+                              Instructor Feedback:
+                            </Text>
+                            <Text
+                              style={[
+                                styles.feedbackText,
+                                { color: colors.textPrimary },
+                              ]}
+                              numberOfLines={2}
+                            >
+                              "{sub.teacherFeedback}"
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        <View style={styles.cardFooter}>
+                          <Text
+                            style={[
+                              styles.dueText,
+                              { color: colors.textSecondary },
+                            ]}
+                          >
+                            Completed: {sub.completedRepsOrDuration}
+                          </Text>
+
+                          <TouchableOpacity
+                            style={[
+                              styles.outlineBtn,
+                              {
+                                borderColor: colors.primaryBorder,
+                                backgroundColor: colors.primarySoft,
+                              },
+                            ]}
+                            onPress={() => onNavigateTab('results')}
+                            activeOpacity={0.8}
+                          >
+                            <Feather
+                              name="bar-chart-2"
+                              size={12}
+                              color={colors.primary}
+                              style={{ marginRight: 4 }}
+                            />
+                            <Text
+                              style={[
+                                styles.outlineBtnText,
+                                { color: colors.primary },
+                              ]}
+                            >
+                              View in Results
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                {/* Empty State */}
+                {pendingActivities.length === 0 &&
+                gradedSubmissions.length === 0 ? (
+                  <View style={styles.emptyContainer}>
+                    <View
+                      style={[
+                        styles.emptyIconWrap,
+                        {
+                          backgroundColor: colors.primarySoft,
+                          borderColor: colors.primaryBorder,
+                        },
+                      ]}
+                    >
+                      <Feather
+                        name="check-circle"
+                        size={36}
+                        color={colors.primary}
+                      />
+                    </View>
+                    <Text
+                      style={[
+                        styles.emptyTitle,
+                        { color: colors.textPrimary },
+                      ]}
+                    >
+                      All caught up!
+                    </Text>
+                    <Text
+                      style={[
+                        styles.emptySubtitle,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      You have completed all assigned PE activities. Check back later for new course assignments.
+                    </Text>
+                  </View>
+                ) : null}
+              </>
+            ) : isTeacher ? (
+              /* TEACHER VIEW */
+              <>
+                {pendingReviews.length > 0 ? (
+                  <View style={styles.sectionContainer}>
+                    <View style={styles.sectionHeader}>
+                      <Feather
+                        name="check-square"
+                        size={15}
+                        color={colors.primary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.sectionTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        Submissions Awaiting Grading ({pendingReviews.length})
+                      </Text>
+                    </View>
+
+                    {pendingReviews.map((sub) => (
+                      <View
+                        key={sub.id}
+                        style={[
+                          styles.card,
+                          {
+                            backgroundColor: colors.surfaceSubtle,
+                            borderColor: colors.borderLight,
+                          },
+                        ]}
+                      >
+                        <View style={styles.cardHeader}>
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.cardTitle,
+                                { color: colors.textPrimary },
+                              ]}
+                            >
+                              {sub.studentName}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.cardSection,
+                                { color: colors.textSecondary },
+                              ]}
+                            >
+                              {sub.section} • {sub.exercise}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.gradeBadge,
+                              {
+                                backgroundColor: isDark
+                                  ? 'rgba(217, 119, 6, 0.15)'
+                                  : '#FFFBEB',
+                                borderColor: isDark
+                                  ? 'rgba(217, 119, 6, 0.4)'
+                                  : '#FCD34D',
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.gradeBadgeText,
+                                {
+                                  color: isDark ? '#FBBF24' : '#B45309',
+                                },
+                              ]}
+                            >
+                              Prelim: {sub.preliminaryScore}/100
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={styles.cardFooter}>
+                          <Text
+                            style={[
+                              styles.dueText,
+                              { color: colors.textSecondary },
+                            ]}
+                          >
+                            Logged: {sub.completedRepsOrDuration}
+                          </Text>
+
+                          <TouchableOpacity
+                            style={[
+                              styles.actionBtn,
+                              { backgroundColor: colors.primary },
+                            ]}
+                            onPress={() => onNavigateTab('submissions')}
+                            activeOpacity={0.8}
+                          >
+                            <Feather
+                              name="check"
+                              size={12}
+                              color="#FFFFFF"
+                              style={{ marginRight: 4 }}
+                            />
+                            <Text style={styles.actionBtnText}>
+                              Review Submission
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <View style={styles.emptyContainer}>
+                    <View
+                      style={[
+                        styles.emptyIconWrap,
+                        {
+                          backgroundColor: colors.primarySoft,
+                          borderColor: colors.primaryBorder,
+                        },
+                      ]}
+                    >
+                      <Feather
+                        name="check-circle"
+                        size={36}
+                        color={colors.primary}
+                      />
+                    </View>
+                    <Text
+                      style={[
+                        styles.emptyTitle,
+                        { color: colors.textPrimary },
+                      ]}
+                    >
+                      All caught up!
+                    </Text>
+                    <Text
+                      style={[
+                        styles.emptySubtitle,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      No student submissions are currently awaiting your review.
+                    </Text>
+                  </View>
+                )}
+              </>
+            ) : (
+              /* ADMIN VIEW */
+              <View style={styles.emptyContainer}>
+                <View
+                  style={[
+                    styles.emptyIconWrap,
+                    {
+                      backgroundColor: colors.primarySoft,
+                      borderColor: colors.primaryBorder,
+                    },
+                  ]}
+                >
+                  <Feather
+                    name="shield"
+                    size={36}
+                    color={colors.primary}
+                  />
+                </View>
+                <Text
+                  style={[
+                    styles.emptyTitle,
+                    { color: colors.textPrimary },
+                  ]}
+                >
+                  Administrator Notifications
+                </Text>
+                <Text
+                  style={[
+                    styles.emptySubtitle,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  All institutional systems and student approval workflows are running normally.
+                </Text>
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  modalContainer: {
+    maxHeight: '85%',
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
+    paddingTop: SPACING.md,
+    ...SHADOWS.modal,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: SPACING.md,
+    borderBottomWidth: 1,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  title: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  subtitle: {
+    fontSize: 12,
+  },
+  counterBadge: {
+    marginLeft: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    borderRadius: RADIUS.full,
+  },
+  counterBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: SPACING.sm,
+  },
+  body: {
+    paddingHorizontal: SPACING.lg,
+  },
+  bodyContent: {
+    paddingVertical: SPACING.md,
+    paddingBottom: SPACING.xxl,
+  },
+  sectionContainer: {
+    marginBottom: SPACING.lg,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: SPACING.sm,
+  },
+  sectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  card: {
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    marginBottom: SPACING.sm,
+    borderWidth: 1,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: SPACING.xs,
+  },
+  cardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  cardSection: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  targetBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  targetBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  gradeBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  gradeBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  feedbackBox: {
+    padding: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    marginVertical: SPACING.xs,
+  },
+  feedbackLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginBottom: 2,
+    textTransform: 'uppercase',
+  },
+  feedbackText: {
+    fontSize: 12,
+    fontStyle: 'italic',
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: SPACING.xs,
+  },
+  dueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  dueText: {
+    fontSize: 12,
+  },
+  actionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+  },
+  actionBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  outlineBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  outlineBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: SPACING.xxl,
+    paddingHorizontal: SPACING.lg,
+  },
+  emptyIconWrap: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: SPACING.md,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    marginBottom: SPACING.xs,
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+});

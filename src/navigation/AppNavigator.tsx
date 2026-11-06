@@ -51,6 +51,7 @@ import { ActivityDetailModal } from '../components/modals/ActivityDetailModal';
 import { CreateActivityModal } from '../components/modals/CreateActivityModal';
 import { ReviewSubmissionModal } from '../components/modals/ReviewSubmissionModal';
 import { CameraAssessmentPreviewModal } from '../components/modals/CameraAssessmentPreviewModal';
+import { NotificationsModal } from '../components/modals/NotificationsModal';
 
 type AuthScreenType = 'login' | 'register' | 'forgot_password' | 'reset_password';
 
@@ -118,6 +119,7 @@ export const AppNavigator: React.FC = () => {
   const [assessmentActivity, setAssessmentActivity] = useState<Activity | null>(
     null
   );
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
   // Track processed deep link URLs & codes to prevent duplicate callback executions
   const processedDeepLinksRef = useRef<Set<string>>(new Set());
@@ -551,27 +553,7 @@ export const AppNavigator: React.FC = () => {
   };
 
   const handleOpenNotifications = () => {
-    if (!authenticatedProfile) return;
-    if (authenticatedProfile.role === 'student') {
-      const pendingActs = studentActivities.filter(
-        (a) => a.status === 'Pending'
-      ).length;
-      const gradedSubs = submissions.filter(
-        (s) => s.status === 'Graded'
-      ).length;
-      Alert.alert(
-        'Student Notifications',
-        `• Pending activities: ${pendingActs}\n• Verified grades received: ${gradedSubs}\n• Pending offline sync items: ${pendingSyncCount}`
-      );
-    } else {
-      const pendingReviews = submissions.filter(
-        (s) => s.status === 'Pending Review'
-      ).length;
-      Alert.alert(
-        'Instructor Notifications',
-        `• Active activities: ${teacherActivities.length}\n• Student submissions awaiting review: ${pendingReviews}`
-      );
-    }
+    setIsNotificationsOpen(true);
   };
 
   // Teacher Activity Management Handlers
@@ -905,6 +887,24 @@ export const AppNavigator: React.FC = () => {
     }
   };
 
+  // Notification Counts & Categorized Subsets
+  const studentPendingActivities = studentActivities.filter(
+    (a) => !a.isCompletedByStudent && a.status !== 'Closed'
+  );
+
+  const studentGradedSubmissions = submissions.filter(
+    (s) => s.status === 'Graded'
+  );
+
+  const studentNotificationCount =
+    studentPendingActivities.length + studentGradedSubmissions.length;
+
+  const teacherPendingReviews = submissions.filter(
+    (s) => s.status === 'Pending Review'
+  );
+
+  const teacherNotificationCount = teacherPendingReviews.length;
+
   // Render Authenticated Student Screens
   const renderStudentScreen = () => {
     switch (studentTab) {
@@ -944,6 +944,7 @@ export const AppNavigator: React.FC = () => {
             errorMessage={syncError}
             isOfflineCached={isOfflineCached}
             pendingSyncCount={pendingSyncCount}
+            notificationCount={studentNotificationCount}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
             onSelectActivity={(act) => setSelectedActivity(act)}
             onNavigateTab={setStudentTab}
@@ -993,6 +994,7 @@ export const AppNavigator: React.FC = () => {
             loading={isSyncing}
             errorMessage={syncError}
             isOfflineCached={isOfflineCached}
+            notificationCount={teacherNotificationCount}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
             onCreateActivityPress={() => setIsCreateActivityOpen(true)}
             onReviewSubmission={(sub) => setSelectedSubmission(sub)}
@@ -1143,6 +1145,25 @@ export const AppNavigator: React.FC = () => {
         activity={assessmentActivity}
         onClose={() => setAssessmentActivity(null)}
         onCompleteAssessment={handleCompleteAssessment}
+      />
+
+      <NotificationsModal
+        visible={isNotificationsOpen}
+        role={activeRole}
+        pendingActivities={studentPendingActivities}
+        gradedSubmissions={studentGradedSubmissions}
+        pendingReviews={teacherPendingReviews}
+        onClose={() => setIsNotificationsOpen(false)}
+        onSelectActivity={(act) => {
+          setIsNotificationsOpen(false);
+          setSelectedActivity(act);
+        }}
+        onNavigateTab={(tab) => {
+          setIsNotificationsOpen(false);
+          if (activeRole === 'student') setStudentTab(tab);
+          else if (activeRole === 'teacher') setTeacherTab(tab);
+          else if (activeRole === 'admin') setAdminTab(tab as any);
+        }}
       />
     </SafeAreaView>
   );

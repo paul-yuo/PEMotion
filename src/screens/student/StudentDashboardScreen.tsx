@@ -22,6 +22,7 @@ interface StudentDashboardScreenProps {
   errorMessage?: string | null;
   isOfflineCached?: boolean;
   pendingSyncCount?: number;
+  notificationCount?: number;
   onRefresh?: () => void;
   onSelectActivity: (activity: Activity) => void;
   onNavigateTab: (tabKey: string) => void;
@@ -35,6 +36,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
   errorMessage = null,
   isOfflineCached = false,
   pendingSyncCount = 0,
+  notificationCount,
   onRefresh,
   onSelectActivity,
   onNavigateTab,
@@ -57,6 +59,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
         avatarUrl={profile.avatarUrl}
         subtitle={`Student • ${profile.section.split(' - ')[0]}`}
         title={`Hi, ${profile.name.split(' ')[0]}!`}
+        notificationCount={notificationCount !== undefined ? notificationCount : pendingCount}
         onPressNotification={onOpenNotifications}
         onPressAvatar={() => onNavigateTab('profile')}
       />
