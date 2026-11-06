@@ -24,6 +24,8 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
 
     let poseLandmarker = null;
     let isBusy = false;
+    let lastVideoTimestamp = -1;
+    let activeDelegate = "GPU";
     const canvas = document.getElementById("frameCanvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
@@ -49,29 +51,33 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
               modelAssetPath: POSE_MODEL_URL,
               delegate: "GPU"
             },
-            runningMode: "IMAGE",
+            runningMode: "VIDEO",
             numPoses: 1,
             minPoseDetectionConfidence: 0.5,
             minPosePresenceConfidence: 0.5,
             minTrackingConfidence: 0.5
           });
+          activeDelegate = "GPU";
         } catch (gpuError) {
+          console.warn("MediaPipe GPU delegate unavailable, falling back to CPU", gpuError);
           poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
             baseOptions: {
               modelAssetPath: POSE_MODEL_URL,
               delegate: "CPU"
             },
-            runningMode: "IMAGE",
+            runningMode: "VIDEO",
             numPoses: 1,
             minPoseDetectionConfidence: 0.5,
             minPosePresenceConfidence: 0.5,
             minTrackingConfidence: 0.5
           });
+          activeDelegate = "CPU";
         }
 
         sendToRN({
           type: "MODEL_READY",
-          model: "pose_landmarker_lite (33 body landmarks)"
+          model: "pose_landmarker_lite (33 body landmarks)",
+          delegate: activeDelegate
         });
       } catch (err) {
         sendToRN({
@@ -87,21 +93,42 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
 
     window.processBase64Frame = function(base64Data, timestampMs, frameId) {
       if (!poseLandmarker || isBusy) {
-        sendToRN({ type: "FRAME_SKIPPED", timestampMs, frameId: frameId || 0 });
+        sendToRN({
+          type: "FRAME_SKIPPED",
+          timestampMs: timestampMs || Date.now(),
+          frameId: frameId || 0,
+          reason: !poseLandmarker ? "model_not_ready" : "worker_busy"
+        });
         return;
       }
       isBusy = true;
+      const tDecodeStart = performance.now();
       const img = new Image();
       img.onload = function() {
+        const tDecodeEnd = performance.now();
+        const decodeDurationMs = Math.round(tDecodeEnd - tDecodeStart);
         try {
           const targetWidth = 256;
           const scale = targetWidth / (img.width || 256);
           const targetHeight = Math.max(1, Math.round((img.height || 256) * scale));
-          canvas.width = targetWidth;
-          canvas.height = targetHeight;
+          if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+            canvas.width = targetWidth;
+            canvas.height = targetHeight;
+          }
           ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
-          const result = poseLandmarker.detect(canvas);
+          // Guarantee strictly monotonically increasing timestamp required by detectForVideo()
+          let videoTimestamp = Number(timestampMs);
+          if (!Number.isFinite(videoTimestamp) || videoTimestamp <= lastVideoTimestamp) {
+            videoTimestamp = lastVideoTimestamp + 1;
+          }
+          lastVideoTimestamp = videoTimestamp;
+
+          const tInferStart = performance.now();
+          const result = poseLandmarker.detectForVideo(canvas, videoTimestamp);
+          const tInferEnd = performance.now();
+          const inferDurationMs = Math.round(tInferEnd - tInferStart);
+
           const poseLandmarks =
             result && result.landmarks && result.landmarks.length > 0
               ? result.landmarks[0].map((lm) => ({
@@ -116,6 +143,9 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
             type: "POSE_RESULT",
             timestampMs: timestampMs || Date.now(),
             frameId: frameId || 0,
+            inferDurationMs,
+            decodeDurationMs,
+            delegate: activeDelegate,
             landmarks: poseLandmarks
           });
         } catch (detectErr) {
@@ -145,6 +175,8 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
           poseLandmarker.close();
         }
         poseLandmarker = null;
+        lastVideoTimestamp = -1;
+        isBusy = false;
       } catch (e) {}
     };
 

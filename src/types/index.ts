@@ -29,6 +29,8 @@ export interface ExerciseSessionMetrics {
   avgVisibility: number; // 0 to 100%
   formAccuracyPercent: number; // 0 to 100%
   primaryMetricSummary: string;
+  leftLungeReps?: number;
+  rightLungeReps?: number;
 }
 
 export interface Activity {

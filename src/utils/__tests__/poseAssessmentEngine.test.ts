@@ -1,16 +1,25 @@
 /**
- * PEMotion Phase 2 — Unit & Integration Tests for the Exercise Pose Assessment Engine
+ * PEMotion Phase 2 & Phase 3 — Unit & Verification Tests for Pose Assessment Engine
  *
  * Verifies:
  *  1. Standing still produces 0 repetitions across all repetition exercises.
- *  2. Valid Squat cycle (standing -> descending -> bottom -> standing) increments rep count by 1.
- *  3. Incomplete Squat (standing -> shallow bend -> standing) does NOT increment rep count.
- *  4. Valid Push-up cycle (up -> down -> up) increments rep count by 1.
- *  5. Valid Jumping Jack cycle (closed -> open -> closed) increments rep count by 1.
- *  6. Valid Lunges cycle (standing -> split lunge bottom -> standing) increments rep count by 1.
- *  7. Plank hold duration accumulates ONLY while horizontal collinear posture is maintained,
+ *  2. Incomplete Squat (standing -> shallow bend -> standing) does NOT increment rep count;
+ *     full Squat cycle (standing -> descending -> bottom -> standing) increments rep count by 1.
+ *  3. Single-frame glitch bottom rejection: A 1-frame transient drop below bottom threshold
+ *     while standing must NEVER trigger a false repetition count.
+ *  4. Standing push-up rejection: Upright posture with elbow flexion does NOT count a push-up.
+ *  5. Valid horizontal push-up full cycle (horizontal plank -> chest down -> full extension)
+ *     increments rep count to 1.
+ *  6. Valid Jumping Jack cycle (closed -> open -> closed) increments rep count by 1.
+ *  7. Lunge rear-knee lockout rejection: Bending lead knee while keeping rear knee locked out
+ *     (rear knee > 132°) does NOT count a lunge repetition.
+ *  8. Lunge bilateral tracking: Left and right lead lunges are accurately distinguished
+ *     and tracked in metrics while total rep count increments.
+ *  9. Out-of-frame reset: Dropping to bottom and stepping out of frame must reset the cycle,
+ *     so returning to standing does NOT credit a repetition.
+ *  10. Plank hold duration accumulates ONLY while horizontal collinear posture is maintained,
  *     and pauses when upright or when body landmarks lose visibility.
- *  8. Missing/occluded landmarks safely report 'out_of_frame' without false counts.
+ *  11. Missing/occluded landmarks safely report 'out_of_frame' without false counts.
  */
 
 import { ExercisePoseAnalyzer } from '../poseAssessmentEngine.ts';
@@ -62,25 +71,47 @@ function buildLegPose(kneeAngleDeg: number): PoseLandmark[] {
   return lm;
 }
 
-function buildPushUpPose(elbowAngleDeg: number): PoseLandmark[] {
+function buildPushUpPose(elbowAngleDeg: number, isStanding: boolean = false): PoseLandmark[] {
   const lm = createBaseLandmarks(0.95);
-  // Horizontal body line: Shoulder(0.3, 0.4) - Hip(0.5, 0.4) - Knee(0.7, 0.4) => 180 deg
-  lm[11] = { x: 0.3, y: 0.4, z: 0, visibility: 0.95 };
-  lm[12] = { x: 0.3, y: 0.4, z: 0, visibility: 0.95 };
-  lm[23] = { x: 0.5, y: 0.4, z: 0, visibility: 0.95 };
-  lm[24] = { x: 0.5, y: 0.4, z: 0, visibility: 0.95 };
-  lm[25] = { x: 0.7, y: 0.4, z: 0, visibility: 0.95 };
-  lm[26] = { x: 0.7, y: 0.4, z: 0, visibility: 0.95 };
+  if (!isStanding) {
+    // Horizontal body line: Shoulder(0.3, 0.4) - Hip(0.5, 0.4) - Knee(0.7, 0.4) => 180 deg
+    lm[11] = { x: 0.3, y: 0.4, z: 0, visibility: 0.95 };
+    lm[12] = { x: 0.3, y: 0.4, z: 0, visibility: 0.95 };
+    lm[23] = { x: 0.5, y: 0.4, z: 0, visibility: 0.95 };
+    lm[24] = { x: 0.5, y: 0.4, z: 0, visibility: 0.95 };
+    lm[25] = { x: 0.7, y: 0.4, z: 0, visibility: 0.95 };
+    lm[26] = { x: 0.7, y: 0.4, z: 0, visibility: 0.95 };
+    lm[27] = { x: 0.9, y: 0.4, z: 0, visibility: 0.95 };
+    lm[28] = { x: 0.9, y: 0.4, z: 0, visibility: 0.95 };
 
-  // Elbows at (0.3, 0.55) -> vector Elbow->Shoulder is (0, -0.15) (-90 deg)
-  lm[13] = { x: 0.3, y: 0.55, z: 0, visibility: 0.95 };
-  lm[14] = { x: 0.3, y: 0.55, z: 0, visibility: 0.95 };
+    // Elbows at (0.3, 0.55) -> vector Elbow->Shoulder is (0, -0.15) (-90 deg)
+    lm[13] = { x: 0.3, y: 0.55, z: 0, visibility: 0.95 };
+    lm[14] = { x: 0.3, y: 0.55, z: 0, visibility: 0.95 };
 
-  const rad = ((-90 + elbowAngleDeg) * Math.PI) / 180;
-  const dx = 0.15 * Math.cos(rad);
-  const dy = 0.15 * Math.sin(rad);
-  lm[15] = { x: 0.3 + dx, y: 0.55 + dy, z: 0, visibility: 0.95 };
-  lm[16] = { x: 0.3 + dx, y: 0.55 + dy, z: 0, visibility: 0.95 };
+    const rad = ((-90 + elbowAngleDeg) * Math.PI) / 180;
+    const dx = 0.15 * Math.cos(rad);
+    const dy = 0.15 * Math.sin(rad);
+    lm[15] = { x: 0.3 + dx, y: 0.55 + dy, z: 0, visibility: 0.95 };
+    lm[16] = { x: 0.3 + dx, y: 0.55 + dy, z: 0, visibility: 0.95 };
+  } else {
+    // Upright vertical standing posture (dx = 0, dy = 0.65 -> non-horizontal)
+    lm[11] = { x: 0.5, y: 0.2, z: 0, visibility: 0.95 };
+    lm[12] = { x: 0.5, y: 0.2, z: 0, visibility: 0.95 };
+    lm[23] = { x: 0.5, y: 0.5, z: 0, visibility: 0.95 };
+    lm[24] = { x: 0.5, y: 0.5, z: 0, visibility: 0.95 };
+    lm[25] = { x: 0.5, y: 0.7, z: 0, visibility: 0.95 };
+    lm[26] = { x: 0.5, y: 0.7, z: 0, visibility: 0.95 };
+    lm[27] = { x: 0.5, y: 0.85, z: 0, visibility: 0.95 };
+    lm[28] = { x: 0.5, y: 0.85, z: 0, visibility: 0.95 };
+
+    lm[13] = { x: 0.5, y: 0.35, z: 0, visibility: 0.95 };
+    lm[14] = { x: 0.5, y: 0.35, z: 0, visibility: 0.95 };
+    const rad = ((-90 + elbowAngleDeg) * Math.PI) / 180;
+    const dx = 0.15 * Math.cos(rad);
+    const dy = 0.15 * Math.sin(rad);
+    lm[15] = { x: 0.5 + dx, y: 0.35 + dy, z: 0, visibility: 0.95 };
+    lm[16] = { x: 0.5 + dx, y: 0.35 + dy, z: 0, visibility: 0.95 };
+  }
   return lm;
 }
 
@@ -108,7 +139,12 @@ function buildJumpingJackPose(isOpen: boolean): PoseLandmark[] {
   return lm;
 }
 
-function buildLungePose(leadKneeDeg: number, rearKneeDeg: number, splitAnkles: boolean): PoseLandmark[] {
+function buildLungePose(
+  leadKneeDeg: number,
+  rearKneeDeg: number,
+  splitAnkles: boolean,
+  leadSide: 'left' | 'right' = 'left'
+): PoseLandmark[] {
   const lm = createBaseLandmarks(0.95);
   lm[11] = { x: 0.45, y: 0.22, z: 0, visibility: 0.95 };
   lm[12] = { x: 0.55, y: 0.22, z: 0, visibility: 0.95 };
@@ -117,9 +153,12 @@ function buildLungePose(leadKneeDeg: number, rearKneeDeg: number, splitAnkles: b
   lm[25] = { x: 0.45, y: 0.7, z: 0, visibility: 0.95 };
   lm[26] = { x: 0.55, y: 0.7, z: 0, visibility: 0.95 };
 
-  // Knee->Hip is (0, -0.2) (-90 deg). Place Left Ankle at -90 + leadKneeDeg, Right Ankle at -90 - rearKneeDeg (split opposite directions)
-  const radL = ((-90 + leadKneeDeg) * Math.PI) / 180;
-  const radR = ((-90 + (splitAnkles ? -rearKneeDeg : rearKneeDeg)) * Math.PI) / 180;
+  const leftAngle = leadSide === 'left' ? leadKneeDeg : rearKneeDeg;
+  const rightAngle = leadSide === 'right' ? leadKneeDeg : rearKneeDeg;
+
+  // Knee->Hip is (0, -0.2) (-90 deg). Place Left Ankle at -90 + leftAngle, Right Ankle at -90 - rightAngle if split
+  const radL = ((-90 + leftAngle) * Math.PI) / 180;
+  const radR = ((-90 + (splitAnkles ? -rightAngle : rightAngle)) * Math.PI) / 180;
   lm[27] = {
     x: 0.45 + 0.2 * Math.cos(radL),
     y: 0.7 + 0.2 * Math.sin(radL),
@@ -162,7 +201,7 @@ function buildPlankPose(isHorizontalValid: boolean): PoseLandmark[] {
 }
 
 // Run test suite
-console.log('Running PEMotion Phase 2 Pose Assessment Engine verification tests...');
+console.log('Running PEMotion Pose Assessment Engine Hardening verification tests...');
 
 // 1. Standing still produces 0 reps
 {
@@ -200,19 +239,64 @@ console.log('Running PEMotion Phase 2 Pose Assessment Engine verification tests.
   console.log('✓ Test 2 passed: Incomplete Squat rejected; full Squat cycle counted accurately');
 }
 
-// 3. Push-up full cycle
+// 3. Single-frame glitch bottom rejection (Issue 01)
+{
+  const squatAnalyzer = new ExercisePoseAnalyzer('Squat', 20);
+  let t = 1000;
+  // Stand ready
+  for (let i = 0; i < 5; i++) squatAnalyzer.processFrame(buildLegPose(175), (t += 150));
+
+  // Single-frame glitch to 95° bottom depth (only 1 frame at dt = 150ms)
+  const glitchSnap = squatAnalyzer.processFrame(buildLegPose(95), (t += 150));
+  assertEqual(glitchSnap.repCount, 0, 'Glitch frame must not count repetition');
+  assertOk(glitchSnap.phase !== 'bottom', 'Glitch frame must NEVER confirm bottom phase');
+
+  // Next frame returns immediately to standing (175°)
+  for (let i = 0; i < 5; i++) {
+    const recoverySnap = squatAnalyzer.processFrame(buildLegPose(175), (t += 150));
+    assertEqual(recoverySnap.repCount, 0, 'Single-frame glitch must NEVER produce a false repetition');
+  }
+  console.log('✓ Test 3 passed: Single-frame glitch rejected without false repetition count');
+}
+
+// 4. Standing push-up rejection (Issue 04)
 {
   const pushUpAnalyzer = new ExercisePoseAnalyzer('Push-up', 15);
   let t = 1000;
-  for (let i = 0; i < 5; i++) pushUpAnalyzer.processFrame(buildPushUpPose(170), (t += 150));
-  for (let i = 0; i < 6; i++) pushUpAnalyzer.processFrame(buildPushUpPose(88), (t += 150));
-  let snap = pushUpAnalyzer.processFrame(buildPushUpPose(170), (t += 800));
-  for (let i = 0; i < 5; i++) snap = pushUpAnalyzer.processFrame(buildPushUpPose(170), (t += 150));
-  assertEqual(snap.repCount, 1, 'Valid Push-up cycle must increment repCount to 1');
-  console.log('✓ Test 3 passed: Push-up movement cycle counted accurately');
+  // Stand upright with extended arms (170°)
+  for (let i = 0; i < 5; i++) pushUpAnalyzer.processFrame(buildPushUpPose(170, true), (t += 150));
+  // Bend elbows to 85° while upright
+  for (let i = 0; i < 6; i++) {
+    const snap = pushUpAnalyzer.processFrame(buildPushUpPose(85, true), (t += 150));
+    assertEqual(snap.isPostureValid, false, 'Standing push-up must have isPostureValid = false');
+    assertOk(
+      snap.feedback.includes('horizontally'),
+      'Standing push-up feedback must instruct horizontal posture'
+    );
+  }
+  // Return to extended arms while upright
+  let snap = pushUpAnalyzer.processFrame(buildPushUpPose(170, true), (t += 800));
+  for (let i = 0; i < 5; i++) snap = pushUpAnalyzer.processFrame(buildPushUpPose(170, true), (t += 150));
+  assertEqual(snap.repCount, 0, 'Standing upright while bending elbows must NEVER count as push-up');
+  console.log('✓ Test 4 passed: Standing push-up strictly rejected with corrective feedback');
 }
 
-// 4. Jumping Jack full cycle
+// 5. Valid horizontal push-up full cycle (Issue 04)
+{
+  const pushUpAnalyzer = new ExercisePoseAnalyzer('Push-up', 15);
+  let t = 1000;
+  // Ready plank (horizontal, elbow 170°)
+  for (let i = 0; i < 5; i++) pushUpAnalyzer.processFrame(buildPushUpPose(170, false), (t += 150));
+  // Lower chest (elbow 88° <= 102°)
+  for (let i = 0; i < 6; i++) pushUpAnalyzer.processFrame(buildPushUpPose(88, false), (t += 150));
+  // Press up to full extension (170° >= 152°)
+  let snap = pushUpAnalyzer.processFrame(buildPushUpPose(170, false), (t += 800));
+  for (let i = 0; i < 5; i++) snap = pushUpAnalyzer.processFrame(buildPushUpPose(170, false), (t += 150));
+  assertEqual(snap.repCount, 1, 'Valid horizontal push-up cycle must increment repCount to 1');
+  console.log('✓ Test 5 passed: Valid horizontal push-up movement cycle counted accurately');
+}
+
+// 6. Jumping Jack full cycle
 {
   const jjAnalyzer = new ExercisePoseAnalyzer('Jumping Jack', 30);
   let t = 1000;
@@ -221,22 +305,82 @@ console.log('Running PEMotion Phase 2 Pose Assessment Engine verification tests.
   let snap = jjAnalyzer.processFrame(buildJumpingJackPose(false), (t += 800));
   for (let i = 0; i < 5; i++) snap = jjAnalyzer.processFrame(buildJumpingJackPose(false), (t += 150));
   assertEqual(snap.repCount, 1, 'Valid Jumping Jack cycle must increment repCount to 1');
-  console.log('✓ Test 4 passed: Jumping Jack closed->open->closed cycle counted accurately');
+  console.log('✓ Test 6 passed: Jumping Jack closed->open->closed cycle counted accurately');
 }
 
-// 5. Lunges full cycle
+// 7. Lunge rear-knee lockout rejection (Issue 05)
 {
   const lungeAnalyzer = new ExercisePoseAnalyzer('Lunges', 20);
   let t = 1000;
+  // Standing ready
   for (let i = 0; i < 5; i++) lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
-  for (let i = 0; i < 6; i++) lungeAnalyzer.processFrame(buildLungePose(92, 110, true), (t += 150));
+  // Lead knee bent (92° <= 112°), but rear knee straight/locked out (160° > 132°)
+  let bottomSnap = lungeAnalyzer.processFrame(buildLungePose(92, 160, true), (t += 150));
+  for (let i = 1; i < 6; i++) {
+    bottomSnap = lungeAnalyzer.processFrame(buildLungePose(92, 160, true), (t += 150));
+  }
+  assertOk(
+    bottomSnap.feedback.includes('trailing knee') || bottomSnap.feedback.includes('back knee'),
+    `Feedback must instruct bending trailing knee when rear knee is straight (got "${bottomSnap.feedback}")`
+  );
+  // Return to standing
   let snap = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 800));
   for (let i = 0; i < 5; i++) snap = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
-  assertEqual(snap.repCount, 1, 'Valid Lunge cycle must increment repCount to 1');
-  console.log('✓ Test 5 passed: Lunges movement cycle counted accurately');
+  assertEqual(snap.repCount, 0, 'Lunge with straight rear knee must NEVER count as repetition');
+  console.log('✓ Test 7 passed: Lunge with rear-knee lockout rejected');
 }
 
-// 6. Plank hold duration & posture pause
+// 8. Lunge bilateral tracking (Issue 05)
+{
+  const lungeAnalyzer = new ExercisePoseAnalyzer('Lunges', 20);
+  let t = 1000;
+  // Ready
+  for (let i = 0; i < 5; i++) lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
+
+  // Left lead lunge (lead 92°, rear 110° <= 132°, split)
+  for (let i = 0; i < 6; i++) lungeAnalyzer.processFrame(buildLungePose(92, 110, true, 'left'), (t += 150));
+  // Return to standing
+  let snap1 = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 800));
+  for (let i = 0; i < 5; i++) snap1 = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
+  assertEqual(snap1.repCount, 1, 'First valid left lunge must increment rep count to 1');
+
+  // Right lead lunge (lead 92°, rear 110° <= 132°, split)
+  for (let i = 0; i < 6; i++) lungeAnalyzer.processFrame(buildLungePose(92, 110, true, 'right'), (t += 150));
+  // Return to standing
+  let snap2 = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 800));
+  for (let i = 0; i < 5; i++) snap2 = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
+  assertEqual(snap2.repCount, 2, 'Second valid right lunge must increment rep count to 2');
+
+  const sideCounts = lungeAnalyzer.getLungeSideCounts();
+  assertEqual(sideCounts.left, 1, 'Left lunge count must be 1');
+  assertEqual(sideCounts.right, 1, 'Right lunge count must be 1');
+
+  const summary = lungeAnalyzer.buildSessionSummary();
+  assertEqual(summary.metrics.leftLungeReps, 1, 'metrics.leftLungeReps must be 1');
+  assertEqual(summary.metrics.rightLungeReps, 1, 'metrics.rightLungeReps must be 1');
+  console.log('✓ Test 8 passed: Bilateral lunge tracking distinguishes left and right reps');
+}
+
+// 9. Out-of-frame reset prevents false reps (Issue 01)
+{
+  const squatAnalyzer = new ExercisePoseAnalyzer('Squat', 20);
+  let t = 1000;
+  // Ready
+  for (let i = 0; i < 5; i++) squatAnalyzer.processFrame(buildLegPose(175), (t += 150));
+  // Full squat bottom
+  for (let i = 0; i < 6; i++) squatAnalyzer.processFrame(buildLegPose(95), (t += 150));
+  // Before standing up, user steps out of frame (empty landmarks)
+  const outSnap = squatAnalyzer.processFrame([], (t += 150));
+  assertEqual(outSnap.phase, 'out_of_frame', 'Empty landmarks must trigger out_of_frame');
+
+  // User steps back in directly standing (175°)
+  let returnSnap = squatAnalyzer.processFrame(buildLegPose(175), (t += 800));
+  for (let i = 0; i < 5; i++) returnSnap = squatAnalyzer.processFrame(buildLegPose(175), (t += 150));
+  assertEqual(returnSnap.repCount, 0, 'Stepping out of frame at bottom must reset cycle without counting a rep');
+  console.log('✓ Test 9 passed: Out-of-frame correctly clears cycle and prevents false reps');
+}
+
+// 10. Plank hold duration & posture pause
 {
   const plankAnalyzer = new ExercisePoseAnalyzer('Plank', 30);
   let t = 1000;
@@ -252,17 +396,149 @@ console.log('Running PEMotion Phase 2 Pose Assessment Engine verification tests.
   }
   assertOk(holdSnap.holdSeconds >= 1.9 && holdSnap.holdSeconds <= 2.1, `Expected ~2.0s hold, got ${holdSnap.holdSeconds}s`);
   assertEqual(holdSnap.repCount, 0, 'Plank must never treat hold duration as repetition count');
-  console.log('✓ Test 6 passed: Plank hold duration accumulates only during valid posture and pauses otherwise');
+  console.log('✓ Test 10 passed: Plank hold duration accumulates only during valid posture and pauses otherwise');
 }
 
-// 7. Out-of-frame / missing landmarks handling
+// 11. Out-of-frame / missing landmarks handling
 {
   const analyzer = new ExercisePoseAnalyzer('Squat', 20);
   const snap = analyzer.processFrame([], 2000);
   assertEqual(snap.phase, 'out_of_frame', 'Missing landmarks must enter out_of_frame phase');
   assertEqual(snap.isBodyVisible, false, 'isBodyVisible must be false');
   assertEqual(snap.repCount, 0, 'repCount must remain 0');
-  console.log('✓ Test 7 passed: Missing/occluded pose landmarks handled safely');
+  console.log('✓ Test 11 passed: Missing/occluded pose landmarks handled safely');
 }
 
-console.log('ALL 7 POSE ENGINE TESTS PASSED!');
+// 12. Lunge equal knee angles lead-side hysteresis stability (Fix 05)
+{
+  const lungeAnalyzer = new ExercisePoseAnalyzer('Lunges', 15);
+  let t = 1000;
+  // Ready standing stance
+  for (let i = 0; i < 5; i++) lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
+
+  // Enter descent with left knee slightly more bent (105° vs 108°) -> locks 'left'
+  for (let i = 0; i < 3; i++) {
+    lungeAnalyzer.processFrame(buildLungePose(105, 108, true, 'left'), (t += 150));
+  }
+
+  // Reach bottom with very close knee angles (90.2° vs 89.8° and alternating slightly)
+  // Left = 90.2°, Right = 89.8° (delta = 0.4° < 12°)
+  for (let i = 0; i < 3; i++) {
+    const snap = lungeAnalyzer.processFrame(buildLungePose(90.2, 89.8, true, 'left'), (t += 150));
+    assertOk(
+      snap.feedback.includes('Good left lunge depth'),
+      `Lead leg must remain locked to 'left' under minor knee angle noise (got: "${snap.feedback}")`
+    );
+  }
+  // Noise flips delta slightly: Left = 89.8°, Right = 90.2° (delta = 0.4° < 12°)
+  for (let i = 0; i < 3; i++) {
+    const snap = lungeAnalyzer.processFrame(buildLungePose(89.8, 90.2, true, 'right'), (t += 150));
+    assertOk(
+      snap.feedback.includes('Good left lunge depth'),
+      `Hysteresis must prevent flipping lead leg when delta is < 12° (got: "${snap.feedback}")`
+    );
+  }
+
+  // Stand back up to complete rep
+  let snap = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 800));
+  for (let i = 0; i < 5; i++) snap = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
+  assertEqual(snap.repCount, 1, 'Lunge rep must complete');
+  assertEqual(lungeAnalyzer.getLungeSideCounts().left, 1, 'Lunge counted for left side');
+  assertEqual(lungeAnalyzer.getLungeSideCounts().right, 0, 'Right lunge must remain 0');
+  console.log('✓ Test 12 passed: Lunge equal knee angles lead-side hysteresis remains stable');
+}
+
+// 13. Lunge alternating legs (Left -> Standing -> Right -> Standing)
+{
+  const lungeAnalyzer = new ExercisePoseAnalyzer('Lunges', 15);
+  let t = 1000;
+  // Ready
+  for (let i = 0; i < 5; i++) lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
+
+  // 1. Left lunge descent -> bottom (90°) -> ascend -> standing
+  for (let i = 0; i < 6; i++) lungeAnalyzer.processFrame(buildLungePose(90, 95, true, 'left'), (t += 150));
+  let snapL = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 800));
+  for (let i = 0; i < 5; i++) snapL = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
+  assertEqual(snapL.repCount, 1, 'First (left) lunge counted');
+  assertEqual(lungeAnalyzer.getLungeSideCounts().left, 1, 'Left lunge = 1');
+
+  // 2. Right lunge descent -> bottom (90°) -> ascend -> standing
+  for (let i = 0; i < 6; i++) lungeAnalyzer.processFrame(buildLungePose(90, 95, true, 'right'), (t += 150));
+  let snapR = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 800));
+  for (let i = 0; i < 5; i++) snapR = lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
+  assertEqual(snapR.repCount, 2, 'Total repetitions must equal 2');
+  assertEqual(lungeAnalyzer.getLungeSideCounts().left, 1, 'Left lunges must equal 1');
+  assertEqual(lungeAnalyzer.getLungeSideCounts().right, 1, 'Right lunges must equal 1');
+  console.log('✓ Test 13 passed: Bilateral alternating lunges tracked accurately');
+}
+
+// 14. Push-up head-on orientation rejection with side-profile guidance (Fix 06)
+{
+  const pushUpAnalyzer = new ExercisePoseAnalyzer('Push-up', 15);
+  const headOnPose = createBaseLandmarks(0.95);
+  // Head-on view: shoulders and lower body both centered horizontally in X (dx = 0.04), but vertical in Y (dy = 0.50)
+  headOnPose[11] = { x: 0.48, y: 0.25, z: 0, visibility: 0.95 };
+  headOnPose[12] = { x: 0.52, y: 0.25, z: 0, visibility: 0.95 };
+  headOnPose[23] = { x: 0.49, y: 0.50, z: 0, visibility: 0.95 };
+  headOnPose[24] = { x: 0.51, y: 0.50, z: 0, visibility: 0.95 };
+  headOnPose[25] = { x: 0.49, y: 0.65, z: 0, visibility: 0.95 };
+  headOnPose[26] = { x: 0.51, y: 0.65, z: 0, visibility: 0.95 };
+  headOnPose[27] = { x: 0.49, y: 0.75, z: 0, visibility: 0.95 };
+  headOnPose[28] = { x: 0.51, y: 0.75, z: 0, visibility: 0.95 };
+
+  let snap = pushUpAnalyzer.processFrame(headOnPose, 1000);
+  for (let i = 0; i < 5; i++) snap = pushUpAnalyzer.processFrame(headOnPose, 1000 + i * 150);
+  assertEqual(snap.isPostureValid, false, 'Head-on push-up posture must be rejected');
+  assertOk(
+    snap.feedback.includes('side') && snap.feedback.includes('horizontally'),
+    `Feedback must instruct side horizontal orientation (got: "${snap.feedback}")`
+  );
+  console.log('✓ Test 14 passed: Head-on push-up rejected with side-profile horizontal guidance');
+}
+
+// 15. Push-up sagging hip rejection (< 145°)
+{
+  const pushUpAnalyzer = new ExercisePoseAnalyzer('Push-up', 15);
+  const saggingPose = createBaseLandmarks(0.95);
+  // Horizontal orientation: Shoulder(0.3, 0.4), Knee(0.7, 0.4), Ankle(0.9, 0.4)
+  saggingPose[11] = { x: 0.3, y: 0.4, z: 0, visibility: 0.95 };
+  saggingPose[12] = { x: 0.3, y: 0.4, z: 0, visibility: 0.95 };
+  // Hip sags down significantly to y = 0.58 (creates angle ~110° < 145°)
+  saggingPose[23] = { x: 0.5, y: 0.58, z: 0, visibility: 0.95 };
+  saggingPose[24] = { x: 0.5, y: 0.58, z: 0, visibility: 0.95 };
+  saggingPose[25] = { x: 0.7, y: 0.4, z: 0, visibility: 0.95 };
+  saggingPose[26] = { x: 0.7, y: 0.4, z: 0, visibility: 0.95 };
+  saggingPose[27] = { x: 0.9, y: 0.4, z: 0, visibility: 0.95 };
+  saggingPose[28] = { x: 0.9, y: 0.4, z: 0, visibility: 0.95 };
+
+  // Arms extended
+  saggingPose[13] = { x: 0.3, y: 0.55, z: 0, visibility: 0.95 };
+  saggingPose[14] = { x: 0.3, y: 0.55, z: 0, visibility: 0.95 };
+  saggingPose[15] = { x: 0.3, y: 0.70, z: 0, visibility: 0.95 };
+  saggingPose[16] = { x: 0.3, y: 0.70, z: 0, visibility: 0.95 };
+
+  let snap = pushUpAnalyzer.processFrame(saggingPose, 1000);
+  for (let i = 0; i < 5; i++) snap = pushUpAnalyzer.processFrame(saggingPose, 1000 + i * 150);
+  assertEqual(snap.isPostureValid, false, 'Sagging hip body line (<145°) must have isPostureValid = false');
+  console.log('✓ Test 15 passed: Push-up sagging hip posture (<145°) strictly rejected');
+}
+
+// 16. Push-up missing ankle fallback to knees
+{
+  const pushUpAnalyzer = new ExercisePoseAnalyzer('Push-up', 15);
+  // Build standard valid push-up pose
+  const fallbackPose = buildPushUpPose(170, false);
+  // Occlude ankles (low visibility 0.10)
+  fallbackPose[27].visibility = 0.10;
+  fallbackPose[28].visibility = 0.10;
+  // Knees remain highly visible (0.95)
+  fallbackPose[25].visibility = 0.95;
+  fallbackPose[26].visibility = 0.95;
+
+  let snap = pushUpAnalyzer.processFrame(fallbackPose, 1000);
+  for (let i = 0; i < 5; i++) snap = pushUpAnalyzer.processFrame(fallbackPose, 1000 + i * 150);
+  assertEqual(snap.isPostureValid, true, 'Push-up with occluded ankles must fall back to knees and validate');
+  console.log('✓ Test 16 passed: Push-up missing ankle fallback to knees evaluates correctly');
+}
+
+console.log('ALL 16 POSE ENGINE HARDENING TESTS PASSED!');

@@ -18,24 +18,30 @@ export interface SupabaseConfigStatus {
   errorMessage: string | null;
 }
 
-export interface ParsedRecoveryParams {
+export interface ParsedAuthUrlParams {
   type: 'pkce' | 'token' | null;
   code?: string;
   accessToken?: string;
   refreshToken?: string;
   isRecovery: boolean;
+  isConfirmation: boolean;
+  rawType?: string;
   error?: string;
   errorCode?: string;
   errorDescription?: string;
 }
 
+export type ParsedRecoveryParams = ParsedAuthUrlParams;
+
 /**
- * Extracts authentication recovery parameters from incoming deep-link URLs.
- * Supports both modern PKCE authorization codes (?code=...) and token hashes (#access_token=...).
- * Also extracts error responses from Supabase (e.g. expired or invalid reset links).
+ * Extracts authentication callback parameters from incoming deep-link URLs.
+ * Supports:
+ *  - Email confirmation / signup verification (?code=... or #access_token=...&type=signup)
+ *  - Password recovery (?code=... or #access_token=...&type=recovery or /reset-password)
+ *  - Supabase error responses (e.g. otp_expired, access_denied)
  */
-export function parseRecoveryUrl(url: string): ParsedRecoveryParams {
-  if (!url) return { type: null, isRecovery: false };
+export function parseAuthUrl(url: string): ParsedAuthUrlParams {
+  if (!url) return { type: null, isRecovery: false, isConfirmation: false };
 
   const queryIdx = url.indexOf('?');
   const hashIdx = url.indexOf('#');
@@ -71,16 +77,29 @@ export function parseRecoveryUrl(url: string): ParsedRecoveryParams {
   const errorDescription =
     queryParams['error_description'] || hashParams['error_description'];
 
+  const rawType = queryParams['type'] || hashParams['type'] || '';
+
   const isRecovery =
     url.includes('reset-password') ||
-    queryParams['type'] === 'recovery' ||
-    hashParams['type'] === 'recovery' ||
-    Boolean(error && (url.includes('reset') || queryParams['type'] === 'recovery'));
+    rawType === 'recovery' ||
+    Boolean(error && (url.includes('reset') || rawType === 'recovery'));
+
+  const isConfirmation =
+    !isRecovery &&
+    (url.includes('auth/callback') ||
+      url.includes('confirm-email') ||
+      url.includes('verify') ||
+      rawType === 'signup' ||
+      rawType === 'email_change' ||
+      rawType === 'invite' ||
+      Boolean(queryParams['code'] || (hashParams['access_token'] && hashParams['refresh_token'])));
 
   if (error || errorDescription) {
     return {
       type: null,
       isRecovery,
+      isConfirmation,
+      rawType,
       error,
       errorCode,
       errorDescription,
@@ -92,6 +111,8 @@ export function parseRecoveryUrl(url: string): ParsedRecoveryParams {
       type: 'pkce',
       code: queryParams['code'],
       isRecovery,
+      isConfirmation,
+      rawType,
     };
   }
 
@@ -101,10 +122,39 @@ export function parseRecoveryUrl(url: string): ParsedRecoveryParams {
       accessToken: hashParams['access_token'],
       refreshToken: hashParams['refresh_token'],
       isRecovery,
+      isConfirmation,
+      rawType,
     };
   }
 
-  return { type: null, isRecovery };
+  return { type: null, isRecovery, isConfirmation, rawType };
+}
+
+/**
+ * Backward-compatible alias for parseAuthUrl.
+ */
+export function parseRecoveryUrl(url: string): ParsedRecoveryParams {
+  return parseAuthUrl(url);
+}
+
+/**
+ * Returns the configured redirect URI for password recovery deep linking.
+ */
+export function getPasswordResetRedirectUrl(): string {
+  if (typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_RESET_REDIRECT_URL) {
+    return process.env.EXPO_PUBLIC_RESET_REDIRECT_URL;
+  }
+  return 'pemotion://reset-password';
+}
+
+/**
+ * Returns the configured redirect URI for email verification/confirmation deep linking.
+ */
+export function getEmailConfirmationRedirectUrl(): string {
+  if (typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_CONFIRM_REDIRECT_URL) {
+    return process.env.EXPO_PUBLIC_CONFIRM_REDIRECT_URL;
+  }
+  return 'pemotion://auth/callback';
 }
 
 /**

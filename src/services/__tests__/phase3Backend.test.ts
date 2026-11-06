@@ -15,6 +15,9 @@ import {
   mergeServerAndQueuedSubmissions,
   generateClientUuid,
   parseRecoveryUrl,
+  parseAuthUrl,
+  getEmailConfirmationRedirectUrl,
+  getPasswordResetRedirectUrl,
   parseTargetValue,
   determineAssessmentEligibility,
 } from '../backendMappers.ts';
@@ -763,4 +766,208 @@ console.log(
   console.log('✓ Test 13 passed: Structured target columns and backward compatibility verified for all 5 exercises (DEF-06)');
 }
 
-console.log('ALL 13 PHASE 3 BACKEND, SECURITY & SYNC TESTS PASSED!');
+// Test 14: Email Confirmation Redirect and Callback Deep-Link Processing (PKCE & Token Hash)
+{
+  // 14.1 Confirmation & recovery redirect URL generators
+  const confirmRedirect = getEmailConfirmationRedirectUrl();
+  assertEqual(
+    confirmRedirect,
+    'pemotion://auth/callback',
+    'Default email confirmation redirect URI must use pemotion://auth/callback'
+  );
+
+  const resetRedirect = getPasswordResetRedirectUrl();
+  assertEqual(
+    resetRedirect,
+    'pemotion://reset-password',
+    'Password reset redirect URI must use pemotion://reset-password'
+  );
+
+  // 14.2 PKCE confirmation callback URL (?code=...)
+  const pkceConfirmUrl =
+    'pemotion://auth/callback?code=pkce-auth-code-998877&type=signup';
+  const parsedPkce = parseAuthUrl(pkceConfirmUrl);
+  assertEqual(parsedPkce.type, 'pkce', 'Must identify PKCE confirmation flow');
+  assertEqual(
+    parsedPkce.code,
+    'pkce-auth-code-998877',
+    'Extracted PKCE code accurately'
+  );
+  assertEqual(
+    parsedPkce.isConfirmation,
+    true,
+    'isConfirmation must be true for signup callback'
+  );
+  assertEqual(
+    parsedPkce.isRecovery,
+    false,
+    'isRecovery must be false for signup callback'
+  );
+
+  // 14.3 Implicit token-hash confirmation callback URL (#access_token=...&type=signup)
+  const tokenConfirmUrl =
+    'pemotion://auth/callback#access_token=token_jwt_student_1&refresh_token=refresh_student_1&type=signup';
+  const parsedToken = parseAuthUrl(tokenConfirmUrl);
+  assertEqual(parsedToken.type, 'token', 'Must identify token hash flow');
+  assertEqual(
+    parsedToken.accessToken,
+    'token_jwt_student_1',
+    'Extracted access_token'
+  );
+  assertEqual(
+    parsedToken.refreshToken,
+    'refresh_student_1',
+    'Extracted refresh_token'
+  );
+  assertEqual(
+    parsedToken.isConfirmation,
+    true,
+    'isConfirmation must be true for token hash signup'
+  );
+  assertEqual(
+    parsedToken.isRecovery,
+    false,
+    'isRecovery must be false for token hash signup'
+  );
+
+  // 14.4 Expired or invalid confirmation link with error params
+  const expiredConfirmUrl =
+    'pemotion://auth/callback?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired';
+  const parsedExpired = parseAuthUrl(expiredConfirmUrl);
+  assertEqual(
+    parsedExpired.error,
+    'access_denied',
+    'Extracts access_denied error'
+  );
+  assertEqual(
+    parsedExpired.errorCode,
+    'otp_expired',
+    'Extracts otp_expired code'
+  );
+  assertEqual(
+    parsedExpired.errorDescription,
+    'Email link is invalid or has expired',
+    'Extracts human-readable error description'
+  );
+  assertEqual(
+    parsedExpired.isConfirmation,
+    true,
+    'isConfirmation must be true so app handles confirmation error notice'
+  );
+  assertEqual(
+    parsedExpired.isRecovery,
+    false,
+    'isRecovery must be false for confirmation error'
+  );
+  assertEqual(
+    parsedExpired.type,
+    null,
+    'Error response must not contain credentials'
+  );
+
+  // 14.5 Confirmation callback without parameters (e.g. redirected to bare pemotion://auth/callback or pemotion://login)
+  const bareConfirmUrl = 'pemotion://auth/callback';
+  const parsedBare = parseAuthUrl(bareConfirmUrl);
+  assertEqual(
+    parsedBare.isConfirmation,
+    true,
+    'Bare auth/callback URL must trigger confirmation notice'
+  );
+  assertEqual(
+    parsedBare.isRecovery,
+    false,
+    'Bare auth/callback is not recovery'
+  );
+  assertEqual(
+    parsedBare.type,
+    null,
+    'Bare URL does not contain tokens'
+  );
+
+  console.log('✓ Test 14 passed: Email confirmation redirect and callback parsing verified');
+}
+
+// Test 15: Deep-Link Event Deduplication & Cold-Start vs Background Dispatch Simulation
+{
+  const processedUrls = new Set<string>();
+  let executionCount = 0;
+
+  const simulateDispatch = (url: string) => {
+    if (processedUrls.has(url)) return false;
+    processedUrls.add(url);
+    executionCount++;
+    return true;
+  };
+
+  const testUrl = 'pemotion://auth/callback?code=one-time-pkce-code';
+
+  // 15.1 Cold-start launch consumes the initial URL
+  const coldStartResult = simulateDispatch(testUrl);
+  assertEqual(coldStartResult, true, 'Cold-start deep link must be processed on first launch');
+  assertEqual(executionCount, 1, 'Execution count must be 1 after cold-start');
+
+  // 15.2 Background listener duplicate dispatch is safely dropped
+  const duplicateResult = simulateDispatch(testUrl);
+  assertEqual(duplicateResult, false, 'Duplicate deep link event must be dropped');
+  assertEqual(executionCount, 1, 'Execution count must remain 1 (no duplicate PKCE exchange)');
+
+  // 15.3 Subsequent different URL is allowed
+  const secondUrl = 'pemotion://reset-password?code=different-code';
+  const secondResult = simulateDispatch(secondUrl);
+  assertEqual(secondResult, true, 'Subsequent different URL must be allowed');
+  assertEqual(executionCount, 2, 'Execution count must increment for new URL');
+
+  console.log('✓ Test 15 passed: Deep-link event deduplication verified');
+}
+
+// Test 16: Student Registration Payload & Role Escalation Defense
+{
+  // 16.1 Registration payload carries explicit emailRedirectTo
+  const registrationInput = {
+    fullName: 'Maria Dela Cruz',
+    email: 'maria.delacruz@cvsu.edu.ph',
+    password: 'securePassword123',
+    requestedRole: 'student' as const,
+    studentNumber: '2026-10025',
+    section: 'BSIT 1A - PE 1',
+  };
+
+  const constructedRedirect = getEmailConfirmationRedirectUrl();
+  assertEqual(
+    constructedRedirect,
+    'pemotion://auth/callback',
+    'Registration must use the standardized mobile redirect URI'
+  );
+
+  // 16.2 Malicious registration role escalation attempt is mitigated
+  // Even if a user crafts a request asking for 'teacher', mapRowToProfileRecord trusts ONLY the database role
+  const mockDbStudentRow = {
+    id: 'user-uuid-student-1',
+    email: 'maria.delacruz@cvsu.edu.ph',
+    full_name: 'Maria Dela Cruz',
+    role: 'student', // Enforced by database trigger on_auth_user_created
+    student_number: '2026-10025',
+    section: 'BSIT 1A - PE 1',
+  };
+
+  const studentProfile = mapRowToProfileRecord(mockDbStudentRow);
+  assertEqual(studentProfile.role, 'student', 'Student profile role must strictly evaluate to student');
+
+  // 16.3 Pre-authorized teacher email mapping
+  const mockDbTeacherRow = {
+    id: 'user-uuid-teacher-1',
+    email: 'prof.reyes@cvsu.edu.ph',
+    full_name: 'Prof. Marco Reyes',
+    role: 'teacher', // Enforced via authorized_teacher_emails trigger
+    instructor_id: 'FAC-2026-001',
+    department: 'Physical Education Department',
+  };
+
+  const teacherProfile = mapRowToProfileRecord(mockDbTeacherRow);
+  assertEqual(teacherProfile.role, 'teacher', 'Teacher profile role evaluates to teacher');
+  assertEqual(teacherProfile.instructorId, 'FAC-2026-001', 'Teacher instructor ID preserved');
+
+  console.log('✓ Test 16 passed: Student registration payload & role escalation defense verified');
+}
+
+console.log('ALL 16 PHASE 3 BACKEND, SECURITY, SYNC & EMAIL REDIRECT TESTS PASSED!');

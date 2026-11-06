@@ -26,8 +26,11 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "test:pose": "node src/utils/__tests__/poseAssessmentEngine.test.ts",
+    "test:transform": "node src/utils/__tests__/coordinateTransform.test.ts",
+    "test:lifecycle": "node src/utils/__tests__/cameraLifecycle.test.ts",
     "test:phase3": "node src/services/__tests__/phase3Backend.test.ts",
-    "test:theme": "node src/constants/__tests__/greenTheme.test.ts"
+    "test:theme": "node src/constants/__tests__/greenTheme.test.ts",
+    "test": "node src/utils/__tests__/poseAssessmentEngine.test.ts && node src/utils/__tests__/coordinateTransform.test.ts && node src/utils/__tests__/cameraLifecycle.test.ts && node src/services/__tests__/phase3Backend.test.ts && node src/constants/__tests__/greenTheme.test.ts"
   },
   "private": true
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -23,6 +23,7 @@ import {
   toStudentProfileView,
   toTeacherProfileView,
   parseRecoveryUrl,
+  parseAuthUrl,
 } from '../services/authService';
 import { CloudAssessmentRepository } from '../services/cloudAssessmentRepository';
 import { LoginScreen } from '../screens/auth/LoginScreen';
@@ -89,6 +90,9 @@ export const AppNavigator: React.FC = () => {
   const [assessmentActivity, setAssessmentActivity] = useState<Activity | null>(
     null
   );
+
+  // Track processed deep link URLs & codes to prevent duplicate callback executions
+  const processedDeepLinksRef = useRef<Set<string>>(new Set());
 
   // Synchronize workspace data with Supabase Cloud (or explicit offline user cache)
   const syncWorkspaceWithCloud = useCallback(
@@ -177,22 +181,43 @@ export const AppNavigator: React.FC = () => {
       }
     });
 
-    // Deep-link recovery listener for mobile password reset links
+    // Deep-link listener for mobile password reset links and email confirmations
     const handleDeepLink = async (urlEvent: { url: string } | null) => {
-      const url = urlEvent?.url;
-      if (!url) return;
-      const parsed = parseRecoveryUrl(url);
+      const rawUrl = urlEvent?.url?.trim();
+      if (!rawUrl) return;
+
+      // Deduplicate rapid repeat events (e.g. initial URL + listener event)
+      if (processedDeepLinksRef.current.has(rawUrl)) return;
+      processedDeepLinksRef.current.add(rawUrl);
+
+      const parsed = parseAuthUrl(rawUrl);
+
+      // Prevent duplicate PKCE code exchange attempts
+      if (parsed.code) {
+        const codeKey = `code:${parsed.code}`;
+        if (processedDeepLinksRef.current.has(codeKey)) return;
+        processedDeepLinksRef.current.add(codeKey);
+      }
 
       if (parsed.error || parsed.errorDescription) {
+        const title = parsed.isRecovery
+          ? 'Password Recovery Error'
+          : 'Email Verification Error';
         Alert.alert(
-          'Password Recovery Error',
+          title,
           parsed.errorDescription ||
             parsed.error ||
-            'The password recovery link is invalid or has expired. Please request a new link.'
+            (parsed.isRecovery
+              ? 'The password recovery link is invalid or has expired. Please request a new link.'
+              : 'The email verification link is invalid or has expired. Please sign in or request a new confirmation email.')
         );
+        if (!parsed.isRecovery && mounted) {
+          setAuthScreen('login');
+        }
         return;
       }
 
+      // Flow 1: Password Recovery
       if (parsed.isRecovery) {
         if (parsed.code || (parsed.accessToken && parsed.refreshToken)) {
           setIsRestoringSession(true);
@@ -219,6 +244,52 @@ export const AppNavigator: React.FC = () => {
             'Incomplete Recovery Link',
             'The password recovery link does not contain valid security tokens. Please request a new password reset.'
           );
+        }
+        return;
+      }
+
+      // Flow 2: Email Confirmation & Authentication Callback
+      if (parsed.isConfirmation) {
+        if (parsed.code || (parsed.accessToken && parsed.refreshToken)) {
+          setIsRestoringSession(true);
+          try {
+            const profile = await AuthService.establishAuthSession(parsed);
+            if (profile && mounted) {
+              handleAuthenticated(profile);
+              Alert.alert(
+                'Email Verified Successfully',
+                `Welcome to PEMotion, ${profile.fullName}! Your campus email has been confirmed.`
+              );
+            } else if (mounted) {
+              setAuthScreen('login');
+              Alert.alert(
+                'Email Confirmed',
+                'Your email address has been verified. Please sign in with your credentials to access your dashboard.'
+              );
+            }
+          } catch (err) {
+            if (mounted) {
+              setAuthScreen('login');
+              Alert.alert(
+                'Email Verification Notice',
+                err instanceof Error
+                  ? err.message
+                  : 'Your email verification link has been processed. If your account is confirmed, please sign in with your password.'
+              );
+            }
+          } finally {
+            if (mounted) {
+              setIsRestoringSession(false);
+            }
+          }
+        } else {
+          if (mounted) {
+            setAuthScreen('login');
+            Alert.alert(
+              'Email Verified',
+              'Your email address has been verified successfully. Please sign in with your credentials to continue.'
+            );
+          }
         }
       }
     };

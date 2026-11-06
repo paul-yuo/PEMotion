@@ -11,7 +11,9 @@ import {
   toStudentProfileView,
   toTeacherProfileView,
   parseRecoveryUrl,
+  parseAuthUrl,
   ParsedRecoveryParams,
+  ParsedAuthUrlParams,
   determineAssessmentEligibility,
   AssessmentEligibility,
 } from './backendMappers';
@@ -29,6 +31,13 @@ export function getPasswordResetRedirectUrl(): string {
   return 'pemotion://reset-password';
 }
 
+export function getEmailConfirmationRedirectUrl(): string {
+  if (process.env.EXPO_PUBLIC_CONFIRM_REDIRECT_URL) {
+    return process.env.EXPO_PUBLIC_CONFIRM_REDIRECT_URL;
+  }
+  return 'pemotion://auth/callback';
+}
+
 export {
   computeInitials,
   sanitizeAuthErrorMessage,
@@ -36,9 +45,10 @@ export {
   toStudentProfileView,
   toTeacherProfileView,
   parseRecoveryUrl,
+  parseAuthUrl,
   determineAssessmentEligibility,
 };
-export type { ParsedRecoveryParams, AssessmentEligibility };
+export type { ParsedRecoveryParams, ParsedAuthUrlParams, AssessmentEligibility };
 
 export interface SignUpInput {
   fullName: string;
@@ -194,10 +204,13 @@ export const AuthService = {
       throw new Error('Password must be at least 6 characters long.');
     }
 
+    const emailRedirectTo = getEmailConfirmationRedirectUrl();
+
     const { data, error } = await supabase.auth.signUp({
       email: trimmedEmail,
       password: input.password,
       options: {
+        emailRedirectTo,
         data: {
           full_name: trimmedName,
           initials: computeInitials(trimmedName),
@@ -288,6 +301,50 @@ export const AuthService = {
       return true;
     }
     return false;
+  },
+
+  /**
+   * Establishes an authenticated session from an incoming authentication callback
+   * (e.g. signup confirmation link or OAuth callback) and fetches/provisions the user's profile.
+   */
+  async establishAuthSession(
+    params: ParsedAuthUrlParams
+  ): Promise<UserProfileRecord | null> {
+    assertSupabaseConfigured();
+
+    if (params.type === 'pkce' && params.code) {
+      const { data, error } = await supabase.auth.exchangeCodeForSession(
+        params.code
+      );
+      if (error) {
+        throw new Error(
+          `Confirmation session exchange failed: ${sanitizeAuthErrorMessage(error.message)}`
+        );
+      }
+      if (data?.user) {
+        return this.fetchOrCreateUserProfile(data.user);
+      }
+      return null;
+    } else if (
+      params.type === 'token' &&
+      params.accessToken &&
+      params.refreshToken
+    ) {
+      const { data, error } = await supabase.auth.setSession({
+        access_token: params.accessToken,
+        refresh_token: params.refreshToken,
+      });
+      if (error) {
+        throw new Error(
+          `Confirmation session restoration failed: ${sanitizeAuthErrorMessage(error.message)}`
+        );
+      }
+      if (data?.user) {
+        return this.fetchOrCreateUserProfile(data.user);
+      }
+      return null;
+    }
+    return null;
   },
 
   /**
