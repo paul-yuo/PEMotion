@@ -1366,5 +1366,68 @@ console.log(
   console.log('✓ Test 22 passed: Admin class creation validation, duplicate prevention, authorization, and row mapping verified');
 }
 
-console.log('ALL 22 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+// Test 23: Admin Approval Transitions & Existing Approved Account Preservation
+{
+  // 23.1 Admin approval transition ('pending' -> 'approved' and 'pending' -> 'rejected') across all roles
+  const roles: UserRole[] = ['student', 'teacher', 'admin'];
+  for (const role of roles) {
+    const rawRegistrant = {
+      id: `reg-transition-${role}`,
+      email: `applicant.${role}@cvsu.edu.ph`,
+      full_name: `Applicant ${role}`,
+      role,
+      approval_status: 'pending',
+    };
+    const pendingState = mapRowToProfileRecord(rawRegistrant);
+    assertEqual(
+      evaluateAccountAccess(pendingState).allowed,
+      false,
+      `Pending ${role} registrant is blocked before admin approval`
+    );
+
+    const approvedState = mapRowToProfileRecord({
+      ...rawRegistrant,
+      approval_status: 'approved',
+    });
+    assertEqual(
+      evaluateAccountAccess(approvedState).allowed,
+      true,
+      `${role} registrant can log in after admin approves account`
+    );
+
+    const rejectedState = mapRowToProfileRecord({
+      ...rawRegistrant,
+      approval_status: 'rejected',
+    });
+    assertEqual(
+      evaluateAccountAccess(rejectedState).allowed,
+      false,
+      `${role} registrant is blocked when admin rejects account`
+    );
+  }
+
+  // 23.2 Existing legacy accounts without explicit approval_status remain approved and are never locked out
+  for (const role of roles) {
+    const existingRow = mapRowToProfileRecord({
+      id: `existing-${role}`,
+      email: `existing.${role}@cvsu.edu.ph`,
+      full_name: `Existing ${role}`,
+      role,
+    });
+    assertEqual(
+      existingRow.approvalStatus,
+      'approved',
+      `Existing ${role} without approval_status column preserves approved status`
+    );
+    assertEqual(
+      evaluateAccountAccess(existingRow).allowed,
+      true,
+      `Existing approved ${role} remains permitted to log in`
+    );
+  }
+
+  console.log('✓ Test 23 passed: Admin approval transitions and existing approved account preservation verified');
+}
+
+console.log('ALL 23 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
 
