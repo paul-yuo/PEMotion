@@ -26,6 +26,8 @@ export const Input: React.FC<InputProps> = ({
   isPassword = false,
   containerStyle,
   error,
+  onFocus,
+  onBlur,
   ...restProps
 }) => {
   const { colors } = useTheme();
@@ -68,9 +70,15 @@ export const Input: React.FC<InputProps> = ({
           ]}
           placeholderTextColor={colors.textMuted}
           secureTextEntry={isPassword && !showPassword}
-          onFocus={() => setIsFocused(true)}
-          onBlur={() => setIsFocused(false)}
           {...restProps}
+          onFocus={(e) => {
+            setIsFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setIsFocused(false);
+            onBlur?.(e);
+          }}
         />
 
         {isPassword ? (

@@ -1,13 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, assertSupabaseConfigured } from './supabaseClient';
 import {
+  AdminClassInput,
+  AdminClassModel,
   formatDisplayDate,
   generateClientUuid,
   mapActivityRowToModel,
+  mapClassRowToAdminClassModel,
   mapRowToProfileRecord,
   mapSubmissionRowToModel,
   mergeServerAndQueuedSubmissions,
   parseTargetValue,
+  validateAndBuildAdminClassPayload,
 } from './backendMappers';
 import {
   Activity,
@@ -23,8 +27,10 @@ export {
   formatDisplayDate,
   generateClientUuid,
   mapActivityRowToModel,
+  mapClassRowToAdminClassModel,
   mapSubmissionRowToModel,
   mergeServerAndQueuedSubmissions,
+  validateAndBuildAdminClassPayload,
 };
 
 const OUTBOX_STORAGE_KEY = '@pemotion/phase3/outbox_submissions_v1';
@@ -581,8 +587,8 @@ export const CloudAssessmentRepository = {
       if (!supabase) return fallbackSections;
       const { data, error } = await supabase
         .from('classes')
-        .select('section')
-        .order('section', { ascending: true });
+        .select('*')
+        .order('created_at', { ascending: true });
 
       if (error || !data || data.length === 0) {
         return fallbackSections;
@@ -591,7 +597,7 @@ export const CloudAssessmentRepository = {
       const sections = Array.from(
         new Set(
           data
-            .map((c: { section?: string }) => c.section?.trim())
+            .map((c: Record<string, unknown>) => mapClassRowToAdminClassModel(c).section.trim())
             .filter((s): s is string => Boolean(s))
         )
       );
@@ -621,7 +627,7 @@ export const CloudAssessmentRepository = {
   },
 
   /**
-   * Admin action: Authorizes a new faculty email so when they register, they receive 'teacher' role and auto-approval.
+   * Admin action: Authorizes a new faculty email so when they register, they receive 'teacher' role.
    */
   async authorizeFacultyEmail(
     email: string,
@@ -646,15 +652,7 @@ export const CloudAssessmentRepository = {
   /**
    * Admin action: Fetches all managed classes.
    */
-  async fetchAdminClasses(): Promise<Array<{
-    id: string;
-    code: string;
-    name: string;
-    section: string;
-    department: string;
-    totalStudents: number;
-    createdAt?: string;
-  }>> {
+  async fetchAdminClasses(): Promise<AdminClassModel[]> {
     assertSupabaseConfigured();
     const { data, error } = await supabase
       .from('classes')
@@ -665,49 +663,94 @@ export const CloudAssessmentRepository = {
       throw new Error(`Failed to fetch classes: ${error?.message || 'Unknown database error'}`);
     }
 
-    return data.map((c: Record<string, unknown>) => ({
-      id: String(c.id),
-      code: String(c.code || 'PE101'),
-      name: String(c.name || 'Physical Education'),
-      section: String(c.section || 'BSIT 1A - PE 1'),
-      department: String(c.department || 'Physical Education Department'),
-      totalStudents: Number(c.total_students || 30),
-      createdAt: c.created_at ? String(c.created_at) : undefined,
-    }));
+    return data.map((c: Record<string, unknown>) => mapClassRowToAdminClassModel(c));
   },
 
   /**
-   * Admin action: Creates a new class section in public.classes.
+   * Admin action: Creates a new class section in public.classes with validation,
+   * duplicate section prevention, authorization verification, and schema fallback.
    */
-  async createAdminClass(input: {
-    code: string;
-    name: string;
-    section: string;
-    department?: string;
-    teacherId?: string;
-  }): Promise<{ id: string; code: string; name: string; section: string }> {
+  async createAdminClass(
+    input: AdminClassInput,
+    adminProfile?: UserProfileRecord | null
+  ): Promise<AdminClassModel> {
     assertSupabaseConfigured();
+
+    let existingSections: string[] = [];
+    try {
+      const existingClasses = await this.fetchAdminClasses();
+      existingSections = existingClasses.map((item) => item.section);
+    } catch {
+      existingSections = [];
+    }
+
+    const validation = validateAndBuildAdminClassPayload(
+      input,
+      adminProfile ?? { role: 'admin', approvalStatus: 'approved' },
+      existingSections
+    );
+
+    if (!validation.valid || !validation.payload) {
+      throw new Error(validation.errorMessage || 'Invalid class details.');
+    }
+
+    const payload = validation.payload;
+
     const { data, error } = await supabase
       .from('classes')
       .insert({
-        code: input.code.trim().toUpperCase(),
-        name: input.name.trim(),
-        section: input.section.trim(),
-        department: input.department?.trim() || 'Physical Education Department',
-        teacher_id: input.teacherId || null,
+        code: payload.code,
+        name: payload.name,
+        section: payload.section,
+        department: payload.department,
+        total_students: payload.total_students,
+        created_by: payload.created_by,
+        teacher_id: payload.teacher_id,
+        description: payload.description,
       })
       .select('*')
       .single();
 
-    if (error || !data) {
-      throw new Error(`Failed to create class: ${error?.message || 'Unknown database error'}`);
+    if (!error && data) {
+      return mapClassRowToAdminClassModel(data as Record<string, unknown>);
     }
 
-    return {
-      id: String(data.id),
-      code: String(data.code),
-      name: String(data.name),
-      section: String(data.section),
-    };
+    // Fallback if the remote database has not yet added the extended columns on public.classes
+    const errorMsg = (error?.message || '').toLowerCase();
+    const isLegacyColumnError =
+      errorMsg.includes('column') ||
+      errorMsg.includes('schema cache') ||
+      error?.code === 'PGRST204' ||
+      error?.code === '42703';
+
+    if (isLegacyColumnError) {
+      const fallbackInsert = await supabase
+        .from('classes')
+        .insert({
+          name: payload.section,
+          description: payload.description,
+          created_by: payload.created_by,
+        })
+        .select('*')
+        .single();
+
+      if (!fallbackInsert.error && fallbackInsert.data) {
+        return mapClassRowToAdminClassModel(fallbackInsert.data as Record<string, unknown>);
+      }
+
+      if (fallbackInsert.error?.code === '23505') {
+        throw new Error(`Class section "${payload.section}" already exists.`);
+      }
+
+      throw new Error(
+        `Failed to create class: ${fallbackInsert.error?.message || error?.message || 'Unknown database error'}`
+      );
+    }
+
+    if (error?.code === '23505') {
+      throw new Error(`Class section "${payload.section}" already exists.`);
+    }
+
+    throw new Error(`Failed to create class: ${error?.message || 'Unknown database error'}`);
   },
 };

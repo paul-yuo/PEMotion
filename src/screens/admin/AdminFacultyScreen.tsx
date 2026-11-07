@@ -8,6 +8,8 @@ import {
   Modal,
   Alert,
   TextInput,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
@@ -46,6 +48,7 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
   });
 
   const handleAuthorize = async () => {
+    if (submitting) return;
     const trimmedEmail = newEmail.trim().toLowerCase();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
       Alert.alert('Invalid Email', 'Please enter a valid faculty email address.');
@@ -78,7 +81,7 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
       );
       Alert.alert(
         'Faculty Authorized',
-        `"${trimmedEmail}" has been pre-authorized. When this instructor signs up, their account will receive teacher privileges and instant approval.`
+        `"${trimmedEmail}" has been pre-authorized. When this instructor registers, their account will be assigned the teacher role and queued for administrator verification.`
       );
       setNewEmail('');
       setNewInstructorId('');
@@ -161,7 +164,7 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
               No Faculty Found
             </Text>
             <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-              Pre-authorize faculty emails above to grant instructor access upon account registration.
+              Pre-authorize faculty emails above to grant instructor role assignment upon account registration.
             </Text>
           </View>
         ) : (
@@ -224,23 +227,27 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
         animationType="slide"
         onRequestClose={() => setIsModalOpen(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View
             style={[
               styles.modalCard,
               {
                 backgroundColor: colors.surface,
                 borderColor: colors.border,
+                maxHeight: '88%',
               },
             ]}
           >
             <View style={styles.modalHeader}>
-              <View>
+              <View style={{ flex: 1, paddingRight: SPACING.sm }}>
                 <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
                   Authorize PE Faculty
                 </Text>
                 <Text style={[styles.modalSubtitle, { color: colors.textSecondary }]}>
-                  Pre-authorizes email for instructor privileges and instant approval
+                  Pre-authorizes email for instructor role assignment
                 </Text>
               </View>
               <TouchableOpacity onPress={() => setIsModalOpen(false)}>
@@ -248,51 +255,59 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
               </TouchableOpacity>
             </View>
 
-            <Input
-              label="Campus Institutional Email *"
-              placeholder="e.g. instructor@cvsu.edu.ph"
-              value={newEmail}
-              onChangeText={setNewEmail}
-              leftIcon="mail"
-              autoCapitalize="none"
-              keyboardType="email-address"
-            />
-
-            <Input
-              label="Instructor ID (Optional)"
-              placeholder="e.g. FAC-2026-042"
-              value={newInstructorId}
-              onChangeText={setNewInstructorId}
-              leftIcon="credit-card"
-              autoCapitalize="characters"
-            />
-
-            <Input
-              label="Department"
-              placeholder="Physical Education Department"
-              value={newDepartment}
-              onChangeText={setNewDepartment}
-              leftIcon="briefcase"
-              containerStyle={{ marginBottom: SPACING.md }}
-            />
-
-            <View style={styles.modalFooter}>
-              <Button
-                title="Cancel"
-                variant="outline"
-                onPress={() => setIsModalOpen(false)}
-                style={{ flex: 1, marginRight: SPACING.sm }}
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <Input
+                label="Campus Institutional Email *"
+                placeholder="e.g. instructor@cvsu.edu.ph"
+                value={newEmail}
+                onChangeText={setNewEmail}
+                leftIcon="mail"
+                autoCapitalize="none"
+                keyboardType="email-address"
               />
-              <Button
-                title="Authorize"
-                variant="secondary"
-                onPress={handleAuthorize}
-                loading={submitting}
-                style={{ flex: 1.4 }}
+
+              <Input
+                label="Instructor ID (Optional)"
+                placeholder="e.g. FAC-2026-042"
+                value={newInstructorId}
+                onChangeText={setNewInstructorId}
+                leftIcon="credit-card"
+                autoCapitalize="characters"
               />
-            </View>
+
+              <Input
+                label="Department"
+                placeholder="Physical Education Department"
+                value={newDepartment}
+                onChangeText={setNewDepartment}
+                onSubmitEditing={handleAuthorize}
+                returnKeyType="done"
+                leftIcon="briefcase"
+                containerStyle={{ marginBottom: SPACING.md }}
+              />
+
+              <View style={styles.modalFooter}>
+                <Button
+                  title="Cancel"
+                  variant="outline"
+                  onPress={() => setIsModalOpen(false)}
+                  style={{ flex: 1, marginRight: SPACING.sm }}
+                />
+                <Button
+                  title="Authorize"
+                  variant="secondary"
+                  onPress={handleAuthorize}
+                  loading={submitting}
+                  disabled={submitting}
+                  style={{ flex: 1.4 }}
+                />
+              </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

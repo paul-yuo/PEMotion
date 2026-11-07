@@ -22,6 +22,13 @@ import {
   getPasswordResetRedirectUrl,
   parseTargetValue,
   determineAssessmentEligibility,
+  PENDING_APPROVAL_REGISTRATION_MESSAGE,
+  PENDING_APPROVAL_LOGIN_MESSAGE,
+  REJECTED_ACCOUNT_LOGIN_MESSAGE,
+  evaluateAccountAccess,
+  buildNewRegistrationProfileRow,
+  validateAndBuildAdminClassPayload,
+  mapClassRowToAdminClassModel,
 } from '../backendMappers.ts';
 import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
 
@@ -1164,5 +1171,200 @@ console.log(
   console.log('✓ Test 20 passed: 3-Role Ecosystem models, timestamps, and admin view verified');
 }
 
-console.log('ALL 20 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC & APPROVAL TESTS PASSED!');
+// Test 21: Registration Approval Workflow & Login Restrictions Across All Roles (Student, Teacher, Admin)
+{
+  // 21.1 Confirmation message matches requirement
+  assertEqual(
+    PENDING_APPROVAL_REGISTRATION_MESSAGE,
+    'Your registration has been submitted successfully. Your account is currently pending administrator approval. You will be able to log in once your registration has been approved.',
+    'Registration pending approval message matches exact specification'
+  );
+
+  // 21.2 Student registration creates pending account
+  const newStudentRow = buildNewRegistrationProfileRow({
+    userId: 'reg-student-1',
+    email: 'new.student@cvsu.edu.ph',
+    firstName: 'Maria',
+    lastName: 'Santos',
+    idNumber: '2026-00501',
+    requestedRole: 'student',
+  });
+  assertEqual(newStudentRow.role, 'student', 'Student registration assigns student role');
+  assertEqual(newStudentRow.approval_status, 'pending', 'Student registration assigns pending approval_status');
+
+  // 21.3 Client-supplied requestedRole ('teacher' or 'admin') cannot self-grant elevated role or bypass pending status
+  const forgedAdminRegRow = buildNewRegistrationProfileRow({
+    userId: 'reg-forged-admin',
+    email: 'applicant.admin@cvsu.edu.ph',
+    firstName: 'Applicant',
+    lastName: 'Admin',
+    idNumber: 'ADM-2026-999',
+    requestedRole: 'admin',
+  });
+  assertEqual(forgedAdminRegRow.role, 'student', 'Client fallback row never self-grants admin role');
+  assertEqual(forgedAdminRegRow.approval_status, 'pending', 'Client fallback row is always pending');
+
+  // 21.4 Database rows with approval_status = 'pending' remain 'pending' for Student, Teacher, AND Admin
+  const roles: UserRole[] = ['student', 'teacher', 'admin'];
+  for (const r of roles) {
+    const pendingRow = mapRowToProfileRecord({
+      id: `pending-${r}-id`,
+      email: `pending.${r}@cvsu.edu.ph`,
+      full_name: `Pending ${r}`,
+      role: r,
+      approval_status: 'pending',
+    });
+    assertEqual(
+      pendingRow.approvalStatus,
+      'pending',
+      `Newly registered ${r} with approval_status='pending' must map to 'pending' (never auto-approved)`
+    );
+
+    // Pending user cannot log in for ANY role
+    const pendingAccess = evaluateAccountAccess(pendingRow);
+    assertEqual(pendingAccess.allowed, false, `Pending ${r} must be blocked from logging in`);
+    assertEqual(pendingAccess.status, 'pending', `Pending ${r} access check reports pending status`);
+    assertEqual(
+      pendingAccess.errorMessage,
+      PENDING_APPROVAL_LOGIN_MESSAGE,
+      `Pending ${r} receives clear pending approval message`
+    );
+
+    // Rejected user cannot log in for ANY role
+    const rejectedRow = mapRowToProfileRecord({
+      id: `rejected-${r}-id`,
+      email: `rejected.${r}@cvsu.edu.ph`,
+      full_name: `Rejected ${r}`,
+      role: r,
+      approval_status: 'rejected',
+    });
+    assertEqual(rejectedRow.approvalStatus, 'rejected', `Rejected ${r} maps to rejected`);
+    const rejectedAccess = evaluateAccountAccess(rejectedRow);
+    assertEqual(rejectedAccess.allowed, false, `Rejected ${r} must be blocked from logging in`);
+    assertEqual(rejectedAccess.status, 'rejected', `Rejected ${r} access check reports rejected status`);
+    assertEqual(
+      rejectedAccess.errorMessage,
+      REJECTED_ACCOUNT_LOGIN_MESSAGE,
+      `Rejected ${r} receives clear rejection message`
+    );
+
+    // Approved user CAN log in for ANY role
+    const approvedRow = mapRowToProfileRecord({
+      id: `approved-${r}-id`,
+      email: `approved.${r}@cvsu.edu.ph`,
+      full_name: `Approved ${r}`,
+      role: r,
+      approval_status: 'approved',
+    });
+    assertEqual(approvedRow.approvalStatus, 'approved', `Approved ${r} maps to approved`);
+    const approvedAccess = evaluateAccountAccess(approvedRow);
+    assertEqual(approvedAccess.allowed, true, `Approved ${r} is permitted to log in`);
+  }
+
+  console.log('✓ Test 21 passed: Registration approval workflow & login restrictions verified across Student, Teacher, and Admin roles');
+}
+
+// Test 22: Admin Class Creation Validation, Duplicate Prevention, Authorization & Schema Mapping
+{
+  const approvedAdmin = {
+    id: 'admin-uuid-1',
+    role: 'admin' as const,
+    approvalStatus: 'approved' as const,
+  };
+
+  // 22.1 Approved admin can create a valid class
+  const validResult = validateAndBuildAdminClassPayload(
+    {
+      code: 'pe 1',
+      name: 'Movement Enhancement',
+      section: 'BSIT 1C - PE 1',
+      department: 'Physical Education Department',
+    },
+    approvedAdmin,
+    ['BSIT 1A - PE 1', 'BSIT 1B - PE 1']
+  );
+  assertEqual(validResult.valid, true, 'Approved admin with valid class fields must succeed');
+  assertEqual(validResult.payload?.code, 'PE 1', 'Course code normalized to uppercase');
+  assertEqual(validResult.payload?.name, 'Movement Enhancement', 'Subject title preserved');
+  assertEqual(validResult.payload?.section, 'BSIT 1C - PE 1', 'Section designation preserved');
+  assertEqual(validResult.payload?.created_by, 'admin-uuid-1', 'Admin creator ID recorded');
+
+  // 22.2 Missing required fields are rejected
+  const missingCode = validateAndBuildAdminClassPayload(
+    { code: '   ', name: 'Movement Enhancement', section: 'BSIT 1D - PE 1' },
+    approvedAdmin
+  );
+  assertEqual(missingCode.valid, false, 'Empty course code must be rejected');
+
+  const missingSection = validateAndBuildAdminClassPayload(
+    { code: 'PE 1', name: 'Movement Enhancement', section: '' },
+    approvedAdmin
+  );
+  assertEqual(missingSection.valid, false, 'Empty section designation must be rejected');
+
+  // 22.3 Duplicate class sections (case-insensitive) are rejected
+  const duplicateResult = validateAndBuildAdminClassPayload(
+    {
+      code: 'PE 1',
+      name: 'Movement Enhancement',
+      section: 'bsit 1a - pe 1',
+    },
+    approvedAdmin,
+    ['BSIT 1A - PE 1', 'BSIT 1B - PE 1']
+  );
+  assertEqual(duplicateResult.valid, false, 'Duplicate class section must be prevented');
+  assertOk(
+    Boolean(duplicateResult.errorMessage?.includes('already exists')),
+    'Duplicate class error message clearly identifies existing section'
+  );
+
+  // 22.4 Non-admin users (student, teacher) and unapproved admins cannot create classes
+  const studentAttempt = validateAndBuildAdminClassPayload(
+    { code: 'PE 1', name: 'Movement Enhancement', section: 'BSIT 2A - PE 1' },
+    { id: 'stu-1', role: 'student', approvalStatus: 'approved' }
+  );
+  assertEqual(studentAttempt.valid, false, 'Students cannot create classes');
+
+  const teacherAttempt = validateAndBuildAdminClassPayload(
+    { code: 'PE 1', name: 'Movement Enhancement', section: 'BSIT 2A - PE 1' },
+    { id: 'tea-1', role: 'teacher', approvalStatus: 'approved' }
+  );
+  assertEqual(teacherAttempt.valid, false, 'Teachers cannot create admin classes');
+
+  const pendingAdminAttempt = validateAndBuildAdminClassPayload(
+    { code: 'PE 1', name: 'Movement Enhancement', section: 'BSIT 2A - PE 1' },
+    { id: 'adm-pending', role: 'admin', approvalStatus: 'pending' }
+  );
+  assertEqual(pendingAdminAttempt.valid, false, 'Unapproved pending admin cannot create classes');
+
+  // 22.5 Full schema and legacy description-backed row mapping
+  const fullRowModel = mapClassRowToAdminClassModel({
+    id: 'cls-uuid-100',
+    code: 'PATHFIT 1',
+    name: 'Movement Competency Training',
+    section: 'BSCS 1A - PE 1',
+    department: 'Physical Education Department',
+    total_students: 35,
+    created_at: '2026-11-07T08:00:00.000Z',
+  });
+  assertEqual(fullRowModel.code, 'PATHFIT 1', 'Full row code mapped');
+  assertEqual(fullRowModel.name, 'Movement Competency Training', 'Full row name mapped');
+  assertEqual(fullRowModel.section, 'BSCS 1A - PE 1', 'Full row section mapped');
+  assertEqual(fullRowModel.totalStudents, 35, 'Full row totalStudents mapped');
+
+  const legacyRowModel = mapClassRowToAdminClassModel({
+    id: 'cls-uuid-legacy',
+    name: 'BSEMC 1A - PE 1',
+    description: 'PE 1 | Movement Enhancement | Physical Education Department',
+    created_at: '2026-10-29T08:00:00.000Z',
+  });
+  assertEqual(legacyRowModel.section, 'BSEMC 1A - PE 1', 'Legacy row section extracted from name');
+  assertEqual(legacyRowModel.code, 'PE 1', 'Legacy row code extracted from structured description');
+  assertEqual(legacyRowModel.name, 'Movement Enhancement', 'Legacy row course title extracted from structured description');
+  assertEqual(legacyRowModel.department, 'Physical Education Department', 'Legacy row department extracted');
+
+  console.log('✓ Test 22 passed: Admin class creation validation, duplicate prevention, authorization, and row mapping verified');
+}
+
+console.log('ALL 22 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
 

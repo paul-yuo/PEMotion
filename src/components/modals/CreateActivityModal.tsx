@@ -8,6 +8,8 @@ import {
   ScrollView,
   Alert,
   TextInput,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING, ThemeColors } from '../../constants/theme';
@@ -417,7 +419,10 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
+      <KeyboardAvoidingView
+        style={[styles.overlay, { backgroundColor: colors.overlay }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         <View style={[styles.modalContainer, { backgroundColor: colors.surface }]}>
           {/* Header */}
           <View style={styles.header}>
@@ -440,7 +445,11 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            style={styles.body}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
             {/* Core Exercise Selector */}
             <Text style={styles.label}>Select Core Exercise</Text>
             <View style={styles.exerciseSelector}>
@@ -971,7 +980,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
             />
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
 
       {/* Section Picker Modal */}
       <Modal

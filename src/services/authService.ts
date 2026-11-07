@@ -18,6 +18,11 @@ import {
   ParsedAuthUrlParams,
   determineAssessmentEligibility,
   AssessmentEligibility,
+  evaluateAccountAccess,
+  buildNewRegistrationProfileRow,
+  PENDING_APPROVAL_REGISTRATION_MESSAGE,
+  PENDING_APPROVAL_LOGIN_MESSAGE,
+  REJECTED_ACCOUNT_LOGIN_MESSAGE,
 } from './backendMappers';
 import {
   AdminProfile,
@@ -53,6 +58,11 @@ export {
   parseRecoveryUrl,
   parseAuthUrl,
   determineAssessmentEligibility,
+  evaluateAccountAccess,
+  buildNewRegistrationProfileRow,
+  PENDING_APPROVAL_REGISTRATION_MESSAGE,
+  PENDING_APPROVAL_LOGIN_MESSAGE,
+  REJECTED_ACCOUNT_LOGIN_MESSAGE,
 };
 export type { ParsedRecoveryParams, ParsedAuthUrlParams, AssessmentEligibility };
 
@@ -78,10 +88,13 @@ export interface AuthSessionResult {
   requiresEmailConfirmation?: boolean;
 }
 
+// Guard flag to prevent transient SIGNED_IN events during registration from mounting the dashboard
+let isRegistrationInProgress = false;
+
 export const AuthService = {
   /**
    * Fetches or provisions the authenticated user's profile row from `public.profiles`.
-   * Always trusts the database-stored `role` (`'student'` or `'teacher'`).
+   * Always trusts the database-stored `role` (`'student'`, `'teacher'`, or `'admin'`).
    */
   async fetchOrCreateUserProfile(user: User): Promise<UserProfileRecord> {
     assertSupabaseConfigured();
@@ -102,26 +115,24 @@ export const AuthService = {
       return mapRowToProfileRecord(existingProfile as Record<string, unknown>);
     }
 
-    // Fallback insert if trigger did not run yet (enforces 'student' role per RLS policy)
+    // Fallback insert if trigger did not run yet (enforces 'student' role and 'pending' approval per RLS policy)
     const meta = (user.user_metadata || {}) as Record<string, unknown>;
     const fullName = String(
       meta.full_name || user.email?.split('@')[0] || 'PEMotion Student'
     );
-    const initials = computeInitials(fullName);
+    const fallbackRow = buildNewRegistrationProfileRow({
+      id: user.id,
+      email: (user.email || '').toLowerCase(),
+      fullName,
+      idNumber: meta.student_number ? String(meta.student_number) : null,
+      section: meta.section ? String(meta.section) : 'BSIT 1A - PE 1',
+      department: meta.department ? String(meta.department) : undefined,
+      requestedRole: 'student',
+    });
 
     const { data: insertedProfile, error: insertError } = await supabase
       .from('profiles')
-      .insert({
-        id: user.id,
-        email: (user.email || '').toLowerCase(),
-        full_name: fullName,
-        initials,
-        role: 'student',
-        student_number: meta.student_number
-          ? String(meta.student_number)
-          : null,
-        section: meta.section ? String(meta.section) : 'BSIT 1A - PE 1',
-      })
+      .insert(fallbackRow)
       .select('*')
       .single();
 
@@ -138,6 +149,7 @@ export const AuthService = {
 
   /**
    * Restores any existing Supabase session from AsyncStorage on app startup.
+   * Enforces approval status across all roles.
    */
   async restoreSession(): Promise<UserProfileRecord | null> {
     if (!checkSupabaseConfig().isConfigured) {
@@ -154,11 +166,8 @@ export const AuthService = {
     }
 
     const profile = await this.fetchOrCreateUserProfile(session.user);
-    if (profile.role !== 'admin' && profile.approvalStatus === 'pending') {
-      await supabase.auth.signOut();
-      return null;
-    }
-    if (profile.approvalStatus === 'rejected') {
+    const access = evaluateAccountAccess(profile);
+    if (!access.allowed) {
       await supabase.auth.signOut();
       return null;
     }
@@ -166,7 +175,7 @@ export const AuthService = {
   },
 
   /**
-   * Signs in with email and password via Supabase Auth and verifies the user's role.
+   * Signs in with email and password via Supabase Auth and verifies the user's approval status and role.
    */
   async signInWithPassword(
     email: string,
@@ -193,18 +202,11 @@ export const AuthService = {
 
     const profile = await this.fetchOrCreateUserProfile(data.user);
 
-    // Approval status check: unapproved non-admin accounts are blocked at login
-    if (profile.role !== 'admin' && profile.approvalStatus === 'pending') {
+    // Enforce approval status across ALL roles (student, teacher, admin)
+    const access = evaluateAccountAccess(profile);
+    if (!access.allowed) {
       await supabase.auth.signOut();
-      throw new Error(
-        'Account Pending Approval: Your campus account is awaiting administrator approval. Please wait for confirmation.'
-      );
-    }
-    if (profile.approvalStatus === 'rejected') {
-      await supabase.auth.signOut();
-      throw new Error(
-        'Account Notice: Your registration request was not approved. Please contact the PE Department administrator.'
-      );
+      throw new Error(access.message || PENDING_APPROVAL_LOGIN_MESSAGE);
     }
 
     // Role check if expectedRole is passed (backward compatible with legacy callers)
@@ -228,7 +230,9 @@ export const AuthService = {
 
   /**
    * Registers a new account in Supabase Auth.
-   * Note: Database trigger assigns 'student' by default unless the email is in authorized tables.
+   * Newly registered accounts ALWAYS require administrator approval before they can access
+   * the application. Even if Supabase Auth returns an immediate session on signUp,
+   * this method terminates the session (`signOut`) so the user is never auto-logged in.
    */
   async registerAccount(input: SignUpInput): Promise<AuthSessionResult> {
     assertSupabaseConfigured();
@@ -249,56 +253,87 @@ export const AuthService = {
     }
 
     const emailRedirectTo = getEmailConfirmationRedirectUrl();
-    const idNum = input.idNumber?.trim() || input.studentNumber?.trim() || null;
+    const idNum =
+      input.idNumber?.trim() ||
+      input.studentNumber?.trim() ||
+      input.instructorId?.trim() ||
+      input.adminId?.trim() ||
+      null;
 
-    const { data, error } = await supabase.auth.signUp({
-      email: trimmedEmail,
-      password: input.password,
-      options: {
-        emailRedirectTo,
-        data: {
-          full_name: fullName,
-          first_name: input.firstName?.trim() || null,
-          middle_name: input.middleName?.trim() || null,
-          last_name: input.lastName?.trim() || null,
-          id_number: idNum,
-          student_number: idNum,
-          initials: computeInitials(fullName),
-          section: input.section?.trim() || 'BSIT 1A - PE 1',
-          department: input.department?.trim() || 'Physical Education Dept.',
-          requested_role: input.requestedRole || 'student',
+    isRegistrationInProgress = true;
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email: trimmedEmail,
+        password: input.password,
+        options: {
+          emailRedirectTo,
+          data: {
+            full_name: fullName,
+            first_name: input.firstName?.trim() || null,
+            middle_name: input.middleName?.trim() || null,
+            last_name: input.lastName?.trim() || null,
+            id_number: idNum,
+            student_number: idNum,
+            initials: computeInitials(fullName),
+            section: input.section?.trim() || 'BSIT 1A - PE 1',
+            department: input.department?.trim() || 'Physical Education Dept.',
+            requested_role: input.requestedRole || 'student',
+          },
         },
-      },
-    });
+      });
 
-    if (error) {
-      throw new Error(sanitizeAuthErrorMessage(error.message));
-    }
+      if (error) {
+        throw new Error(sanitizeAuthErrorMessage(error.message));
+      }
 
-    if (!data.user) {
-      throw new Error('Registration could not be completed. Please try again.');
-    }
+      if (!data.user) {
+        throw new Error('Registration could not be completed. Please try again.');
+      }
 
-    // If Supabase email confirmation is enabled on the project, session will be null until confirmed
-    if (!data.session) {
+      // If Supabase email confirmation is enabled on the project, session will be null until confirmed
+      if (!data.session) {
+        return {
+          session: null,
+          profile: null,
+          requiresEmailConfirmation: true,
+        };
+      }
+
+      // A session was created by signUp: ensure profile exists with pending status, then sign out immediately
+      let profile: UserProfileRecord | null = null;
+      try {
+        profile = await this.fetchOrCreateUserProfile(data.user);
+      } catch {
+        // Ignore profile read errors during immediate sign-out
+      }
+
+      // Terminate the auto-created session so the registrant is NEVER automatically logged in
+      await supabase.auth.signOut();
+
       return {
         session: null,
-        profile: null,
-        requiresEmailConfirmation: true,
+        profile: profile
+          ? { ...profile, approvalStatus: 'pending' }
+          : {
+              id: data.user.id,
+              email: trimmedEmail,
+              fullName,
+              initials: computeInitials(fullName),
+              role: 'student',
+              approvalStatus: 'pending',
+              section: input.section?.trim() || 'BSIT 1A - PE 1',
+              department: input.department?.trim() || 'Physical Education Department',
+              campus: 'CvSU-CCAT Campus',
+            },
+        requiresEmailConfirmation: false,
       };
+    } finally {
+      isRegistrationInProgress = false;
     }
-
-    const profile = await this.fetchOrCreateUserProfile(data.user);
-    return {
-      session: data.session,
-      profile,
-      requiresEmailConfirmation: false,
-    };
   },
 
   /**
    * Sends a password reset email via Supabase Auth with mobile deep-link redirection.
-   * Supports runtime-aware overrides (via EXPO_PUBLIC_RESET_REDIRECT_URL or explicit argument).
    */
   async sendPasswordResetEmail(
     email: string,
@@ -354,12 +389,14 @@ export const AuthService = {
 
   /**
    * Establishes an authenticated session from an incoming authentication callback
-   * (e.g. signup confirmation link or OAuth callback) and fetches/provisions the user's profile.
+   * (e.g. signup confirmation link or OAuth callback) and verifies approval status.
    */
   async establishAuthSession(
     params: ParsedAuthUrlParams
   ): Promise<UserProfileRecord | null> {
     assertSupabaseConfigured();
+
+    let user: User | null = null;
 
     if (params.type === 'pkce' && params.code) {
       const { data, error } = await supabase.auth.exchangeCodeForSession(
@@ -370,10 +407,7 @@ export const AuthService = {
           `Confirmation session exchange failed: ${sanitizeAuthErrorMessage(error.message)}`
         );
       }
-      if (data?.user) {
-        return this.fetchOrCreateUserProfile(data.user);
-      }
-      return null;
+      user = data?.user || null;
     } else if (
       params.type === 'token' &&
       params.accessToken &&
@@ -388,12 +422,20 @@ export const AuthService = {
           `Confirmation session restoration failed: ${sanitizeAuthErrorMessage(error.message)}`
         );
       }
-      if (data?.user) {
-        return this.fetchOrCreateUserProfile(data.user);
-      }
+      user = data?.user || null;
+    }
+
+    if (!user) {
       return null;
     }
-    return null;
+
+    const profile = await this.fetchOrCreateUserProfile(user);
+    const access = evaluateAccountAccess(profile);
+    if (!access.allowed) {
+      await supabase.auth.signOut();
+      return null;
+    }
+    return profile;
   },
 
   /**
@@ -485,7 +527,7 @@ export const AuthService = {
   },
 
   /**
-   * Admin Action: Authorizes a new faculty/teacher email so they receive 'teacher' role and auto-approval.
+   * Admin Action: Authorizes a new faculty/teacher email so they receive 'teacher' role upon registration.
    */
   async authorizeTeacherEmail(
     email: string,
@@ -498,7 +540,9 @@ export const AuthService = {
       .from('authorized_teacher_emails')
       .insert({
         email: trimmedEmail,
-        instructor_id: instructorId?.trim() || `FAC-2026-${Math.floor(100 + Math.random() * 900)}`,
+        instructor_id:
+          instructorId?.trim() ||
+          `FAC-2026-${Math.floor(100 + Math.random() * 900)}`,
         department: department?.trim() || 'Physical Education Department',
       });
 
@@ -509,6 +553,7 @@ export const AuthService = {
 
   /**
    * Subscribes to Supabase auth state changes.
+   * Blocks any unapproved or rejected account across all roles and ignores transient registration sessions.
    */
   onAuthStateChange(
     callback: (profile: UserProfileRecord | null) => void
@@ -520,6 +565,9 @@ export const AuthService = {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (isRegistrationInProgress) {
+        return;
+      }
       if (event === 'SIGNED_OUT' || !session?.user) {
         callback(null);
         return;
@@ -531,13 +579,8 @@ export const AuthService = {
       ) {
         try {
           const profile = await this.fetchOrCreateUserProfile(session.user);
-          // Guard against unapproved accounts: do NOT pass to authenticated callback
-          if (profile.role !== 'admin' && profile.approvalStatus === 'pending') {
-            await supabase.auth.signOut();
-            callback(null);
-            return;
-          }
-          if (profile.approvalStatus === 'rejected') {
+          const access = evaluateAccountAccess(profile);
+          if (!access.allowed) {
             await supabase.auth.signOut();
             callback(null);
             return;

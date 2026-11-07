@@ -27,6 +27,10 @@ import {
   toAdminProfileView,
   parseRecoveryUrl,
   parseAuthUrl,
+  PENDING_APPROVAL_REGISTRATION_MESSAGE,
+  PENDING_APPROVAL_LOGIN_MESSAGE,
+  REJECTED_ACCOUNT_LOGIN_MESSAGE,
+  evaluateAccountAccess,
 } from '../services/authService';
 import { CloudAssessmentRepository } from '../services/cloudAssessmentRepository';
 import { LoginScreen } from '../screens/auth/LoginScreen';
@@ -225,25 +229,21 @@ export const AppNavigator: React.FC = () => {
 
     const unsubscribe = AuthService.onAuthStateChange((profile) => {
       if (!mounted) return;
-      if (profile && profile.role !== 'admin' && profile.approvalStatus === 'pending') {
-        if (authScreenRef.current !== 'login') {
-          Alert.alert(
-            'Account Pending Approval',
-            'Your campus account is awaiting administrator approval. Please wait for verification before logging in.'
-          );
+      if (profile) {
+        const access = evaluateAccountAccess(profile);
+        if (!access.allowed) {
+          if (authScreenRef.current !== 'login' && authScreenRef.current !== 'register') {
+            Alert.alert(
+              access.status === 'pending' ? 'Account Pending Approval' : 'Account Notice',
+              access.errorMessage ||
+                (access.status === 'pending'
+                  ? PENDING_APPROVAL_LOGIN_MESSAGE
+                  : REJECTED_ACCOUNT_LOGIN_MESSAGE)
+            );
+          }
+          setAuthenticatedProfile(null);
+          return;
         }
-        setAuthenticatedProfile(null);
-        return;
-      }
-      if (profile && profile.approvalStatus === 'rejected') {
-        if (authScreenRef.current !== 'login') {
-          Alert.alert(
-            'Account Notice',
-            'Your registration request was not approved. Please contact the PE Department administrator.'
-          );
-        }
-        setAuthenticatedProfile(null);
-        return;
       }
       setAuthenticatedProfile(profile);
       if (!profile) {
@@ -328,7 +328,7 @@ export const AppNavigator: React.FC = () => {
           setIsRestoringSession(true);
           try {
             const profile = await AuthService.establishAuthSession(parsed);
-            if (profile && mounted) {
+            if (profile && evaluateAccountAccess(profile).allowed && mounted) {
               handleAuthenticated(profile);
               Alert.alert(
                 'Email Verified Successfully',
@@ -338,7 +338,7 @@ export const AppNavigator: React.FC = () => {
               setAuthScreen('login');
               Alert.alert(
                 'Email Confirmed',
-                'Your email address has been verified. Please sign in with your credentials to access your dashboard.'
+                PENDING_APPROVAL_REGISTRATION_MESSAGE
               );
             }
           } catch (err) {
@@ -348,7 +348,7 @@ export const AppNavigator: React.FC = () => {
                 'Email Verification Notice',
                 err instanceof Error
                   ? err.message
-                  : 'Your email verification link has been processed. If your account is confirmed, please sign in with your password.'
+                  : PENDING_APPROVAL_REGISTRATION_MESSAGE
               );
             }
           } finally {
@@ -361,7 +361,7 @@ export const AppNavigator: React.FC = () => {
             setAuthScreen('login');
             Alert.alert(
               'Email Verified',
-              'Your email address has been verified successfully. Please sign in with your credentials to continue.'
+              PENDING_APPROVAL_REGISTRATION_MESSAGE
             );
           }
         }
@@ -385,6 +385,11 @@ export const AppNavigator: React.FC = () => {
 
   // Auth Handlers
   const handleAuthenticated = (profile: UserProfileRecord) => {
+    const access = evaluateAccountAccess(profile);
+    if (!access.allowed) {
+      setAuthenticatedProfile(null);
+      return;
+    }
     setAuthenticatedProfile(profile);
     setLoginRolePreference(profile.role);
     if (profile.role === 'student') {
@@ -436,22 +441,13 @@ export const AppNavigator: React.FC = () => {
       requestedRole: params.requestedRole || 'student',
     });
 
-    const isPending = result.profile && result.profile.approvalStatus === 'pending';
-    const roleNotice = isPending
-      ? 'Your registration has been submitted and is pending administrator verification. An administrator must approve your account before you can log in.'
-      : undefined;
-
-    if (
-      result.profile &&
-      !result.requiresEmailConfirmation &&
-      result.profile.approvalStatus === 'approved'
-    ) {
-      handleAuthenticated(result.profile);
-    }
+    // Newly registered accounts must NEVER automatically enter the application.
+    // All newly registered accounts remain pending administrator approval.
+    setAuthenticatedProfile(null);
 
     return {
       requiresEmailConfirmation: Boolean(result.requiresEmailConfirmation),
-      roleNotice,
+      roleNotice: PENDING_APPROVAL_REGISTRATION_MESSAGE,
     };
   };
 
@@ -492,16 +488,17 @@ export const AppNavigator: React.FC = () => {
     section: string;
     department?: string;
   }) => {
-    const created = await CloudAssessmentRepository.createAdminClass(input);
+    const created = await CloudAssessmentRepository.createAdminClass(
+      input,
+      authenticatedProfile
+    );
     setAdminClassesList((prev) => [
-      {
-        ...created,
-        department: input.department || 'Physical Education Department',
-        totalStudents: 0,
-      },
-      ...prev,
+      created,
+      ...prev.filter((item) => item.id !== created.id),
     ]);
-    setAvailableClasses((prev) => [created.section, ...prev]);
+    setAvailableClasses((prev) =>
+      Array.from(new Set([created.section, ...prev]))
+    );
   };
 
   const handleForgotPasswordSubmit = async (email: string) => {

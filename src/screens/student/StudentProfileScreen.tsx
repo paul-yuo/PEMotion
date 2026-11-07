@@ -7,6 +7,8 @@ import {
   Alert,
   Modal,
   TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
@@ -236,7 +238,10 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
         animationType="slide"
         onRequestClose={() => setIsPassModalOpen(false)}
       >
-        <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+        <KeyboardAvoidingView
+          style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View style={[styles.modalContainer, { backgroundColor: colors.surface }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
@@ -250,41 +255,48 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
               </TouchableOpacity>
             </View>
 
-            <Input
-              label="New Password"
-              placeholder="At least 6 characters"
-              value={newPassword}
-              onChangeText={setNewPassword}
-              leftIcon="lock"
-              isPassword
-            />
-
-            <Input
-              label="Confirm New Password"
-              placeholder="Re-enter new password"
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              leftIcon="lock"
-              isPassword
-            />
-
-            <View style={styles.modalFooter}>
-              <Button
-                title="Cancel"
-                variant="outline"
-                onPress={() => setIsPassModalOpen(false)}
-                style={{ flex: 1, marginRight: SPACING.sm }}
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <Input
+                label="New Password"
+                placeholder="At least 6 characters"
+                value={newPassword}
+                onChangeText={setNewPassword}
+                leftIcon="lock"
+                isPassword
               />
-              <Button
-                title="Update"
-                variant="primary"
-                onPress={handleSavePassword}
-                loading={savingPass}
-                style={{ flex: 1, marginLeft: SPACING.sm }}
+
+              <Input
+                label="Confirm New Password"
+                placeholder="Re-enter new password"
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                onSubmitEditing={handleSavePassword}
+                returnKeyType="done"
+                leftIcon="lock"
+                isPassword
               />
-            </View>
+
+              <View style={styles.modalFooter}>
+                <Button
+                  title="Cancel"
+                  variant="outline"
+                  onPress={() => setIsPassModalOpen(false)}
+                  style={{ flex: 1, marginRight: SPACING.sm }}
+                />
+                <Button
+                  title="Update"
+                  variant="primary"
+                  onPress={handleSavePassword}
+                  loading={savingPass}
+                  style={{ flex: 1, marginLeft: SPACING.sm }}
+                />
+              </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <AvatarActionModal

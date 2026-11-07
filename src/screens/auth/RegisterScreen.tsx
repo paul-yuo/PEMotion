@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   Platform,
   ScrollView,
   Alert,
+  Keyboard,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SHADOWS, SPACING, GREEN_PALETTE } from '../../constants/theme';
@@ -17,7 +18,10 @@ import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
 import { AnimatedWaveBackground } from '../../components/auth/AnimatedWaveBackground';
 import { PasswordStrengthMeter } from '../../components/auth/PasswordStrengthMeter';
-import { formatFullName } from '../../services/backendMappers';
+import {
+  formatFullName,
+  PENDING_APPROVAL_REGISTRATION_MESSAGE,
+} from '../../services/backendMappers';
 
 interface RegisterScreenProps {
   isSupabaseConfigured?: boolean;
@@ -40,6 +44,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   onNavigateLogin,
 }) => {
   const { colors } = useTheme();
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [firstName, setFirstName] = useState('');
   const [middleName, setMiddleName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -49,9 +54,34 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates?.height || 260);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const handleFieldFocus = (scrollOffsetY: number) => {
+    setTimeout(() => {
+      scrollViewRef.current?.scrollTo({ y: scrollOffsetY, animated: true });
+    }, 120);
+  };
 
   const handleRegister = async () => {
     setErrorMsg(null);
+    Keyboard.dismiss();
 
     const fName = firstName.trim();
     const lName = lastName.trim();
@@ -94,19 +124,19 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         requestedRole: 'student',
       });
 
+      const confirmationMessage =
+        result.roleNotice || PENDING_APPROVAL_REGISTRATION_MESSAGE;
+
       if (result.requiresEmailConfirmation) {
         Alert.alert(
-          'Verify Your Campus Email',
-          `A confirmation link has been sent to ${trimmedEmail}. Please verify your email before logging in.${
-            result.roleNotice ? `\n\n${result.roleNotice}` : ''
-          }`,
+          'Registration Submitted — Pending Approval',
+          `${confirmationMessage}\n\nA verification link has also been sent to ${trimmedEmail}.`,
           [{ text: 'Back to Login', onPress: onNavigateLogin }]
         );
       } else {
         Alert.alert(
-          'Account Registration Submitted',
-          result.roleNotice ||
-            'Your account registration has been submitted successfully and is queued for administrator approval. You will be able to log in once confirmed.',
+          'Registration Submitted — Pending Approval',
+          confirmationMessage,
           [{ text: 'Back to Login', onPress: onNavigateLogin }]
         );
       }
@@ -128,11 +158,21 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 
       <KeyboardAvoidingView
         style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 24 : 0}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          ref={scrollViewRef}
+          contentContainerStyle={[
+            styles.scrollContent,
+            keyboardHeight > 0 && {
+              justifyContent: 'flex-start',
+              paddingBottom: keyboardHeight + SPACING.xl,
+            },
+          ]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           showsVerticalScrollIndicator={false}
         >
           {/* App Logo & Header */}
@@ -220,6 +260,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 setLastName(text);
                 if (errorMsg) setErrorMsg(null);
               }}
+              onFocus={() => handleFieldFocus(110)}
               leftIcon="user"
             />
 
@@ -231,6 +272,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 setIdNumber(text);
                 if (errorMsg) setErrorMsg(null);
               }}
+              onFocus={() => handleFieldFocus(180)}
               leftIcon="credit-card"
             />
 
@@ -242,6 +284,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 setEmail(text);
                 if (errorMsg) setErrorMsg(null);
               }}
+              onFocus={() => handleFieldFocus(250)}
               leftIcon="mail"
               autoCapitalize="none"
               keyboardType="email-address"
@@ -255,6 +298,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 setPassword(text);
                 if (errorMsg) setErrorMsg(null);
               }}
+              onFocus={() => handleFieldFocus(330)}
               leftIcon="lock"
               isPassword
             />
@@ -274,6 +318,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 setConfirmPassword(text);
                 if (errorMsg) setErrorMsg(null);
               }}
+              onFocus={() => handleFieldFocus(420)}
+              onSubmitEditing={handleRegister}
+              returnKeyType="done"
               leftIcon="lock"
               isPassword
             />

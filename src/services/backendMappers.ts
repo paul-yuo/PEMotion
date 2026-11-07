@@ -295,10 +295,12 @@ export function mapRowToProfileRecord(
   const approvalStatus: ApprovalStatus =
     rawApproval === 'approved'
       ? 'approved'
-      : rawApproval === 'rejected'
+      : rawApproval === 'rejected' ||
+        rawApproval === 'suspended' ||
+        rawApproval === 'disabled'
       ? 'rejected'
       : rawApproval === 'pending'
-      ? (safeRole === 'admin' ? 'approved' : 'pending')
+      ? 'pending'
       : 'approved'; // Default legacy rows without explicit 'pending' status to 'approved'
 
   return {
@@ -730,3 +732,301 @@ export function mergeServerAndQueuedSubmissions(
 
   return merged;
 }
+
+export const PENDING_APPROVAL_REGISTRATION_MESSAGE =
+  'Your registration has been submitted successfully. Your account is currently pending administrator approval. You will be able to log in once your registration has been approved.';
+
+export const PENDING_APPROVAL_LOGIN_MESSAGE =
+  'Account Pending Approval: Your registration has been submitted and is currently pending administrator approval. You will be able to log in once your registration has been approved.';
+
+export const REJECTED_ACCOUNT_LOGIN_MESSAGE =
+  'Account Rejected: Your registration request was rejected by the administrator. Please contact the PE Department administration for assistance.';
+
+export interface AccountAccessEvaluation {
+  allowed: boolean;
+  status: ApprovalStatus;
+  message: string | null;
+  errorMessage?: string;
+}
+
+/**
+ * Evaluates whether a user profile is permitted to access the authenticated application.
+ * Enforces administrator approval across ALL roles ('student', 'teacher', 'admin').
+ */
+export function evaluateAccountAccess(
+  profile: Partial<UserProfileRecord> | null | undefined
+): AccountAccessEvaluation {
+  if (!profile) {
+    return {
+      allowed: false,
+      status: 'pending',
+      message: PENDING_APPROVAL_LOGIN_MESSAGE,
+      errorMessage: PENDING_APPROVAL_LOGIN_MESSAGE,
+    };
+  }
+
+  if (profile.approvalStatus === 'pending') {
+    return {
+      allowed: false,
+      status: 'pending',
+      message: PENDING_APPROVAL_LOGIN_MESSAGE,
+      errorMessage: PENDING_APPROVAL_LOGIN_MESSAGE,
+    };
+  }
+
+  if (profile.approvalStatus === 'rejected') {
+    return {
+      allowed: false,
+      status: 'rejected',
+      message: REJECTED_ACCOUNT_LOGIN_MESSAGE,
+      errorMessage: REJECTED_ACCOUNT_LOGIN_MESSAGE,
+    };
+  }
+
+  return {
+    allowed: true,
+    status: 'approved',
+    message: null,
+  };
+}
+
+/**
+ * Builds the initial profile record for a newly registered account.
+ * Regardless of requestedRole ('student', 'teacher', or 'admin'), new registrations:
+ *  1. Never self-grant administrative or teacher privileges from client input.
+ *  2. Always receive `approval_status = 'pending'` until approved by an administrator.
+ */
+export function buildNewRegistrationProfileRow(input: {
+  id?: string;
+  userId?: string;
+  email: string;
+  fullName?: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
+  idNumber?: string | null;
+  section?: string | null;
+  department?: string | null;
+  requestedRole?: UserRole;
+  preAuthorizedRole?: UserRole;
+}): Record<string, unknown> {
+  const safeRole: UserRole =
+    input.preAuthorizedRole === 'admin'
+      ? 'admin'
+      : input.preAuthorizedRole === 'teacher'
+      ? 'teacher'
+      : 'student';
+
+  const assembledName =
+    (input.fullName || '').trim() ||
+    formatFullName(input.firstName || '', input.middleName, input.lastName || '') ||
+    'Campus User';
+  const idNum = (input.idNumber || '').trim() || null;
+
+  return {
+    id: input.id || input.userId || '',
+    email: (input.email || '').trim().toLowerCase(),
+    full_name: assembledName,
+    initials: computeInitials(assembledName),
+    role: safeRole,
+    approval_status: 'pending',
+    student_number: safeRole === 'student' ? idNum || '2026-00142' : null,
+    instructor_id: safeRole === 'teacher' ? idNum || 'FAC-2026-019' : null,
+    admin_id: safeRole === 'admin' ? idNum || 'ADM-2026-001' : null,
+    section: (input.section || '').trim() || 'BSIT 1A - PE 1',
+    department:
+      (input.department || '').trim() ||
+      (safeRole === 'admin'
+        ? 'Office of the Administrator'
+        : 'Physical Education Department'),
+    campus: 'CvSU-CCAT Campus',
+  };
+}
+
+export interface AdminClassInput {
+  code: string;
+  name: string;
+  section: string;
+  department?: string;
+  teacherId?: string;
+}
+
+export interface AdminClassModel {
+  id: string;
+  code: string;
+  name: string;
+  section: string;
+  department: string;
+  totalStudents: number;
+  createdBy?: string;
+  createdAt?: string;
+}
+
+export interface AdminClassValidationResult {
+  valid: boolean;
+  errorMessage?: string;
+  payload?: {
+    code: string;
+    name: string;
+    section: string;
+    department: string;
+    total_students: number;
+    created_by: string | null;
+    teacher_id: string | null;
+    description: string;
+  };
+}
+
+/**
+ * Validates admin authorization, required fields, and duplicate section prevention
+ * before inserting a class into `public.classes`.
+ */
+export function validateAndBuildAdminClassPayload(
+  input: AdminClassInput,
+  callerProfile?: Partial<UserProfileRecord> | null,
+  existingSections: string[] = []
+): AdminClassValidationResult {
+  if (callerProfile) {
+    if (callerProfile.role !== 'admin') {
+      return {
+        valid: false,
+        errorMessage:
+          'Unauthorized: Only administrator accounts can create class sections.',
+      };
+    }
+    if (callerProfile.approvalStatus && callerProfile.approvalStatus !== 'approved') {
+      return {
+        valid: false,
+        errorMessage:
+          'Unauthorized: Your administrator account must be approved before managing classes.',
+      };
+    }
+  }
+
+  const code = (input.code || '').trim().toUpperCase();
+  const name = (input.name || '').trim();
+  const section = (input.section || '').trim();
+  const department =
+    (input.department || '').trim() || 'Physical Education Department';
+
+  if (!code || !name || !section) {
+    return {
+      valid: false,
+      errorMessage:
+        'Missing Required Fields: Please provide Course Code, Subject Title, and Section Designation.',
+    };
+  }
+
+  if (section.length < 2 || name.length < 2) {
+    return {
+      valid: false,
+      errorMessage:
+        'Invalid Class Details: Subject Title and Section Designation must be at least 2 characters long.',
+    };
+  }
+
+  const normalizedSection = section.toLowerCase();
+  const isDuplicate = existingSections.some(
+    (s) => s.trim().toLowerCase() === normalizedSection
+  );
+  if (isDuplicate) {
+    return {
+      valid: false,
+      errorMessage: `Duplicate Class Section: Section "${section}" already exists.`,
+    };
+  }
+
+  const descriptionJson = JSON.stringify({
+    code,
+    subjectName: name,
+    section,
+    department,
+    totalStudents: 30,
+  });
+
+  return {
+    valid: true,
+    payload: {
+      code,
+      name,
+      section,
+      department,
+      total_students: 30,
+      created_by: callerProfile?.id || null,
+      teacher_id: input.teacherId || null,
+      description: descriptionJson,
+    },
+  };
+}
+
+/**
+ * Maps a raw `public.classes` row (either full schema or legacy description-backed row)
+ * into a strongly-typed `AdminClassModel`.
+ */
+export function mapClassRowToAdminClassModel(
+  row: Record<string, unknown>
+): AdminClassModel {
+  let parsedDesc: {
+    code?: string;
+    subjectName?: string;
+    section?: string;
+    department?: string;
+    totalStudents?: number;
+  } | null = null;
+
+  if (typeof row.description === 'string') {
+    const trimmedDesc = row.description.trim();
+    if (trimmedDesc.startsWith('{')) {
+      try {
+        parsedDesc = JSON.parse(trimmedDesc);
+      } catch {
+        parsedDesc = null;
+      }
+    } else if (trimmedDesc.includes('|')) {
+      const parts = trimmedDesc.split('|').map((p) => p.trim());
+      parsedDesc = {
+        code: parts[0] || undefined,
+        subjectName: parts[1] || undefined,
+        department: parts[2] || undefined,
+      };
+    }
+  }
+
+  const rawSection =
+    typeof row.section === 'string' && row.section.trim()
+      ? row.section.trim()
+      : parsedDesc?.section || String(row.name || 'BSIT 1A - PE 1');
+
+  const rawName =
+    parsedDesc?.subjectName ||
+    (typeof row.section === 'string' && row.section.trim()
+      ? String(row.name || 'Movement Enhancement')
+      : String(row.name || 'Movement Enhancement'));
+
+  const rawCode =
+    typeof row.code === 'string' && row.code.trim()
+      ? row.code.trim()
+      : parsedDesc?.code || 'PE 1';
+
+  const rawDepartment =
+    typeof row.department === 'string' && row.department.trim()
+      ? row.department.trim()
+      : parsedDesc?.department || 'Physical Education Department';
+
+  const rawStudents =
+    typeof row.total_students === 'number'
+      ? row.total_students
+      : parsedDesc?.totalStudents ?? 30;
+
+  return {
+    id: String(row.id),
+    code: rawCode,
+    name: rawName,
+    section: rawSection,
+    department: rawDepartment,
+    totalStudents: rawStudents,
+    createdBy: row.created_by ? String(row.created_by) : undefined,
+    createdAt: row.created_at ? String(row.created_at) : undefined,
+  };
+}
+

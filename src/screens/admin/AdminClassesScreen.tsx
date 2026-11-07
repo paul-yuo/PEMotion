@@ -8,6 +8,9 @@ import {
   Modal,
   Alert,
   TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  Keyboard,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
@@ -39,7 +42,7 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
   classes,
   onCreateClass,
 }) => {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [code, setCode] = useState('PE 1');
@@ -47,6 +50,7 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
   const [section, setSection] = useState('');
   const [department, setDepartment] = useState('Physical Education Department');
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const filtered = classes.filter((c) => {
     if (!search.trim()) return true;
@@ -60,33 +64,55 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
   });
 
   const handleCreate = async () => {
-    if (!code.trim() || !name.trim() || !section.trim()) {
-      Alert.alert(
-        'Missing Required Fields',
-        'Please fill in Course Code, Subject Title, and Section Designation.'
-      );
+    if (submitting) return;
+    setFormError(null);
+    Keyboard.dismiss();
+
+    const trimmedCode = code.trim().toUpperCase();
+    const trimmedName = name.trim();
+    const trimmedSection = section.trim();
+    const trimmedDept = department.trim() || 'Physical Education Department';
+
+    if (!trimmedCode || !trimmedName || !trimmedSection) {
+      const msg = 'Please fill in Course Code, Subject Title, and Section Designation.';
+      setFormError(msg);
+      Alert.alert('Missing Required Fields', msg);
+      return;
+    }
+
+    const isDuplicate = classes.some(
+      (existing) => existing.section.trim().toLowerCase() === trimmedSection.toLowerCase()
+    );
+    if (isDuplicate) {
+      const msg = `Class section "${trimmedSection}" already exists.`;
+      setFormError(msg);
+      Alert.alert('Duplicate Class Section', msg);
       return;
     }
 
     setSubmitting(true);
     try {
       await onCreateClass({
-        code: code.trim().toUpperCase(),
-        name: name.trim(),
-        section: section.trim(),
-        department: department.trim() || 'Physical Education Department',
+        code: trimmedCode,
+        name: trimmedName,
+        section: trimmedSection,
+        department: trimmedDept,
       });
       Alert.alert(
         'Class Section Published',
-        `Section "${section.trim()}" is now created and will immediately appear in instructor activity assignment dropdowns.`
+        `Section "${trimmedSection}" has been created and is now available in instructor activity assignment dropdowns.`
       );
+      setCode('PE 1');
+      setName('Movement Enhancement');
       setSection('');
+      setDepartment('Physical Education Department');
+      setFormError(null);
       setIsModalOpen(false);
     } catch (err) {
-      Alert.alert(
-        'Failed to Create Class',
-        err instanceof Error ? err.message : 'Could not create class section.'
-      );
+      const message =
+        err instanceof Error ? err.message : 'Could not create class section.';
+      setFormError(message);
+      Alert.alert('Failed to Create Class', message);
     } finally {
       setSubmitting(false);
     }
@@ -234,20 +260,27 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
         visible={isModalOpen}
         transparent
         animationType="slide"
-        onRequestClose={() => setIsModalOpen(false)}
+        onRequestClose={() => {
+          setFormError(null);
+          setIsModalOpen(false);
+        }}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View
             style={[
               styles.modalCard,
               {
                 backgroundColor: colors.surface,
                 borderColor: colors.border,
+                maxHeight: '88%',
               },
             ]}
           >
             <View style={styles.modalHeader}>
-              <View>
+              <View style={{ flex: 1, paddingRight: SPACING.sm }}>
                 <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
                   Add Academic Class Section
                 </Text>
@@ -255,62 +288,115 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
                   Creates section for student enrollment and instructor assignments
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => setIsModalOpen(false)}>
+              <TouchableOpacity
+                onPress={() => {
+                  setFormError(null);
+                  setIsModalOpen(false);
+                }}
+              >
                 <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <Input
-              label="Course Code *"
-              placeholder="e.g. PE 1 or PATHFit 1"
-              value={code}
-              onChangeText={setCode}
-              leftIcon="book"
-              autoCapitalize="characters"
-            />
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {formError ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    backgroundColor: colors.errorLight || '#FEF2F2',
+                    borderWidth: 1,
+                    borderColor: colors.errorBorder || '#FECACA',
+                    borderRadius: RADIUS.md,
+                    padding: SPACING.sm,
+                    marginBottom: SPACING.md,
+                  }}
+                >
+                  <Feather
+                    name="alert-circle"
+                    size={16}
+                    color={colors.error}
+                    style={{ marginRight: 8 }}
+                  />
+                  <Text style={{ flex: 1, fontSize: 12, color: colors.error, fontWeight: '600' }}>
+                    {formError}
+                  </Text>
+                </View>
+              ) : null}
 
-            <Input
-              label="Subject Title *"
-              placeholder="e.g. Movement Enhancement"
-              value={name}
-              onChangeText={setName}
-              leftIcon="award"
-            />
-
-            <Input
-              label="Section Designation *"
-              placeholder="e.g. BSIT 1A - PE 1"
-              value={section}
-              onChangeText={setSection}
-              leftIcon="users"
-            />
-
-            <Input
-              label="Department"
-              placeholder="Physical Education Department"
-              value={department}
-              onChangeText={setDepartment}
-              leftIcon="briefcase"
-              containerStyle={{ marginBottom: SPACING.md }}
-            />
-
-            <View style={styles.modalFooter}>
-              <Button
-                title="Cancel"
-                variant="outline"
-                onPress={() => setIsModalOpen(false)}
-                style={{ flex: 1, marginRight: SPACING.sm }}
+              <Input
+                label="Course Code *"
+                placeholder="e.g. PE 1 or PATHFit 1"
+                value={code}
+                onChangeText={(val) => {
+                  setCode(val);
+                  if (formError) setFormError(null);
+                }}
+                leftIcon="book"
+                autoCapitalize="characters"
               />
-              <Button
-                title="Save Section"
-                variant="secondary"
-                onPress={handleCreate}
-                loading={submitting}
-                style={{ flex: 1.4 }}
+
+              <Input
+                label="Subject Title *"
+                placeholder="e.g. Movement Enhancement"
+                value={name}
+                onChangeText={(val) => {
+                  setName(val);
+                  if (formError) setFormError(null);
+                }}
+                leftIcon="award"
               />
-            </View>
+
+              <Input
+                label="Section Designation *"
+                placeholder="e.g. BSIT 1A - PE 1"
+                value={section}
+                onChangeText={(val) => {
+                  setSection(val);
+                  if (formError) setFormError(null);
+                }}
+                leftIcon="users"
+              />
+
+              <Input
+                label="Department"
+                placeholder="Physical Education Department"
+                value={department}
+                onChangeText={(val) => {
+                  setDepartment(val);
+                  if (formError) setFormError(null);
+                }}
+                onSubmitEditing={handleCreate}
+                returnKeyType="done"
+                leftIcon="briefcase"
+                containerStyle={{ marginBottom: SPACING.md }}
+              />
+
+              <View style={styles.modalFooter}>
+                <Button
+                  title="Cancel"
+                  variant="outline"
+                  onPress={() => {
+                    setFormError(null);
+                    setIsModalOpen(false);
+                  }}
+                  style={{ flex: 1, marginRight: SPACING.sm }}
+                />
+                <Button
+                  title="Save Section"
+                  variant="secondary"
+                  onPress={handleCreate}
+                  loading={submitting}
+                  disabled={submitting}
+                  style={{ flex: 1.4 }}
+                />
+              </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
