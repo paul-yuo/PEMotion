@@ -197,6 +197,8 @@ export class ExercisePoseAnalyzer {
 
   // Session telemetry
   private sessionStartMs: number = Date.now();
+  private activeSessionMs: number = 0;
+  private repTimestampsMs: number[] = [];
   private framesProcessed: number = 0;
   private validPoseFrames: number = 0;
   private postureValidFrames: number = 0;
@@ -226,6 +228,8 @@ export class ExercisePoseAnalyzer {
     this.rightLungeReps = 0;
     this.currentLungeLeadSide = null;
     this.sessionStartMs = Date.now();
+    this.activeSessionMs = 0;
+    this.repTimestampsMs = [];
     this.framesProcessed = 0;
     this.validPoseFrames = 0;
     this.postureValidFrames = 0;
@@ -396,6 +400,10 @@ export class ExercisePoseAnalyzer {
         ? timestampMs - this.lastFrameTimestampMs
         : undefined;
     this.lastFrameTimestampMs = timestampMs;
+    if (dtMs !== undefined && dtMs > 0) {
+      // Cap per-frame delta at 2000ms so pauses or camera stalls never inflate active workout duration
+      this.activeSessionMs += Math.min(2000, dtMs);
+    }
 
     let snapshot: ExerciseAnalysisSnapshot;
     switch (this.exerciseType) {
@@ -552,6 +560,7 @@ export class ExercisePoseAnalyzer {
         timestampMs - this.lastRepTimestampMs >= EXERCISE_THRESHOLDS.MIN_REP_INTERVAL_MS
       ) {
         this.repCount += 1;
+        this.repTimestampsMs.push(timestampMs);
         this.reachedBottomInCurrentCycle = false;
         this.lastRepTimestampMs = timestampMs;
         this.phase = 'ready';
@@ -567,9 +576,6 @@ export class ExercisePoseAnalyzer {
       if (!torsoUpright) {
         feedback = 'Keep your chest upright — avoid leaning your torso too far forward.';
       } else {
-        if (this.phase === 'descending' || this.phase === 'bottom') {
-          this.reachedBottomInCurrentCycle = true;
-        }
         this.transitionWithHysteresis('bottom', dtMs);
         if (this.phase === 'bottom') {
           this.reachedBottomInCurrentCycle = true;
@@ -690,6 +696,7 @@ export class ExercisePoseAnalyzer {
         timestampMs - this.lastRepTimestampMs >= EXERCISE_THRESHOLDS.MIN_REP_INTERVAL_MS
       ) {
         this.repCount += 1;
+        this.repTimestampsMs.push(timestampMs);
         this.reachedBottomInCurrentCycle = false;
         this.lastRepTimestampMs = timestampMs;
         this.phase = 'ready';
@@ -704,9 +711,6 @@ export class ExercisePoseAnalyzer {
       if (!isAligned) {
         feedback = 'Keep your hips aligned with your shoulders — avoid sagging or piking.';
       } else {
-        if (this.phase === 'descending' || this.phase === 'bottom') {
-          this.reachedBottomInCurrentCycle = true;
-        }
         this.transitionWithHysteresis('bottom', dtMs);
         if (this.phase === 'bottom') {
           this.reachedBottomInCurrentCycle = true;
@@ -748,6 +752,8 @@ export class ExercisePoseAnalyzer {
   ): ExerciseAnalysisSnapshot {
     const lShoulder = landmarks[POSE_LANDMARK_INDEX.LEFT_SHOULDER];
     const rShoulder = landmarks[POSE_LANDMARK_INDEX.RIGHT_SHOULDER];
+    const lHip = landmarks[POSE_LANDMARK_INDEX.LEFT_HIP];
+    const rHip = landmarks[POSE_LANDMARK_INDEX.RIGHT_HIP];
     const lWrist = landmarks[POSE_LANDMARK_INDEX.LEFT_WRIST];
     const rWrist = landmarks[POSE_LANDMARK_INDEX.RIGHT_WRIST];
     const lAnkle = landmarks[POSE_LANDMARK_INDEX.LEFT_ANKLE];
@@ -761,6 +767,7 @@ export class ExercisePoseAnalyzer {
     this.smoothedPrimaryAngle = spreadRatio;
 
     const meanShoulderY = (lShoulder.y + rShoulder.y) / 2;
+    const meanHipY = (lHip.y + rHip.y) / 2;
     const meanWristY = (lWrist.y + rWrist.y) / 2;
     const handsOverhead =
       meanWristY < meanShoulderY - EXERCISE_THRESHOLDS.JUMPING_JACK.WRIST_ABOVE_SHOULDER_MARGIN;
@@ -769,13 +776,25 @@ export class ExercisePoseAnalyzer {
     const T = EXERCISE_THRESHOLDS.JUMPING_JACK;
     const isOpenPosition = handsOverhead && spreadRatio >= T.OPEN_ANKLE_RATIO_MIN;
     const isClosedPosition = handsDown && spreadRatio <= T.CLOSED_ANKLE_RATIO_MAX;
+    const isUpright = meanShoulderY < meanHipY - 0.08;
+    const isTransitionCoordinated =
+      !handsOverhead &&
+      !handsDown &&
+      spreadRatio > T.CLOSED_ANKLE_RATIO_MAX &&
+      spreadRatio < T.OPEN_ANKLE_RATIO_MIN;
+    const isPostureValid =
+      isUpright && (isOpenPosition || isClosedPosition || isTransitionCoordinated);
 
-    this.postureValidFrames += 1;
+    if (isPostureValid) {
+      this.postureValidFrames += 1;
+    }
     let feedback = 'Start with feet together and arms at your sides.';
 
     if (isOpenPosition) {
-      this.reachedBottomInCurrentCycle = true;
       this.transitionWithHysteresis('open', dtMs);
+      if (this.phase === 'open') {
+        this.reachedBottomInCurrentCycle = true;
+      }
       feedback = 'Open position detected! Jump feet back together and lower arms.';
     } else if (isClosedPosition) {
       if (
@@ -783,6 +802,7 @@ export class ExercisePoseAnalyzer {
         timestampMs - this.lastRepTimestampMs >= EXERCISE_THRESHOLDS.MIN_REP_INTERVAL_MS
       ) {
         this.repCount += 1;
+        this.repTimestampsMs.push(timestampMs);
         this.reachedBottomInCurrentCycle = false;
         this.lastRepTimestampMs = timestampMs;
         this.phase = 'ready';
@@ -802,7 +822,7 @@ export class ExercisePoseAnalyzer {
       phase: this.phase,
       repCount: this.repCount,
       holdSeconds: 0,
-      isPostureValid: true,
+      isPostureValid,
       isBodyVisible: true,
       visibilityScore: avgVisibility,
       primaryMetricLabel: 'Stance Ratio',
@@ -848,14 +868,19 @@ export class ExercisePoseAnalyzer {
     const T = EXERCISE_THRESHOLDS.LUNGES;
     const hasSplitStance = ankleSeparation >= T.MIN_KNEE_SEPARATION;
     const isRearKneeBent = rearKnee <= T.BOTTOM_REAR_KNEE_MAX;
-    this.postureValidFrames += 1;
+    const isStandingUpright =
+      leadKnee >= T.STANDING_KNEE_ANGLE_MIN && rearKnee >= T.STANDING_KNEE_ANGLE_MIN;
+    const isPostureValid =
+      isStandingUpright ||
+      (hasSplitStance && (leadKnee > T.BOTTOM_LEAD_KNEE_MAX || isRearKneeBent));
+
+    if (isPostureValid) {
+      this.postureValidFrames += 1;
+    }
 
     let feedback = 'Stand tall, then step one leg forward into a lunge.';
 
-    if (
-      leadKnee >= T.STANDING_KNEE_ANGLE_MIN &&
-      rearKnee >= T.STANDING_KNEE_ANGLE_MIN
-    ) {
+    if (isStandingUpright) {
       if (
         this.reachedBottomInCurrentCycle &&
         timestampMs - this.lastRepTimestampMs >= EXERCISE_THRESHOLDS.MIN_REP_INTERVAL_MS
@@ -868,6 +893,7 @@ export class ExercisePoseAnalyzer {
           this.leftLungeReps += 1;
         }
         this.repCount += 1;
+        this.repTimestampsMs.push(timestampMs);
         const sideLabel = this.currentLungeLeadSide
           ? `${this.currentLungeLeadSide.toUpperCase()} leg`
           : 'Lunge';
@@ -884,9 +910,6 @@ export class ExercisePoseAnalyzer {
       if (!isRearKneeBent) {
         feedback = `Bend your trailing knee toward the floor (${Math.round(rearKnee)}° > ${T.BOTTOM_REAR_KNEE_MAX}°).`;
       } else {
-        if (this.phase === 'descending' || this.phase === 'bottom') {
-          this.reachedBottomInCurrentCycle = true;
-        }
         this.transitionWithHysteresis('bottom', dtMs);
         if (this.phase === 'bottom') {
           this.reachedBottomInCurrentCycle = true;
@@ -920,7 +943,7 @@ export class ExercisePoseAnalyzer {
       phase: this.phase,
       repCount: this.repCount,
       holdSeconds: 0,
-      isPostureValid: true,
+      isPostureValid,
       isBodyVisible: true,
       visibilityScore: avgVisibility,
       primaryMetricLabel: 'Lead Knee',
@@ -1018,6 +1041,52 @@ export class ExercisePoseAnalyzer {
   }
 
   /**
+   * Computes objective movement cadence & rhythm consistency (0..100) from actual
+   * inter-repetition intervals, or plank hold steadiness.
+   */
+  public getCadenceScore(): number {
+    if (this.exerciseType === 'Plank') {
+      if (this.validPoseFrames === 0) return 85;
+      return Math.max(60, Math.min(100, this.getFormAccuracyPercent()));
+    }
+
+    if (this.repTimestampsMs.length < 2) {
+      return 85;
+    }
+
+    const intervals: number[] = [];
+    for (let i = 1; i < this.repTimestampsMs.length; i++) {
+      intervals.push(this.repTimestampsMs[i] - this.repTimestampsMs[i - 1]);
+    }
+
+    const meanMs =
+      intervals.reduce((acc, v) => acc + v, 0) / intervals.length;
+    if (meanMs <= 0) return 85;
+
+    const variance =
+      intervals.reduce((acc, v) => acc + Math.pow(v - meanMs, 2), 0) /
+      intervals.length;
+    const stdDevMs = Math.sqrt(variance);
+    const cv = stdDevMs / meanMs;
+
+    // Rhythm consistency: CV <= 0.15 -> 100%, higher irregularity reduces score
+    const consistencyScore = Math.max(
+      55,
+      Math.min(100, 100 - Math.max(0, cv - 0.1) * 90)
+    );
+
+    // Pacing penalty if rushing too fast (<900ms/rep) or stalling excessively (>6500ms/rep)
+    let pacingPenalty = 0;
+    if (meanMs < 900) {
+      pacingPenalty = Math.min(20, ((900 - meanMs) / 500) * 20);
+    } else if (meanMs > 6500) {
+      pacingPenalty = Math.min(15, ((meanMs - 6500) / 4000) * 15);
+    }
+
+    return Math.round(Math.max(50, Math.min(100, consistencyScore - pacingPenalty)));
+  }
+
+  /**
    * Computes final session metrics and an objective preliminary score (0..100)
    * derived strictly from actual completed reps/hold duration and pose form accuracy.
    * Never fabricates a random score.
@@ -1027,10 +1096,12 @@ export class ExercisePoseAnalyzer {
     preliminaryScore: number;
     completedSummaryText: string;
   } {
-    const totalSessionSeconds = Math.max(
-      1,
-      Math.round((Date.now() - this.sessionStartMs) / 1000)
-    );
+    const activeSeconds =
+      this.activeSessionMs > 0
+        ? Math.round(this.activeSessionMs / 1000)
+        : Math.round((Date.now() - this.sessionStartMs) / 1000);
+    const totalSessionSeconds = Math.max(1, activeSeconds);
+
     const avgVisibility =
       this.validPoseFrames > 0
         ? Math.round(this.visibilityAccumulator / this.validPoseFrames)
@@ -1046,8 +1117,8 @@ export class ExercisePoseAnalyzer {
       this.targetCount > 0 ? achievedValue / this.targetCount : 0
     );
 
-    const compWeight = rubric?.completionWeight ?? 75;
-    const formWeight = rubric?.formWeight ?? 25;
+    const compWeight = rubric?.completionWeight ?? 70;
+    const formWeight = rubric?.formWeight ?? 30;
     const cadenceWeight = rubric?.cadenceWeight ?? 0;
     const minForm = rubric?.minFormThreshold ?? 0;
 
@@ -1055,15 +1126,13 @@ export class ExercisePoseAnalyzer {
     const effectiveFormAccuracy =
       formAccuracyPercent >= minForm ? formAccuracyPercent : 0;
 
-    const cadenceScore = 85;
+    const cadenceScore = this.getCadenceScore();
     const rawScore =
       achievedValue === 0
         ? 0
-        : Math.round(
-            completionRatio * compWeight +
-              (effectiveFormAccuracy / 100) * formWeight +
-              (cadenceScore / 100) * cadenceWeight
-          );
+        : Math.round(completionRatio * compWeight) +
+          Math.round((effectiveFormAccuracy / 100) * formWeight) +
+          Math.round((cadenceScore / 100) * cadenceWeight);
     const preliminaryScore = Math.max(0, Math.min(100, rawScore));
 
     const completedSummaryText = isPlank
@@ -1105,6 +1174,7 @@ export class ExercisePoseAnalyzer {
 /**
  * CoGrader-style multi-criteria preliminary score calculator.
  * Evaluates completion ratio, posture/form accuracy, cadence/rhythm, and minimum form threshold.
+ * Harmonized with `calculateRubricBreakdown` so itemized points always sum to the preliminary score.
  */
 export function calculatePreliminaryScore(
   metrics: ExerciseSessionMetrics,
@@ -1123,30 +1193,34 @@ export function calculatePreliminaryScore(
 
   // 1. Completion Score (0 to 100)
   const target = Math.max(1, metrics.targetCount || 20);
-  const completionPct = Math.min(100, (achieved / target) * 100);
+  const completionPct = Math.round(Math.min(100, (achieved / target) * 100));
 
   // 2. Form Accuracy Score (0 to 100)
-  const formPct =
-    metrics.validPoseFrames > 0
-      ? metrics.formAccuracyPercent ??
-        Math.min(100, (metrics.validPoseFrames / Math.max(1, metrics.framesProcessed)) * 100)
-      : 0;
+  const formPct = Math.round(
+    Math.min(
+      100,
+      Math.max(
+        0,
+        metrics.validPoseFrames > 0
+          ? metrics.formAccuracyPercent ??
+              (metrics.validPoseFrames / Math.max(1, metrics.framesProcessed)) * 100
+          : 0
+      )
+    )
+  );
 
   // 3. Cadence / Tempo Consistency Score (default 85 if unmeasured)
-  const cadencePct = metrics.cadenceScore ?? 85;
+  const cadencePct = Math.round(
+    Math.min(100, Math.max(0, metrics.cadenceScore ?? 85))
+  );
 
-  // 4. Weighted Aggregate
-  let rawScore =
-    completionPct * (compWeight / 100) +
-    formPct * (formWeight / 100) +
-    cadencePct * (cadenceWeight / 100);
+  // 4. Itemized Weighted Aggregate (Minimum Form Threshold Gate zeroes form points when below threshold)
+  const completionEarnedPts = Math.round((completionPct / 100) * compWeight);
+  const formEarnedPts =
+    formPct < minForm ? 0 : Math.round((formPct / 100) * formWeight);
+  const cadenceEarnedPts = Math.round((cadencePct / 100) * cadenceWeight);
 
-  // 5. Minimum Form Threshold Penalty (CoGrader Quality Gate)
-  if (formPct < minForm) {
-    const penaltyFactor = Math.max(0.5, formPct / Math.max(1, minForm));
-    rawScore = rawScore * penaltyFactor;
-  }
-
+  const rawScore = completionEarnedPts + formEarnedPts + cadenceEarnedPts;
   return Math.round(Math.min(100, Math.max(0, rawScore)));
 }
 

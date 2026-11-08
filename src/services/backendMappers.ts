@@ -609,9 +609,14 @@ export function mapActivityRowToModel(
         }
       : defaultRubric;
 
+  const activityTitle =
+    typeof row.title === 'string' && row.title.trim().length > 0
+      ? row.title.trim()
+      : exerciseType;
+
   return {
     id,
-    title: exerciseType,
+    title: activityTitle,
     exerciseType,
     section: String(row.section || 'BSIT 1A - PE 1'),
     targetDescription,

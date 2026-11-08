@@ -208,14 +208,22 @@ export const CameraAssessmentPreviewModal: React.FC<
     };
   }, [visible, activity, permission?.granted, permission?.canAskAgain, requestPermission, stopCaptureLoop]);
 
-  // Session elapsed wall-clock timer (only tracks session time while active; NEVER increments repetitions)
+  // Session elapsed wall-clock timer (only tracks active tracking time; NEVER increments repetitions)
   useEffect(() => {
-    if (!visible || !isAssessmentActive) return;
+    if (
+      !visible ||
+      !isAssessmentActive ||
+      modelStatus !== 'ready' ||
+      cameraRecoveryState !== 'ready' ||
+      isSwitchingCamera
+    ) {
+      return;
+    }
     const timer = setInterval(() => {
       setElapsedSessionSeconds((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [visible, isAssessmentActive]);
+  }, [visible, isAssessmentActive, modelStatus, cameraRecoveryState, isSwitchingCamera]);
 
   const handleRestartCamera = useCallback(() => {
     const nextKey = coordinatorRef.current.triggerManualRecovery();
@@ -369,7 +377,11 @@ export const CameraAssessmentPreviewModal: React.FC<
         if (coordinatorRef.current.getState() === 'camera_unavailable') {
           stopCaptureLoop();
           setCameraRecoveryState('camera_unavailable');
-        } else if (isLoopActiveRef.current && isMountedInModalRef.current) {
+        } else if (
+          coordinatorRef.current.getState() === 'ready' &&
+          isLoopActiveRef.current &&
+          isMountedInModalRef.current
+        ) {
           scheduleNextFrameCapture(0);
         }
       }

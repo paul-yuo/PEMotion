@@ -684,7 +684,7 @@ export const AppNavigator: React.FC = () => {
 
       const updatedActivities = studentActivities.map((item) =>
         item.id === activityId
-          ? { ...item, status: 'Completed' as const }
+          ? { ...item, status: 'Completed' as const, isCompletedByStudent: true }
           : item
       );
       const updatedSubmissions = [
@@ -720,7 +720,7 @@ export const AppNavigator: React.FC = () => {
 
         const updatedActivities = studentActivities.map((item) =>
           item.id === activityId
-            ? { ...item, status: 'Completed' as const }
+            ? { ...item, status: 'Completed' as const, isCompletedByStudent: true }
             : item
         );
         const updatedSubmissions = [
@@ -968,6 +968,7 @@ export const AppNavigator: React.FC = () => {
         return (
           <TeacherSubmissionsScreen
             submissions={submissions}
+            activities={teacherActivities}
             onReviewSubmission={(sub) => setSelectedSubmission(sub)}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
           />

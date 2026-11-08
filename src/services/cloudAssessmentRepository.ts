@@ -318,6 +318,13 @@ export const CloudAssessmentRepository = {
     const targetReps = input.exerciseType === 'Plank' ? null : parsedTarget;
     const targetDurationSeconds = input.exerciseType === 'Plank' ? parsedTarget : null;
 
+    const rubricToSave: ActivityRubric = input.rubric || {
+      completionWeight: 70,
+      formWeight: 30,
+      minFormThreshold: 60,
+      presetName: 'Balanced (70/30)',
+    };
+
     const { data, error } = await supabase
       .from('activities')
       .insert({
@@ -332,27 +339,61 @@ export const CloudAssessmentRepository = {
         total_students: input.totalStudents || 30,
         instructions: input.instructions.trim(),
         created_by: profile.id,
-        rubric: input.rubric || {
-          completionWeight: 70,
-          formWeight: 30,
-          minFormThreshold: 60,
-          presetName: 'Balanced (70/30)',
-        },
+        rubric: rubricToSave,
       })
       .select('*')
       .single();
 
-    if (error || !data) {
-      throw new Error(
-        `Could not create activity: ${error?.message || 'Unknown database error'}`
+    if (!error && data) {
+      return mapActivityRowToModel(
+        data as Record<string, unknown>,
+        'teacher',
+        new Set(),
+        new Map()
       );
     }
 
-    return mapActivityRowToModel(
-      data as Record<string, unknown>,
-      'teacher',
-      new Set(),
-      new Map()
+    const errorMsg = (error?.message || '').toLowerCase();
+    const isLegacyColumnError =
+      errorMsg.includes('column') ||
+      errorMsg.includes('schema cache') ||
+      error?.code === 'PGRST204' ||
+      error?.code === '42703';
+
+    if (isLegacyColumnError) {
+      const fallbackInsert = await supabase
+        .from('activities')
+        .insert({
+          title: input.title.trim(),
+          exercise_type: input.exerciseType,
+          section: input.section.trim(),
+          target_description: targetDesc,
+          due_date: input.dueDate.trim(),
+          status: 'Ongoing',
+          total_students: input.totalStudents || 30,
+          instructions: input.instructions.trim(),
+          created_by: profile.id,
+        })
+        .select('*')
+        .single();
+
+      if (!fallbackInsert.error && fallbackInsert.data) {
+        return mapActivityRowToModel(
+          {
+            ...(fallbackInsert.data as Record<string, unknown>),
+            rubric: rubricToSave,
+            target_reps: targetReps,
+            target_duration_seconds: targetDurationSeconds,
+          },
+          'teacher',
+          new Set(),
+          new Map()
+        );
+      }
+    }
+
+    throw new Error(
+      `Could not create activity: ${error?.message || 'Unknown database error'}`
     );
   },
 

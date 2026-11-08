@@ -680,4 +680,122 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
   console.log('✓ Test 19 passed: CoGrader rubric text parser, multi-criteria score, and point breakdown verified');
 }
 
-console.log('ALL 19 POSE ENGINE HARDENING TESTS PASSED!');
+// 20. Jumping Jack & Lunges Form Accuracy Evaluation and Jumping Jack 1-Frame Glitch Rejection
+{
+  const jjAnalyzer = new ExercisePoseAnalyzer('Jumping Jack', 20);
+  let t = 1000;
+  // Stand in valid closed position for 4 frames
+  for (let i = 0; i < 4; i++) {
+    jjAnalyzer.processFrame(buildJumpingJackPose(false), (t += 150));
+  }
+  // Feed a single 1-frame glitch to open position (must NOT confirm 'open' or arm a rep)
+  const jjGlitch = jjAnalyzer.processFrame(buildJumpingJackPose(true), (t += 150));
+  assertOk(jjGlitch.phase !== 'open', 'Single-frame open glitch must not confirm open phase');
+  // Return to closed position -> must NOT count a ghost rep
+  for (let i = 0; i < 4; i++) {
+    const snap = jjAnalyzer.processFrame(buildJumpingJackPose(false), (t += 150));
+    assertEqual(snap.repCount, 0, 'Single-frame Jumping Jack glitch must never count a false rep');
+  }
+
+  // Feed uncoordinated Jumping Jack frames (feet wide, but arms still down at sides)
+  const badJJ = buildJumpingJackPose(true);
+  badJJ[15] = { x: 0.38, y: 0.58, z: 0, visibility: 0.95 };
+  badJJ[16] = { x: 0.62, y: 0.58, z: 0, visibility: 0.95 };
+  let badSnap = jjAnalyzer.processFrame(badJJ, (t += 150));
+  for (let i = 0; i < 4; i++) {
+    badSnap = jjAnalyzer.processFrame(badJJ, (t += 150));
+  }
+  assertEqual(
+    badSnap.isPostureValid,
+    false,
+    'Uncoordinated Jumping Jack (feet wide with arms down) must mark isPostureValid = false'
+  );
+  assertOk(
+    badSnap.formAccuracyPercent < 100,
+    `Jumping Jack formAccuracyPercent must drop below 100% on bad form (got ${badSnap.formAccuracyPercent}%)`
+  );
+
+  // Verify Lunge with locked-out rear knee marks isPostureValid = false and reduces formAccuracyPercent
+  const lungeAnalyzer = new ExercisePoseAnalyzer('Lunges', 20);
+  let tl = 1000;
+  for (let i = 0; i < 5; i++) {
+    const s = lungeAnalyzer.processFrame(buildLungePose(92, 160, true), (tl += 150));
+    if (i >= 2) {
+      assertEqual(
+        s.isPostureValid,
+        false,
+        'Lunge with straight rear knee (160° > 132°) must mark isPostureValid = false'
+      );
+    }
+  }
+  assertOk(
+    lungeAnalyzer.getFormAccuracyPercent() < 100,
+    'Lunge formAccuracyPercent must be < 100% when rear knee is locked out'
+  );
+  console.log(
+    '✓ Test 20 passed: Jumping Jack & Lunges form accuracy and 1-frame glitch rejection verified'
+  );
+}
+
+// 21. Squat & Push-up 1-Frame Glitch Rejection During Descent
+{
+  const squatAnalyzer = new ExercisePoseAnalyzer('Squat', 20);
+  let t = 1000;
+  // Stand ready
+  for (let i = 0; i < 4; i++) squatAnalyzer.processFrame(buildLegPose(175), (t += 150));
+  // Enter descending phase (shallow bend 130°) for 3 frames -> phase becomes 'descending'
+  for (let i = 0; i < 3; i++) squatAnalyzer.processFrame(buildLegPose(130), (t += 150));
+  // Feed a single 1-frame spike to 95° (bottom angle), then immediately return to standing 175°
+  squatAnalyzer.processFrame(buildLegPose(95), (t += 150));
+  for (let i = 0; i < 5; i++) {
+    const snap = squatAnalyzer.processFrame(buildLegPose(175), (t += 200));
+    assertEqual(
+      snap.repCount,
+      0,
+      'Single-frame spike to bottom angle during shallow descent must NEVER arm a false squat rep'
+    );
+  }
+  console.log('✓ Test 21 passed: Single-frame bottom spike during descent rejected without false rep');
+}
+
+// 22. Rubric Breakdown & Preliminary Score Harmonization Below Minimum Form Threshold + Real Cadence
+{
+  const lowFormMetrics = {
+    source: 'mediapipe_pose_landmarker' as const,
+    exerciseType: 'Squat' as const,
+    targetCount: 20,
+    completedReps: 10, // 50% completion
+    validHoldSeconds: 0,
+    totalSessionSeconds: 25,
+    framesProcessed: 100,
+    validPoseFrames: 100,
+    avgVisibility: 90,
+    formAccuracyPercent: 45, // Below 60% minFormThreshold
+    cadenceScore: 90,
+    primaryMetricSummary: 'Last joint angle 170°',
+  };
+  const rubric = {
+    completionWeight: 70,
+    formWeight: 30,
+    minFormThreshold: 60,
+    presetName: 'Balanced (70/30)',
+  };
+
+  const prelim = calculatePreliminaryScore(lowFormMetrics, rubric);
+  const breakdown = calculateRubricBreakdown(lowFormMetrics, prelim, rubric);
+  assertEqual(prelim, 35, '50% completion with 70% weight and 0 form points (below threshold) = 35');
+  assertEqual(
+    breakdown.calculatedTotal,
+    prelim,
+    'Rubric breakdown calculatedTotal must exactly match calculatePreliminaryScore'
+  );
+  assertEqual(
+    breakdown.completionEarnedPts + breakdown.formEarnedPts + breakdown.cadenceEarnedPts,
+    prelim,
+    'Itemized earned points must sum to preliminary score'
+  );
+  console.log('✓ Test 22 passed: Preliminary score and rubric breakdown math harmonized');
+}
+
+console.log('ALL 22 POSE ENGINE HARDENING TESTS PASSED!');
+

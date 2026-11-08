@@ -1100,6 +1100,7 @@ console.log(
   };
 
   const activityModel = mapActivityRowToModel(mockActivityWithRubric, 'admin');
+  assertEqual(activityModel.title, 'Midterm Squat Proficiency', 'Custom activity title preserved');
   assertEqual(activityModel.targetCount, 20, 'Target count integer mapped correctly');
   assertOk(Boolean(activityModel.rubric), 'Activity rubric object mapped');
   assertEqual(activityModel.rubric?.completionWeight, 60, 'completionWeight preserved');
@@ -1117,12 +1118,13 @@ console.log(
   };
 
   const legacyModel = mapActivityRowToModel(mockLegacyActivity, 'student');
+  assertEqual(legacyModel.title, 'Baseline Pushups', 'Legacy custom activity title preserved');
   assertEqual(legacyModel.targetCount, 15, 'Legacy targetCount preserved');
   assertEqual(legacyModel.rubric?.presetName, 'Balanced (70/30)', 'Missing rubric safely defaults to institutional Balanced preset');
   assertEqual(legacyModel.rubric?.completionWeight, 70, 'Default rubric completionWeight is 70');
   assertEqual(legacyModel.rubric?.formWeight, 30, 'Default rubric formWeight is 30');
 
-  console.log('✓ Test 19 passed: Dynamic activity rubric persistence & backward compatibility verified');
+  console.log('✓ Test 19 passed: Dynamic activity rubric persistence, custom title & backward compatibility verified');
 }
 
 // Test 20: 3-Role Ecosystem Models, Admin Faculty Authorize & Class Management

@@ -59,7 +59,7 @@ export interface Activity {
   classId?: string | null;
   createdBy?: string | null;
   createdAt?: string;
-  title: ExerciseType;
+  title: ExerciseType | string;
   exerciseType: ExerciseType;
   section: string;
   targetDescription: string;
