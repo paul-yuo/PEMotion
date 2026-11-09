@@ -82,7 +82,7 @@ export const EXERCISE_THRESHOLDS = {
   JUMPING_JACK: {
     OPEN_ANKLE_RATIO_MIN: 1.15,     // Calibrated ankle spread relative to shoulder width (was 1.28)
     CLOSED_ANKLE_RATIO_MAX: 0.98,   // Feet together relative to shoulder width (closed)
-    WRIST_ABOVE_SHOULDER_MARGIN: -0.05, // Calibrated: wrists within 0.05 of shoulders in normalized Y
+    WRIST_ABOVE_SHOULDER_MARGIN: 0.02, // Wrists must reach at least shoulder level / overhead in top-down Y
   },
 
   LUNGES: {
@@ -181,6 +181,8 @@ export class ExercisePoseAnalyzer {
 
   private smoothedPrimaryAngle: number | null = null;
   private smoothedSecondaryMetric: number | null = null;
+  private smoothedLeftKnee: number | null = null;
+  private smoothedRightKnee: number | null = null;
 
   private candidatePhase: MovementPhase | null = null;
   private candidateFrameCount: number = 0;
@@ -217,6 +219,8 @@ export class ExercisePoseAnalyzer {
     this.holdSeconds = 0;
     this.smoothedPrimaryAngle = null;
     this.smoothedSecondaryMetric = null;
+    this.smoothedLeftKnee = null;
+    this.smoothedRightKnee = null;
     this.candidatePhase = null;
     this.candidateFrameCount = 0;
     this.reachedBottomInCurrentCycle = false;
@@ -234,6 +238,18 @@ export class ExercisePoseAnalyzer {
     this.validPoseFrames = 0;
     this.postureValidFrames = 0;
     this.visibilityAccumulator = 0;
+  }
+
+  private resetRepCycleOnTrackingLoss(): void {
+    this.phase = 'out_of_frame';
+    this.candidatePhase = null;
+    this.candidateFrameCount = 0;
+    this.reachedBottomInCurrentCycle = false;
+    this.currentLungeLeadSide = null;
+    this.smoothedPrimaryAngle = null;
+    this.smoothedSecondaryMetric = null;
+    this.smoothedLeftKnee = null;
+    this.smoothedRightKnee = null;
   }
 
   public getLungeSideCounts(): { left: number; right: number } {
@@ -293,6 +309,159 @@ export class ExercisePoseAnalyzer {
     return false;
   }
 
+  private isLandmarkVisibleAndInBounds(
+    lm: PoseLandmark | undefined,
+    minVis: number = EXERCISE_THRESHOLDS.MIN_LANDMARK_VISIBILITY
+  ): boolean {
+    if (!lm) return false;
+    const v = lm.visibility ?? 0;
+    const inBounds = lm.x >= -0.05 && lm.x <= 1.05 && lm.y >= -0.05 && lm.y <= 1.05;
+    return v >= minVis && inBounds;
+  }
+
+  /**
+   * Evaluates whether at least one complete anatomical side (Left or Right chain)
+   * is clearly visible and in bounds for side-profile / unilateral camera views.
+   */
+  private checkSideProfileVisibility(
+    landmarks: PoseLandmark[]
+  ): { passed: boolean; sideVisibilityAvg?: number } {
+    const avgChainVis = (indices: number[]): number => {
+      if (indices.length === 0) return 0;
+      const sum = indices.reduce((acc, idx) => acc + (landmarks[idx]?.visibility ?? 0), 0);
+      return Math.round((sum / indices.length) * 100);
+    };
+
+    switch (this.exerciseType) {
+      case 'Squat': {
+        const leftChain = [
+          POSE_LANDMARK_INDEX.LEFT_SHOULDER,
+          POSE_LANDMARK_INDEX.LEFT_HIP,
+          POSE_LANDMARK_INDEX.LEFT_KNEE,
+          POSE_LANDMARK_INDEX.LEFT_ANKLE,
+        ];
+        const rightChain = [
+          POSE_LANDMARK_INDEX.RIGHT_SHOULDER,
+          POSE_LANDMARK_INDEX.RIGHT_HIP,
+          POSE_LANDMARK_INDEX.RIGHT_KNEE,
+          POSE_LANDMARK_INDEX.RIGHT_ANKLE,
+        ];
+        const leftOk = leftChain.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx]));
+        const rightOk = rightChain.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx]));
+        if (!leftOk && !rightOk) return { passed: false };
+        const bestAvg = Math.max(
+          leftOk ? avgChainVis(leftChain) : 0,
+          rightOk ? avgChainVis(rightChain) : 0
+        );
+        return { passed: true, sideVisibilityAvg: bestAvg };
+      }
+      case 'Push-up': {
+        const leftUpper = [
+          POSE_LANDMARK_INDEX.LEFT_SHOULDER,
+          POSE_LANDMARK_INDEX.LEFT_ELBOW,
+          POSE_LANDMARK_INDEX.LEFT_WRIST,
+          POSE_LANDMARK_INDEX.LEFT_HIP,
+        ];
+        const rightUpper = [
+          POSE_LANDMARK_INDEX.RIGHT_SHOULDER,
+          POSE_LANDMARK_INDEX.RIGHT_ELBOW,
+          POSE_LANDMARK_INDEX.RIGHT_WRIST,
+          POSE_LANDMARK_INDEX.RIGHT_HIP,
+        ];
+        const leftLowerOk =
+          this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.LEFT_KNEE]) ||
+          this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.LEFT_ANKLE]);
+        const rightLowerOk =
+          this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.RIGHT_KNEE]) ||
+          this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.RIGHT_ANKLE]);
+        const leftOk =
+          leftUpper.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx])) &&
+          leftLowerOk;
+        const rightOk =
+          rightUpper.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx])) &&
+          rightLowerOk;
+        if (!leftOk && !rightOk) return { passed: false };
+        const leftFull = [
+          ...leftUpper,
+          this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.LEFT_KNEE])
+            ? POSE_LANDMARK_INDEX.LEFT_KNEE
+            : POSE_LANDMARK_INDEX.LEFT_ANKLE,
+        ];
+        const rightFull = [
+          ...rightUpper,
+          this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.RIGHT_KNEE])
+            ? POSE_LANDMARK_INDEX.RIGHT_KNEE
+            : POSE_LANDMARK_INDEX.RIGHT_ANKLE,
+        ];
+        const bestAvg = Math.max(
+          leftOk ? avgChainVis(leftFull) : 0,
+          rightOk ? avgChainVis(rightFull) : 0
+        );
+        return { passed: true, sideVisibilityAvg: bestAvg };
+      }
+      case 'Plank': {
+        const leftChain = [
+          POSE_LANDMARK_INDEX.LEFT_SHOULDER,
+          POSE_LANDMARK_INDEX.LEFT_ELBOW,
+          POSE_LANDMARK_INDEX.LEFT_HIP,
+          POSE_LANDMARK_INDEX.LEFT_ANKLE,
+        ];
+        const rightChain = [
+          POSE_LANDMARK_INDEX.RIGHT_SHOULDER,
+          POSE_LANDMARK_INDEX.RIGHT_ELBOW,
+          POSE_LANDMARK_INDEX.RIGHT_HIP,
+          POSE_LANDMARK_INDEX.RIGHT_ANKLE,
+        ];
+        const leftOk = leftChain.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx]));
+        const rightOk = rightChain.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx]));
+        if (!leftOk && !rightOk) return { passed: false };
+        const bestAvg = Math.max(
+          leftOk ? avgChainVis(leftChain) : 0,
+          rightOk ? avgChainVis(rightChain) : 0
+        );
+        return { passed: true, sideVisibilityAvg: bestAvg };
+      }
+      case 'Lunges': {
+        const leftSide = [
+          POSE_LANDMARK_INDEX.LEFT_SHOULDER,
+          POSE_LANDMARK_INDEX.LEFT_HIP,
+          POSE_LANDMARK_INDEX.LEFT_KNEE,
+          POSE_LANDMARK_INDEX.LEFT_ANKLE,
+        ];
+        const rightSide = [
+          POSE_LANDMARK_INDEX.RIGHT_SHOULDER,
+          POSE_LANDMARK_INDEX.RIGHT_HIP,
+          POSE_LANDMARK_INDEX.RIGHT_KNEE,
+          POSE_LANDMARK_INDEX.RIGHT_ANKLE,
+        ];
+        const leftLeg = [
+          POSE_LANDMARK_INDEX.LEFT_HIP,
+          POSE_LANDMARK_INDEX.LEFT_KNEE,
+          POSE_LANDMARK_INDEX.LEFT_ANKLE,
+        ];
+        const rightLeg = [
+          POSE_LANDMARK_INDEX.RIGHT_HIP,
+          POSE_LANDMARK_INDEX.RIGHT_KNEE,
+          POSE_LANDMARK_INDEX.RIGHT_ANKLE,
+        ];
+        const leftNearOk =
+          leftSide.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx], 0.45)) &&
+          rightLeg.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx], 0.35));
+        const rightNearOk =
+          rightSide.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx], 0.45)) &&
+          leftLeg.every((idx) => this.isLandmarkVisibleAndInBounds(landmarks[idx], 0.35));
+        if (!leftNearOk && !rightNearOk) return { passed: false };
+        const bestAvg = Math.max(
+          leftNearOk ? avgChainVis(leftSide) : 0,
+          rightNearOk ? avgChainVis(rightSide) : 0
+        );
+        return { passed: true, sideVisibilityAvg: bestAvg };
+      }
+      default:
+        return { passed: false };
+    }
+  }
+
   /**
    * Processes a single frame of 33 MediaPipe Pose landmarks.
    * When landmarks are empty or null, safely reports out-of-frame without incrementing any counter.
@@ -305,11 +474,7 @@ export class ExercisePoseAnalyzer {
 
     if (!landmarks || landmarks.length === 0) {
       this.lastFrameTimestampMs = timestampMs;
-      this.phase = 'out_of_frame';
-      this.candidatePhase = null;
-      this.candidateFrameCount = 0;
-      this.reachedBottomInCurrentCycle = false;
-      this.currentLungeLeadSide = null;
+      this.resetRepCycleOnTrackingLoss();
       this.landmarkLossGraceFrames = 0;
       const snapshot: ExerciseAnalysisSnapshot = {
         exerciseType: this.exerciseType,
@@ -342,15 +507,27 @@ export class ExercisePoseAnalyzer {
         const lm = landmarks[idx];
         const v = lm?.visibility ?? 0;
         visSum += v;
-        const inBounds = lm && lm.x >= -0.05 && lm.x <= 1.05 && lm.y >= -0.05 && lm.y <= 1.05;
-        if (v >= EXERCISE_THRESHOLDS.MIN_LANDMARK_VISIBILITY && inBounds) {
+        if (this.isLandmarkVisibleAndInBounds(lm)) {
           visibleCount += 1;
         }
       }
       avgVisibility = Math.round((visSum / requiredIndices.length) * 100);
     }
 
-    const hasEnoughVisible = hasValidLandmarks && visibleCount >= Math.ceil(requiredIndices.length * 0.65);
+    const sideCheck = hasValidLandmarks
+      ? this.checkSideProfileVisibility(landmarks)
+      : { passed: false };
+    const hasEnoughVisible =
+      hasValidLandmarks &&
+      (visibleCount >= Math.ceil(requiredIndices.length * 0.65) || sideCheck.passed);
+
+    if (
+      sideCheck.passed &&
+      sideCheck.sideVisibilityAvg !== undefined &&
+      sideCheck.sideVisibilityAvg > avgVisibility
+    ) {
+      avgVisibility = sideCheck.sideVisibilityAvg;
+    }
 
     if (!hasEnoughVisible) {
       this.landmarkLossGraceFrames += 1;
@@ -364,11 +541,7 @@ export class ExercisePoseAnalyzer {
       }
 
       this.lastFrameTimestampMs = timestampMs;
-      this.phase = 'out_of_frame';
-      this.candidatePhase = null;
-      this.candidateFrameCount = 0;
-      this.reachedBottomInCurrentCycle = false;
-      this.currentLungeLeadSide = null;
+      this.resetRepCycleOnTrackingLoss();
       const snapshot: ExerciseAnalysisSnapshot = {
         exerciseType: this.exerciseType,
         phase: 'out_of_frame',
@@ -590,6 +763,13 @@ export class ExercisePoseAnalyzer {
         this.transitionWithHysteresis('descending', dtMs);
         feedback = 'Descending — lower hips slightly deeper until thighs approach parallel.';
       }
+    } else {
+      if (this.reachedBottomInCurrentCycle) {
+        this.transitionWithHysteresis('ascending', dtMs);
+        feedback = `Almost up — lock out your knees (≥${T.STANDING_KNEE_ANGLE_MIN}°) to complete the squat.`;
+      } else {
+        feedback = `Continue bending your knees below ${T.BOTTOM_KNEE_ANGLE_MAX}° for a full squat.`;
+      }
     }
 
     return {
@@ -657,15 +837,65 @@ export class ExercisePoseAnalyzer {
     const lAnkle = landmarks[POSE_LANDMARK_INDEX.LEFT_ANKLE];
     const rAnkle = landmarks[POSE_LANDMARK_INDEX.RIGHT_ANKLE];
 
-    const midShoulderX = (lShoulder.x + rShoulder.x) / 2;
-    const midShoulderY = (lShoulder.y + rShoulder.y) / 2;
+    const leftSideVis =
+      ((lShoulder.visibility ?? 0) +
+        (lHip.visibility ?? 0) +
+        Math.max(lKnee?.visibility ?? 0, lAnkle?.visibility ?? 0)) /
+      3;
+    const rightSideVis =
+      ((rShoulder.visibility ?? 0) +
+        (rHip.visibility ?? 0) +
+        Math.max(rKnee?.visibility ?? 0, rAnkle?.visibility ?? 0)) /
+      3;
+    const useSingleSide = Math.abs(leftSideVis - rightSideVis) >= 0.15;
+    const useLeftSide = leftSideVis >= rightSideVis;
 
-    let lowerBodyX = (lHip.x + rHip.x) / 2;
-    let lowerBodyY = (lHip.y + rHip.y) / 2;
-    if (lAnkle && rAnkle && (lAnkle.visibility ?? 0) >= 0.35 && (rAnkle.visibility ?? 0) >= 0.35) {
+    const midShoulderX = useSingleSide
+      ? useLeftSide
+        ? lShoulder.x
+        : rShoulder.x
+      : (lShoulder.x + rShoulder.x) / 2;
+    const midShoulderY = useSingleSide
+      ? useLeftSide
+        ? lShoulder.y
+        : rShoulder.y
+      : (lShoulder.y + rShoulder.y) / 2;
+
+    let lowerBodyX = useSingleSide
+      ? useLeftSide
+        ? lHip.x
+        : rHip.x
+      : (lHip.x + rHip.x) / 2;
+    let lowerBodyY = useSingleSide
+      ? useLeftSide
+        ? lHip.y
+        : rHip.y
+      : (lHip.y + rHip.y) / 2;
+
+    if (useSingleSide) {
+      const sideAnkle = useLeftSide ? lAnkle : rAnkle;
+      const sideKnee = useLeftSide ? lKnee : rKnee;
+      if (sideAnkle && (sideAnkle.visibility ?? 0) >= 0.35) {
+        lowerBodyX = sideAnkle.x;
+        lowerBodyY = sideAnkle.y;
+      } else if (sideKnee && (sideKnee.visibility ?? 0) >= 0.35) {
+        lowerBodyX = sideKnee.x;
+        lowerBodyY = sideKnee.y;
+      }
+    } else if (
+      lAnkle &&
+      rAnkle &&
+      (lAnkle.visibility ?? 0) >= 0.35 &&
+      (rAnkle.visibility ?? 0) >= 0.35
+    ) {
       lowerBodyX = (lAnkle.x + rAnkle.x) / 2;
       lowerBodyY = (lAnkle.y + rAnkle.y) / 2;
-    } else if (lKnee && rKnee && (lKnee.visibility ?? 0) >= 0.35 && (rKnee.visibility ?? 0) >= 0.35) {
+    } else if (
+      lKnee &&
+      rKnee &&
+      (lKnee.visibility ?? 0) >= 0.35 &&
+      (rKnee.visibility ?? 0) >= 0.35
+    ) {
       lowerBodyX = (lKnee.x + rKnee.x) / 2;
       lowerBodyY = (lKnee.y + rKnee.y) / 2;
     }
@@ -725,6 +955,13 @@ export class ExercisePoseAnalyzer {
         this.transitionWithHysteresis('descending', dtMs);
         feedback = 'Lowering — bend elbows deeper toward 90°.';
       }
+    } else {
+      if (this.reachedBottomInCurrentCycle) {
+        this.transitionWithHysteresis('ascending', dtMs);
+        feedback = `Almost up — extend elbows fully (≥${T.UP_ELBOW_ANGLE_MIN}°) to finish the push-up.`;
+      } else {
+        feedback = `Lower your chest until elbows bend to ≤${T.BOTTOM_ELBOW_ANGLE_MAX}°.`;
+      }
     }
 
     return {
@@ -766,14 +1003,13 @@ export class ExercisePoseAnalyzer {
     const spreadRatio = this.smooth(this.smoothedPrimaryAngle, rawSpreadRatio, dtMs);
     this.smoothedPrimaryAngle = spreadRatio;
 
+    const T = EXERCISE_THRESHOLDS.JUMPING_JACK;
     const meanShoulderY = (lShoulder.y + rShoulder.y) / 2;
     const meanHipY = (lHip.y + rHip.y) / 2;
     const meanWristY = (lWrist.y + rWrist.y) / 2;
-    const handsOverhead =
-      meanWristY < meanShoulderY - EXERCISE_THRESHOLDS.JUMPING_JACK.WRIST_ABOVE_SHOULDER_MARGIN;
-    const handsDown = meanWristY > meanShoulderY + 0.04;
+    const handsOverhead = meanWristY <= meanShoulderY + T.WRIST_ABOVE_SHOULDER_MARGIN;
+    const handsDown = meanWristY >= meanShoulderY + 0.06;
 
-    const T = EXERCISE_THRESHOLDS.JUMPING_JACK;
     const isOpenPosition = handsOverhead && spreadRatio >= T.OPEN_ANKLE_RATIO_MIN;
     const isClosedPosition = handsDown && spreadRatio <= T.CLOSED_ANKLE_RATIO_MAX;
     const isUpright = meanShoulderY < meanHipY - 0.08;
@@ -840,23 +1076,26 @@ export class ExercisePoseAnalyzer {
     timestampMs: number,
     dtMs?: number
   ): ExerciseAnalysisSnapshot {
-    const leftKneeAngle = calculateJointAngle(
+    const rawLeftKneeAngle = calculateJointAngle(
       landmarks[POSE_LANDMARK_INDEX.LEFT_HIP],
       landmarks[POSE_LANDMARK_INDEX.LEFT_KNEE],
       landmarks[POSE_LANDMARK_INDEX.LEFT_ANKLE]
     );
-    const rightKneeAngle = calculateJointAngle(
+    const rawRightKneeAngle = calculateJointAngle(
       landmarks[POSE_LANDMARK_INDEX.RIGHT_HIP],
       landmarks[POSE_LANDMARK_INDEX.RIGHT_KNEE],
       landmarks[POSE_LANDMARK_INDEX.RIGHT_ANKLE]
     );
 
-    const isLeftLeading = leftKneeAngle <= rightKneeAngle;
-    const rawLeadKnee = isLeftLeading ? leftKneeAngle : rightKneeAngle;
-    const rawRearKnee = isLeftLeading ? rightKneeAngle : leftKneeAngle;
+    const leftKneeAngle = this.smooth(this.smoothedLeftKnee, rawLeftKneeAngle, dtMs);
+    const rightKneeAngle = this.smooth(this.smoothedRightKnee, rawRightKneeAngle, dtMs);
+    this.smoothedLeftKnee = leftKneeAngle;
+    this.smoothedRightKnee = rightKneeAngle;
 
-    const leadKnee = this.smooth(this.smoothedPrimaryAngle, rawLeadKnee, dtMs);
-    const rearKnee = this.smooth(this.smoothedSecondaryMetric, rawRearKnee, dtMs);
+    const isLeftLeading = leftKneeAngle <= rightKneeAngle;
+    const leadKnee = isLeftLeading ? leftKneeAngle : rightKneeAngle;
+    const rearKnee = isLeftLeading ? rightKneeAngle : leftKneeAngle;
+
     this.smoothedPrimaryAngle = leadKnee;
     this.smoothedSecondaryMetric = rearKnee;
 
@@ -936,6 +1175,15 @@ export class ExercisePoseAnalyzer {
           ? 'Lower your hips until your front knee bends to ~90°.'
           : 'Step further apart into a split lunge stance.';
       }
+    } else {
+      if (this.reachedBottomInCurrentCycle) {
+        this.transitionWithHysteresis('ascending', dtMs);
+        feedback = `Almost there — straighten both knees fully (≥${T.STANDING_KNEE_ANGLE_MIN}°) to finish the lunge.`;
+      } else {
+        feedback = hasSplitStance
+          ? `Bend your front knee deeper (≤${T.BOTTOM_LEAD_KNEE_MAX}°) and lower your back knee.`
+          : 'Step forward into a wider split stance to begin the lunge.';
+      }
     }
 
     return {
@@ -980,13 +1228,52 @@ export class ExercisePoseAnalyzer {
 
     const lShoulder = landmarks[POSE_LANDMARK_INDEX.LEFT_SHOULDER];
     const rShoulder = landmarks[POSE_LANDMARK_INDEX.RIGHT_SHOULDER];
+    const lHip = landmarks[POSE_LANDMARK_INDEX.LEFT_HIP];
+    const rHip = landmarks[POSE_LANDMARK_INDEX.RIGHT_HIP];
     const lAnkle = landmarks[POSE_LANDMARK_INDEX.LEFT_ANKLE];
     const rAnkle = landmarks[POSE_LANDMARK_INDEX.RIGHT_ANKLE];
 
-    const dx = Math.abs((lShoulder.x + rShoulder.x) / 2 - (lAnkle.x + rAnkle.x) / 2);
-    const dy = Math.abs((lShoulder.y + rShoulder.y) / 2 - (lAnkle.y + rAnkle.y) / 2);
+    const leftSideVis =
+      ((lShoulder.visibility ?? 0) + (lHip.visibility ?? 0) + (lAnkle.visibility ?? 0)) / 3;
+    const rightSideVis =
+      ((rShoulder.visibility ?? 0) + (rHip.visibility ?? 0) + (rAnkle.visibility ?? 0)) / 3;
+    const useSingleSide = Math.abs(leftSideVis - rightSideVis) >= 0.15;
+    const useLeftSide = leftSideVis >= rightSideVis;
+
+    const shoulderX = useSingleSide
+      ? useLeftSide
+        ? lShoulder.x
+        : rShoulder.x
+      : (lShoulder.x + rShoulder.x) / 2;
+    const shoulderY = useSingleSide
+      ? useLeftSide
+        ? lShoulder.y
+        : rShoulder.y
+      : (lShoulder.y + rShoulder.y) / 2;
+    const hipY = useSingleSide
+      ? useLeftSide
+        ? lHip.y
+        : rHip.y
+      : (lHip.y + rHip.y) / 2;
+    const ankleX = useSingleSide
+      ? useLeftSide
+        ? lAnkle.x
+        : rAnkle.x
+      : (lAnkle.x + rAnkle.x) / 2;
+    const ankleY = useSingleSide
+      ? useLeftSide
+        ? lAnkle.y
+        : rAnkle.y
+      : (lAnkle.y + rAnkle.y) / 2;
+
+    const dx = Math.abs(shoulderX - ankleX);
+    const dy = Math.abs(shoulderY - ankleY);
     // Ensure person is horizontal/inclined rather than standing upright
     const isHorizontalPosture = dx >= dy * 0.55;
+
+    const midLineY = (shoulderY + ankleY) / 2;
+    const isHipPiked = hipY < midLineY - 0.04;
+    const isHipSagging = hipY > midLineY + 0.04;
 
     const T = EXERCISE_THRESHOLDS.PLANK;
     const isBodyAligned =
@@ -1013,6 +1300,10 @@ export class ExercisePoseAnalyzer {
       this.phase = 'paused';
       if (!isHorizontalPosture) {
         feedback = 'Timer paused — get into horizontal plank position visible from the side.';
+      } else if (isHipPiked) {
+        feedback = 'Timer paused — lower your hips into a straight line with shoulders and ankles.';
+      } else if (isHipSagging) {
+        feedback = 'Timer paused — lift your core and hips to align with shoulders and ankles.';
       } else {
         feedback = `Timer paused — align shoulders, hips, and ankles (${Math.round(bodyLineAngle)}° < ${T.MIN_BODY_LINE_ANGLE}°).`;
       }
@@ -1089,7 +1380,8 @@ export class ExercisePoseAnalyzer {
   /**
    * Computes final session metrics and an objective preliminary score (0..100)
    * derived strictly from actual completed reps/hold duration and pose form accuracy.
-   * Never fabricates a random score.
+   * Delegated to `calculatePreliminaryScore` so `buildSessionSummary` and `calculateRubricBreakdown`
+   * always apply the exact same `minFormThreshold` default (60%) and rounding math.
    */
   public buildSessionSummary(rubric?: ActivityRubric): {
     metrics: ExerciseSessionMetrics;
@@ -1107,33 +1399,8 @@ export class ExercisePoseAnalyzer {
         ? Math.round(this.visibilityAccumulator / this.validPoseFrames)
         : 0;
     const formAccuracyPercent = this.getFormAccuracyPercent();
-
-    const isPlank = this.exerciseType === 'Plank';
-    const achievedValue = isPlank
-      ? Math.round(this.holdSeconds)
-      : this.repCount;
-    const completionRatio = Math.min(
-      1,
-      this.targetCount > 0 ? achievedValue / this.targetCount : 0
-    );
-
-    const compWeight = rubric?.completionWeight ?? 70;
-    const formWeight = rubric?.formWeight ?? 30;
-    const cadenceWeight = rubric?.cadenceWeight ?? 0;
-    const minForm = rubric?.minFormThreshold ?? 0;
-
-    // Calculate form component only if minForm is respected
-    const effectiveFormAccuracy =
-      formAccuracyPercent >= minForm ? formAccuracyPercent : 0;
-
     const cadenceScore = this.getCadenceScore();
-    const rawScore =
-      achievedValue === 0
-        ? 0
-        : Math.round(completionRatio * compWeight) +
-          Math.round((effectiveFormAccuracy / 100) * formWeight) +
-          Math.round((cadenceScore / 100) * cadenceWeight);
-    const preliminaryScore = Math.max(0, Math.min(100, rawScore));
+    const isPlank = this.exerciseType === 'Plank';
 
     const completedSummaryText = isPlank
       ? `${this.holdSeconds.toFixed(1)}s valid hold (target ${this.targetCount}s)`
@@ -1148,23 +1415,27 @@ export class ExercisePoseAnalyzer {
           : `Last joint angle ${Math.round(this.smoothedPrimaryAngle)}°`
         : 'No pose metrics recorded';
 
+    const metrics: ExerciseSessionMetrics = {
+      source: 'mediapipe_pose_landmarker',
+      exerciseType: this.exerciseType,
+      targetCount: this.targetCount,
+      completedReps: this.repCount,
+      validHoldSeconds: Number(this.holdSeconds.toFixed(1)),
+      totalSessionSeconds,
+      framesProcessed: this.framesProcessed,
+      validPoseFrames: this.validPoseFrames,
+      avgVisibility,
+      formAccuracyPercent,
+      cadenceScore,
+      primaryMetricSummary,
+      leftLungeReps: this.exerciseType === 'Lunges' ? this.leftLungeReps : undefined,
+      rightLungeReps: this.exerciseType === 'Lunges' ? this.rightLungeReps : undefined,
+    };
+
+    const preliminaryScore = calculatePreliminaryScore(metrics, rubric);
+
     return {
-      metrics: {
-        source: 'mediapipe_pose_landmarker',
-        exerciseType: this.exerciseType,
-        targetCount: this.targetCount,
-        completedReps: this.repCount,
-        validHoldSeconds: Number(this.holdSeconds.toFixed(1)),
-        totalSessionSeconds,
-        framesProcessed: this.framesProcessed,
-        validPoseFrames: this.validPoseFrames,
-        avgVisibility,
-        formAccuracyPercent,
-        cadenceScore,
-        primaryMetricSummary,
-        leftLungeReps: this.exerciseType === 'Lunges' ? this.leftLungeReps : undefined,
-        rightLungeReps: this.exerciseType === 'Lunges' ? this.rightLungeReps : undefined,
-      },
+      metrics,
       preliminaryScore,
       completedSummaryText,
     };

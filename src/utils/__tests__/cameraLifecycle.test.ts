@@ -177,4 +177,44 @@ console.log('Running PEMotion Camera Lifecycle Coordinator Tests...');
   console.log('✓ Test 6 passed: Stop teardown resets coordinator state cleanly');
 }
 
+// 7. Automatic Recovery Preserves Consecutive Timeouts to Trip Circuit Breaker on 3rd Failure
+{
+  const coordinator = new CameraLifecycleCoordinator({ maxConsecutiveTimeouts: 3 });
+
+  // Timeout 1 -> Automatic recovery remounts CameraView (generation 2), preserving consecutiveTimeouts = 1
+  const t1 = coordinator.beginCapture()!;
+  const r1 = coordinator.onCaptureTimeout(t1.captureId, t1.lifecycleGen);
+  assertEqual(r1.shouldCircuitBreak, false, 'Timeout 1 must not trip circuit breaker');
+  assertEqual(coordinator.getConsecutiveTimeouts(), 1, 'Consecutive timeouts must be 1');
+
+  const gen2 = coordinator.beginAutomaticRecovery();
+  assertEqual(gen2, t1.lifecycleGen + 1, 'beginAutomaticRecovery must increment lifecycleGen');
+  assertEqual(coordinator.getConsecutiveTimeouts(), 1, 'beginAutomaticRecovery MUST preserve consecutiveTimeouts = 1');
+  coordinator.onCameraReady(gen2);
+
+  // Timeout 2 -> Automatic recovery remounts CameraView (generation 3), preserving consecutiveTimeouts = 2
+  const t2 = coordinator.beginCapture()!;
+  const r2 = coordinator.onCaptureTimeout(t2.captureId, t2.lifecycleGen);
+  assertEqual(r2.shouldCircuitBreak, false, 'Timeout 2 must not trip circuit breaker');
+  assertEqual(coordinator.getConsecutiveTimeouts(), 2, 'Consecutive timeouts must be 2');
+
+  const gen3 = coordinator.beginAutomaticRecovery();
+  assertEqual(coordinator.getConsecutiveTimeouts(), 2, 'beginAutomaticRecovery MUST preserve consecutiveTimeouts = 2');
+  coordinator.onCameraReady(gen3);
+
+  // Timeout 3 -> Circuit breaker MUST trip on the 3rd consecutive timeout
+  const t3 = coordinator.beginCapture()!;
+  const r3 = coordinator.onCaptureTimeout(t3.captureId, t3.lifecycleGen);
+  assertEqual(r3.shouldCircuitBreak, true, '3rd consecutive timeout after beginAutomaticRecovery MUST trip circuit breaker');
+  assertEqual(coordinator.getState(), 'camera_unavailable', 'State must be camera_unavailable');
+
+  // Manual recovery resets consecutiveTimeouts to 0
+  const gen4 = coordinator.triggerManualRecovery();
+  assertEqual(coordinator.getConsecutiveTimeouts(), 0, 'triggerManualRecovery must reset consecutiveTimeouts to 0');
+  coordinator.onCameraReady(gen4);
+  assertEqual(coordinator.getState(), 'ready', 'Camera ready after manual recovery');
+
+  console.log('✓ Test 7 passed: beginAutomaticRecovery preserves consecutiveTimeouts and trips circuit breaker on 3rd timeout');
+}
+
 console.log('ALL CAMERA LIFECYCLE TESTS PASSED!');

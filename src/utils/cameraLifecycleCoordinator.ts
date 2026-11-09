@@ -216,8 +216,22 @@ export class CameraLifecycleCoordinator {
   }
 
   /**
+   * Automatic watchdog recovery action when a single capture times out below the circuit breaker threshold.
+   * Increments cameraLifecycleGen to remount CameraView while preserving consecutiveTimeouts.
+   */
+  public beginAutomaticRecovery(): number {
+    this.cameraLifecycleGen += 1;
+    this.activeCaptureId = 0;
+    this.isNativeCapturePending = false;
+    this.isSwitchingCamera = false;
+    this.timedOutCaptureIds.clear();
+    this.state = 'recovering';
+    return this.cameraLifecycleGen;
+  }
+
+  /**
    * Manual user recovery action when the circuit breaker trips.
-   * Tears down old lifecycle and increments generation.
+   * Tears down old lifecycle, resets consecutiveTimeouts, and increments generation.
    */
   public triggerManualRecovery(): number {
     this.cameraLifecycleGen += 1;

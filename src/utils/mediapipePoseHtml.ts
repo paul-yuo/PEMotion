@@ -155,10 +155,16 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
             error: detectErr && detectErr.message ? detectErr.message : String(detectErr)
           });
         } finally {
+          img.onload = null;
+          img.onerror = null;
+          img.src = "";
           isBusy = false;
         }
       };
       img.onerror = function() {
+        img.onload = null;
+        img.onerror = null;
+        img.src = "";
         isBusy = false;
         sendToRN({
           type: "DETECT_ERROR",

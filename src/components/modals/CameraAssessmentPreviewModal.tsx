@@ -279,7 +279,8 @@ export const CameraAssessmentPreviewModal: React.FC<
           setCameraRecoveryState('camera_unavailable');
         } else {
           // Bounded recovery: Remount native CameraView instance to release locked driver
-          const nextKey = coordinatorRef.current.triggerManualRecovery();
+          // without resetting consecutiveTimeouts so the circuit breaker trips after 3 consecutive failures
+          const nextKey = coordinatorRef.current.beginAutomaticRecovery();
           setCameraKey(nextKey);
           setIsCameraReady(false);
           setCameraRecoveryState('recovering');

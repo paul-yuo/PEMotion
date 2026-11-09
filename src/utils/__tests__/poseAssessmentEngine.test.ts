@@ -797,5 +797,156 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
   console.log('✓ Test 22 passed: Preliminary score and rubric breakdown math harmonized');
 }
 
-console.log('ALL 22 POSE ENGINE HARDENING TESTS PASSED!');
+// 23. Jumping Jack Wrist Margin & Mutual Exclusivity (meanWristY = meanShoulderY + 0.03 is neutral, not overhead)
+{
+  const jjAnalyzer = new ExercisePoseAnalyzer('Jumping Jack', 20);
+  let t = 1000;
+  for (let i = 0; i < 4; i++) {
+    jjAnalyzer.processFrame(buildJumpingJackPose(false), (t += 150));
+  }
+
+  // Construct pose with wide ankles (ratio 1.8x) but wrists slightly below shoulders (meanWristY = meanShoulderY + 0.03)
+  const midWristPose = buildJumpingJackPose(true);
+  // Shoulders are at y = 0.30 -> set wrists to y = 0.33 (meanShoulderY + 0.03)
+  midWristPose[15] = { x: 0.35, y: 0.33, z: 0, visibility: 0.95 };
+  midWristPose[16] = { x: 0.65, y: 0.33, z: 0, visibility: 0.95 };
+
+  for (let i = 0; i < 4; i++) {
+    const snap = jjAnalyzer.processFrame(midWristPose, (t += 150));
+    assertOk(
+      snap.phase !== 'open',
+      `Wrists below shoulders (meanShoulderY + 0.03) must NOT enter open phase (got ${snap.phase})`
+    );
+    assertEqual(
+      snap.secondaryMetricValue,
+      'Mid',
+      'Wrists at meanShoulderY + 0.03 must be in neutral Mid zone (neither Overhead nor Down)'
+    );
+  }
+  console.log('✓ Test 23 passed: Jumping Jack wrist margin prevents below-shoulder overhead false positives');
+}
+
+// 24. Squat, Push-up, and Lunges Intermediate Angle Dead-Zone Elimination & Ascending Transition
+{
+  // A. Squat intermediate zone (150° in [142°, 158°))
+  const squatAnalyzer = new ExercisePoseAnalyzer('Squat', 15);
+  let t = 1000;
+  for (let i = 0; i < 4; i++) squatAnalyzer.processFrame(buildLegPose(175), (t += 150));
+  // Shallow bend at 150° before bottom -> must give intermediate descending coaching, not initial prompt
+  let preBottomSnap = squatAnalyzer.processFrame(buildLegPose(150), (t += 300));
+  for (let i = 0; i < 4; i++) preBottomSnap = squatAnalyzer.processFrame(buildLegPose(150), (t += 300));
+  assertOk(
+    preBottomSnap.feedback.includes('Continue bending your knees'),
+    `Squat at 150° before bottom must provide intermediate coaching (got "${preBottomSnap.feedback}")`
+  );
+  // Reach bottom (95°)
+  for (let i = 0; i < 5; i++) squatAnalyzer.processFrame(buildLegPose(95), (t += 200));
+  // Ascend into intermediate zone (150°) -> must transition to 'ascending' and instruct locking out knees
+  let ascSquatSnap = squatAnalyzer.processFrame(buildLegPose(150), (t += 300));
+  for (let i = 0; i < 4; i++) ascSquatSnap = squatAnalyzer.processFrame(buildLegPose(150), (t += 300));
+  assertEqual(ascSquatSnap.phase, 'ascending', 'Squat at 150° after bottom must transition to ascending');
+  assertOk(
+    ascSquatSnap.feedback.includes('Almost up'),
+    `Squat at 150° after bottom must emit lockout coaching (got "${ascSquatSnap.feedback}")`
+  );
+
+  // B. Push-up intermediate zone (145° in [135°, 152°))
+  const pushUpAnalyzer = new ExercisePoseAnalyzer('Push-up', 15);
+  for (let i = 0; i < 4; i++) pushUpAnalyzer.processFrame(buildPushUpPose(170, false), (t += 150));
+  for (let i = 0; i < 5; i++) pushUpAnalyzer.processFrame(buildPushUpPose(90, false), (t += 200));
+  let ascPushUpSnap = pushUpAnalyzer.processFrame(buildPushUpPose(145, false), (t += 300));
+  for (let i = 0; i < 4; i++) ascPushUpSnap = pushUpAnalyzer.processFrame(buildPushUpPose(145, false), (t += 300));
+  assertEqual(ascPushUpSnap.phase, 'ascending', 'Push-up at 145° after bottom must transition to ascending');
+  assertOk(
+    ascPushUpSnap.feedback.includes('Almost up'),
+    `Push-up at 145° after bottom must emit full extension coaching (got "${ascPushUpSnap.feedback}")`
+  );
+
+  // C. Lunges intermediate zone (148° in [140°, 158°))
+  const lungeAnalyzer = new ExercisePoseAnalyzer('Lunges', 15);
+  for (let i = 0; i < 4; i++) lungeAnalyzer.processFrame(buildLungePose(175, 175, false), (t += 150));
+  for (let i = 0; i < 5; i++) lungeAnalyzer.processFrame(buildLungePose(92, 105, true, 'left'), (t += 200));
+  let ascLungeSnap = lungeAnalyzer.processFrame(buildLungePose(148, 152, true, 'left'), (t += 300));
+  for (let i = 0; i < 4; i++) ascLungeSnap = lungeAnalyzer.processFrame(buildLungePose(148, 152, true, 'left'), (t += 300));
+  assertEqual(ascLungeSnap.phase, 'ascending', 'Lunge at 148° after bottom must transition to ascending');
+  assertOk(
+    ascLungeSnap.feedback.includes('Almost there'),
+    `Lunge at 148° after bottom must emit knee straightening coaching (got "${ascLungeSnap.feedback}")`
+  );
+
+  console.log('✓ Test 24 passed: Squat, Push-up, and Lunges intermediate angle dead-zones eliminated');
+}
+
+// 25. Side-Profile Unilateral Visibility Gate (Near Side 0.92, Far Side Occluded 0.25) & Plank Pike/Sag Coaching
+{
+  const makeSideProfile = (lm: PoseLandmark[]): PoseLandmark[] => {
+    // Near side (Left: 11, 13, 15, 23, 25, 27) = 0.92; Far side (Right: 12, 14, 16, 24, 26, 28) = 0.25 with noisy off-axis coords
+    for (const idx of [11, 13, 15, 23, 25, 27]) {
+      if (lm[idx]) lm[idx] = { ...lm[idx], visibility: 0.92 };
+    }
+    for (const idx of [12, 14, 16, 24, 26, 28]) {
+      if (lm[idx]) lm[idx] = { ...lm[idx], x: 0.5, y: 0.1, visibility: 0.25 };
+    }
+    return lm;
+  };
+
+  // Side-profile Squat
+  const squatAnalyzer = new ExercisePoseAnalyzer('Squat', 10);
+  let t = 1000;
+  for (let i = 0; i < 5; i++) {
+    const snap = squatAnalyzer.processFrame(makeSideProfile(buildLegPose(172)), (t += 150));
+    assertEqual(snap.isBodyVisible, true, 'Side-profile Squat with visible left chain (0.92) and occluded right chain (0.25) must remain visible');
+    assertOk(snap.phase !== 'out_of_frame', 'Side-profile Squat must not enter out_of_frame');
+  }
+
+  // Side-profile Push-up
+  const pushUpAnalyzer = new ExercisePoseAnalyzer('Push-up', 10);
+  for (let i = 0; i < 5; i++) {
+    const snap = pushUpAnalyzer.processFrame(makeSideProfile(buildPushUpPose(168, false)), (t += 150));
+    assertEqual(snap.isBodyVisible, true, 'Side-profile Push-up with visible left chain (0.92) and occluded right chain (0.25) must remain visible');
+    assertEqual(snap.isPostureValid, true, 'Side-profile Push-up must evaluate horizontal posture from visible side');
+  }
+
+  // Side-profile Plank + Pike/Sag feedback
+  const plankAnalyzer = new ExercisePoseAnalyzer('Plank', 30);
+  for (let i = 0; i < 5; i++) {
+    const snap = plankAnalyzer.processFrame(makeSideProfile(buildPlankPose(true)), (t += 200));
+    assertEqual(snap.isBodyVisible, true, 'Side-profile Plank must remain visible');
+    assertEqual(snap.isPostureValid, true, 'Side-profile Plank must validate horizontal alignment');
+  }
+
+  // Piked hips in Plank (hipY = 0.35 < midLineY 0.55 - 0.04)
+  const pikedPlank = makeSideProfile(buildPlankPose(true));
+  pikedPlank[23] = { x: 0.5, y: 0.35, z: 0, visibility: 0.92 };
+  let pikeSnap = plankAnalyzer.processFrame(pikedPlank, (t += 300));
+  for (let i = 0; i < 4; i++) pikeSnap = plankAnalyzer.processFrame(pikedPlank, (t += 300));
+  assertOk(
+    pikeSnap.feedback.includes('lower your hips'),
+    `Plank hip pike must instruct lowering hips (got "${pikeSnap.feedback}")`
+  );
+
+  console.log('✓ Test 25 passed: Side-profile unilateral visibility gate and Plank pike/sag feedback verified');
+}
+
+// 26. buildSessionSummary vs calculateRubricBreakdown Harmonization with Default (undefined) Rubric
+{
+  const plankAnalyzer = new ExercisePoseAnalyzer('Plank', 30);
+  let t = 1000;
+  // 38 valid frames (15.2s hold -> 50% completion) + 62 invalid frames -> 38% form accuracy (< 60% default minFormThreshold)
+  for (let i = 0; i < 38; i++) plankAnalyzer.processFrame(buildPlankPose(true), (t += 400));
+  for (let i = 0; i < 62; i++) plankAnalyzer.processFrame(buildPlankPose(false), (t += 400));
+
+  const summary = plankAnalyzer.buildSessionSummary(undefined);
+  const breakdown = calculateRubricBreakdown(summary.metrics, summary.preliminaryScore, undefined);
+
+  assertEqual(
+    summary.preliminaryScore,
+    breakdown.calculatedTotal,
+    'buildSessionSummary(undefined) preliminaryScore must equal calculateRubricBreakdown(undefined).calculatedTotal when formAccuracyPercent < 60%'
+  );
+  assertEqual(summary.preliminaryScore, 35, 'Default 60% minFormThreshold must zero form points at 38% form accuracy');
+  console.log('✓ Test 26 passed: buildSessionSummary and calculateRubricBreakdown harmonized when rubric is undefined');
+}
+
+console.log('ALL 26 POSE ENGINE HARDENING TESTS PASSED!');
 
