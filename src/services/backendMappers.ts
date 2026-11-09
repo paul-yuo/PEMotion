@@ -1134,3 +1134,59 @@ export function unifyFacultyRoster(
 
   return unified.sort((a, b) => a.fullName.localeCompare(b.fullName));
 }
+
+/**
+ * Checks whether a database error represents a PostgreSQL Row-Level Security (RLS)
+ * policy violation (`42501` or `"new row violates row-level security policy"`).
+ */
+export function isRlsPolicyViolationError(
+  errorMessage?: unknown,
+  errorCode?: string | null
+): boolean {
+  if (errorCode === '42501') return true;
+  if (!errorMessage) return false;
+  const lower = String(errorMessage).toLowerCase();
+  return (
+    lower.includes('row-level security') ||
+    lower.includes('violates row-level security policy') ||
+    lower.includes('permission denied')
+  );
+}
+
+/**
+ * Merges server-fetched class sections with locally persisted custom admin classes
+ * (`@pemotion/admin_custom_classes_v1`), deduplicating by `id` and case-insensitive `section`.
+ */
+export function mergeServerAndLocalAdminClasses(
+  serverClasses: AdminClassModel[],
+  localClasses: AdminClassModel[] = []
+): AdminClassModel[] {
+  const bySection = new Map<string, AdminClassModel>();
+  const byId = new Set<string>();
+
+  for (const sClass of serverClasses) {
+    const key = sClass.section.trim().toLowerCase();
+    if (!key) continue;
+    bySection.set(key, sClass);
+    byId.add(sClass.id);
+  }
+
+  for (const lClass of localClasses) {
+    const key = lClass.section.trim().toLowerCase();
+    if (!key) continue;
+    if (!bySection.has(key) && !byId.has(lClass.id)) {
+      bySection.set(key, lClass);
+      byId.add(lClass.id);
+    } else if (byId.has(lClass.id)) {
+      // Local edit of an existing class overrides stale server attributes
+      for (const [secKey, existing] of bySection.entries()) {
+        if (existing.id === lClass.id && secKey !== key) {
+          bySection.delete(secKey);
+        }
+      }
+      bySection.set(key, lClass);
+    }
+  }
+
+  return Array.from(bySection.values());
+}

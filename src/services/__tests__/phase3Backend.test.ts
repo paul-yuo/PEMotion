@@ -31,6 +31,8 @@ import {
   mapClassRowToAdminClassModel,
   normalizeStudentNumber,
   unifyFacultyRoster,
+  isRlsPolicyViolationError,
+  mergeServerAndLocalAdminClasses,
 } from '../backendMappers.ts';
 import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
 
@@ -1493,4 +1495,81 @@ console.log(
   console.log('✓ Test 24 passed: 9-digit student number normalization & unified faculty roster verified');
 }
 
-console.log('ALL 24 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+// Test 25: Admin Classes RLS Policy Violation Detection & Local Custom Class Merging
+{
+  // 25.1 Detect RLS policy violation errors by message or PostgreSQL code 42501
+  assertEqual(
+    isRlsPolicyViolationError(
+      'new row violates row-level security policy for table "classes"'
+    ),
+    true,
+    'Detects standard Supabase RLS policy violation message on classes table'
+  );
+  assertEqual(
+    isRlsPolicyViolationError('permission denied for table classes'),
+    true,
+    'Detects permission denied error message'
+  );
+  assertEqual(
+    isRlsPolicyViolationError('some generic message', '42501'),
+    true,
+    'Detects PostgreSQL 42501 insufficient_privilege error code'
+  );
+  assertEqual(
+    isRlsPolicyViolationError('duplicate key value violates unique constraint'),
+    false,
+    'Does not misclassify unique constraint violation as RLS policy violation'
+  );
+
+  // 25.2 Merge server classes with locally persisted custom classes without duplicates
+  const serverClasses = [
+    mapClassRowToAdminClassModel({
+      id: 'srv-1',
+      code: 'FITT 1',
+      name: 'Movement Competency Training',
+      section: 'BSIT 1A - PE 1',
+      department: 'Department of Information Technology',
+      total_students: 35,
+      created_at: '2026-01-01T00:00:00.000Z',
+    }),
+  ];
+
+  const localCustomClasses = [
+    // Updated version of srv-1 edited locally when RLS blocked update
+    mapClassRowToAdminClassModel({
+      id: 'srv-1',
+      code: 'FITT 1',
+      name: 'Movement Competency Training (Updated)',
+      section: 'BSIT 1A - PE 1',
+      department: 'Department of Information Technology',
+      total_students: 35,
+      created_at: '2026-01-01T00:00:00.000Z',
+    }),
+    // Brand-new class created locally when RLS blocked insert
+    mapClassRowToAdminClassModel({
+      id: 'local-2',
+      code: 'FITT 2',
+      name: 'Exercise-based Fitness Activities',
+      section: 'BSCS 2B - PE 2',
+      department: 'Department of Computer Science',
+      total_students: 40,
+      created_at: '2026-02-01T00:00:00.000Z',
+    }),
+  ];
+
+  const merged = mergeServerAndLocalAdminClasses(serverClasses, localCustomClasses);
+  assertEqual(merged.length, 2, 'Merged admin classes deduplicates matching section and keeps new local class');
+  const mergedBsit = merged.find((c) => c.section === 'BSIT 1A - PE 1');
+  assertEqual(
+    mergedBsit?.name,
+    'Movement Competency Training (Updated)',
+    'Local edit overrides stale server attribute for matching class'
+  );
+  const mergedBscs = merged.find((c) => c.section === 'BSCS 2B - PE 2');
+  assertEqual(mergedBscs?.code, 'FITT 2', 'Newly created local custom class is included in merged list');
+
+  console.log('✓ Test 25 passed: Admin Classes RLS policy violation detection & local custom class merging verified');
+}
+
+console.log('ALL 25 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+
