@@ -8,6 +8,8 @@ import {
   buildAvatarPublicUrl,
   resolveDisplayAvatar,
   base64ToUint8Array,
+  isBucketNotFoundError,
+  buildBase64DataUri,
 } from './avatarUtils';
 
 export interface ImagePickerResultData {
@@ -22,6 +24,8 @@ export {
   buildAvatarPublicUrl,
   resolveDisplayAvatar,
   base64ToUint8Array,
+  isBucketNotFoundError,
+  buildBase64DataUri,
 };
 
 export const AvatarService = {
@@ -94,6 +98,8 @@ export const AvatarService = {
   /**
    * Uploads an avatar image to the Supabase 'avatars' storage bucket using
    * a pure Uint8Array binary buffer, updates public.profiles.avatar_url, and caches locally.
+   * Includes automatic bucket provisioning retry and Base64 data URI fallback if the
+   * 'avatars' storage bucket has not been created yet on the Supabase project.
    */
   async uploadAvatar(
     userId: string,
@@ -121,27 +127,47 @@ export const AvatarService = {
       uploadBody = formData;
     }
 
-    const { error: uploadError } = await supabase.storage
+    let { error: uploadError } = await supabase.storage
       .from('avatars')
       .upload(filePath, uploadBody, {
         contentType: 'image/jpeg',
         upsert: true,
       });
 
-    if (uploadError) {
-      throw new Error(`Avatar upload failed: ${uploadError.message}`);
+    if (uploadError && isBucketNotFoundError(uploadError.message)) {
+      try {
+        await supabase.storage.createBucket('avatars', { public: true });
+        const retryResult = await supabase.storage
+          .from('avatars')
+          .upload(filePath, uploadBody, {
+            contentType: 'image/jpeg',
+            upsert: true,
+          });
+        uploadError = retryResult.error;
+      } catch {
+        // Ignore client bucket creation permission error; fallback handled below
+      }
     }
 
-    const { data: urlData } = supabase.storage
-      .from('avatars')
-      .getPublicUrl(filePath);
+    let finalAvatarUrl: string;
 
-    const publicUrl = urlData.publicUrl;
+    if (uploadError) {
+      if (isBucketNotFoundError(uploadError.message) && base64Data) {
+        finalAvatarUrl = buildBase64DataUri(base64Data, 'image/jpeg');
+      } else {
+        throw new Error(`Avatar upload failed: ${uploadError.message}`);
+      }
+    } else {
+      const { data: urlData } = supabase.storage
+        .from('avatars')
+        .getPublicUrl(filePath);
+      finalAvatarUrl = urlData.publicUrl;
+    }
 
     // Update public.profiles row in database
     const { error: profileError } = await supabase
       .from('profiles')
-      .update({ avatar_url: publicUrl })
+      .update({ avatar_url: finalAvatarUrl })
       .eq('id', userId);
 
     if (profileError) {
@@ -149,9 +175,9 @@ export const AvatarService = {
     }
 
     // Cache locally for instant offline display
-    await AsyncStorage.setItem(getAvatarCacheKey(userId), publicUrl);
+    await AsyncStorage.setItem(getAvatarCacheKey(userId), finalAvatarUrl);
 
-    return publicUrl;
+    return finalAvatarUrl;
   },
 
   async removeAvatar(userId: string): Promise<void> {

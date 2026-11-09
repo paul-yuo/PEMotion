@@ -3,6 +3,7 @@ import { supabase, assertSupabaseConfigured } from './supabaseClient';
 import {
   AdminClassInput,
   AdminClassModel,
+  computeInitials,
   formatDisplayDate,
   generateClientUuid,
   mapActivityRowToModel,
@@ -10,7 +11,9 @@ import {
   mapRowToProfileRecord,
   mapSubmissionRowToModel,
   mergeServerAndQueuedSubmissions,
+  normalizeStudentNumber,
   parseTargetValue,
+  unifyFacultyRoster,
   validateAndBuildAdminClassPayload,
 } from './backendMappers';
 import {
@@ -24,12 +27,15 @@ import {
 } from '../types';
 
 export {
+  computeInitials,
   formatDisplayDate,
   generateClientUuid,
   mapActivityRowToModel,
   mapClassRowToAdminClassModel,
   mapSubmissionRowToModel,
   mergeServerAndQueuedSubmissions,
+  normalizeStudentNumber,
+  unifyFacultyRoster,
   validateAndBuildAdminClassPayload,
 };
 
@@ -650,21 +656,84 @@ export const CloudAssessmentRepository = {
   },
 
   /**
-   * Admin action: Fetches all faculty profiles.
+   * Admin action: Fetches all faculty profiles by unifying registered profiles
+   * (`public.profiles`) and pre-authorized faculty emails (`public.authorized_teacher_emails`).
+   * Also promotes any profile whose email matches `authorized_teacher_emails` to `'teacher'`.
    */
   async fetchFaculty(): Promise<UserProfileRecord[]> {
     assertSupabaseConfigured();
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('role', 'teacher')
-      .order('full_name', { ascending: true });
 
-    if (error || !data) {
-      throw new Error(`Failed to load faculty: ${error?.message || 'Unknown database error'}`);
+    const [profilesResult, authorizedResult] = await Promise.allSettled([
+      supabase
+        .from('profiles')
+        .select('*')
+        .order('full_name', { ascending: true }),
+      supabase
+        .from('authorized_teacher_emails')
+        .select('*')
+        .order('created_at', { ascending: false }),
+    ]);
+
+    const profileRows =
+      profilesResult.status === 'fulfilled' && profilesResult.value.data
+        ? (profilesResult.value.data as Record<string, unknown>[])
+        : [];
+    const authorizedRows =
+      authorizedResult.status === 'fulfilled' && authorizedResult.value.data
+        ? (authorizedResult.value.data as Record<string, unknown>[])
+        : [];
+
+    if (
+      profilesResult.status === 'fulfilled' &&
+      profilesResult.value.error &&
+      authorizedRows.length === 0
+    ) {
+      throw new Error(
+        `Failed to load faculty: ${profilesResult.value.error.message || 'Unknown database error'}`
+      );
     }
 
-    return data.map((row: Record<string, unknown>) => mapRowToProfileRecord(row));
+    // Best-effort promotion of any registered profile whose email matches authorized_teacher_emails
+    // but whose role was still 'student'
+    if (authorizedRows.length > 0 && profileRows.length > 0) {
+      const authByEmail = new Map<string, Record<string, unknown>>();
+      for (const aRow of authorizedRows) {
+        const email = String(aRow.email || '')
+          .trim()
+          .toLowerCase();
+        if (email) authByEmail.set(email, aRow);
+      }
+
+      for (const pRow of profileRows) {
+        const pEmail = String(pRow.email || '')
+          .trim()
+          .toLowerCase();
+        const pRole = String(pRow.role || '').toLowerCase();
+        const matchedAuth = pEmail ? authByEmail.get(pEmail) : undefined;
+        if (matchedAuth && pRole !== 'teacher' && pRole !== 'admin' && pRow.id) {
+          try {
+            await supabase
+              .from('profiles')
+              .update({
+                role: 'teacher',
+                instructor_id:
+                  matchedAuth.instructor_id ||
+                  pRow.instructor_id ||
+                  'FAC-2026-019',
+                department:
+                  matchedAuth.department ||
+                  pRow.department ||
+                  'Physical Education Department',
+              })
+              .eq('id', String(pRow.id));
+          } catch {
+            // Ignore transient promotion error; unifyFacultyRoster promotes in-memory
+          }
+        }
+      }
+    }
+
+    return unifyFacultyRoster(profileRows, authorizedRows);
   },
 
   /**
@@ -677,16 +746,39 @@ export const CloudAssessmentRepository = {
   ): Promise<void> {
     assertSupabaseConfigured();
     const trimmedEmail = email.trim().toLowerCase();
+    const resolvedInstructorId =
+      instructorId?.trim() ||
+      `FAC-2026-${Math.floor(100 + Math.random() * 900)}`;
+    const resolvedDepartment =
+      department?.trim() || 'Physical Education Department';
+
     const { error } = await supabase
       .from('authorized_teacher_emails')
-      .insert({
-        email: trimmedEmail,
-        instructor_id: instructorId?.trim() || `FAC-2026-${Math.floor(100 + Math.random() * 900)}`,
-        department: department?.trim() || 'Physical Education Department',
-      });
+      .upsert(
+        {
+          email: trimmedEmail,
+          instructor_id: resolvedInstructorId,
+          department: resolvedDepartment,
+        },
+        { onConflict: 'email' }
+      );
 
     if (error) {
       throw new Error(`Failed to authorize faculty email: ${error.message}`);
+    }
+
+    // Also promote any already-registered profile with this email to teacher
+    try {
+      await supabase
+        .from('profiles')
+        .update({
+          role: 'teacher',
+          instructor_id: resolvedInstructorId,
+          department: resolvedDepartment,
+        })
+        .eq('email', trimmedEmail);
+    } catch {
+      // Ignore if user has not registered yet
     }
   },
 
@@ -793,5 +885,168 @@ export const CloudAssessmentRepository = {
     }
 
     throw new Error(`Failed to create class: ${error?.message || 'Unknown database error'}`);
+  },
+
+  /**
+   * Admin action: Updates an existing class section in public.classes and cascades
+   * section designation changes to enrolled student profiles and activities.
+   */
+  async updateAdminClass(
+    classId: string,
+    updates: {
+      code: string;
+      name: string;
+      section: string;
+      department?: string;
+      previousSection?: string;
+    },
+    adminProfile?: UserProfileRecord | null
+  ): Promise<AdminClassModel> {
+    assertSupabaseConfigured();
+
+    if (adminProfile && adminProfile.role !== 'admin') {
+      throw new Error('Unauthorized: Only administrator accounts can update class sections.');
+    }
+
+    const code = (updates.code || '').trim().toUpperCase();
+    const name = (updates.name || '').trim();
+    const section = (updates.section || '').trim();
+    const department =
+      (updates.department || '').trim() || 'Physical Education Department';
+
+    if (!code || !name || !section) {
+      throw new Error(
+        'Missing Required Fields: Please provide Course Code, Subject Title, and Section Designation.'
+      );
+    }
+
+    const descriptionJson = JSON.stringify({
+      code,
+      subjectName: name,
+      section,
+      department,
+      totalStudents: 30,
+    });
+
+    const { data, error } = await supabase
+      .from('classes')
+      .update({
+        code,
+        name,
+        section,
+        department,
+        description: descriptionJson,
+      })
+      .eq('id', classId)
+      .select('*')
+      .single();
+
+    let updatedModel: AdminClassModel | null = null;
+
+    if (!error && data) {
+      updatedModel = mapClassRowToAdminClassModel(data as Record<string, unknown>);
+    } else {
+      const errorMsg = (error?.message || '').toLowerCase();
+      const isLegacyColumnError =
+        errorMsg.includes('column') ||
+        errorMsg.includes('schema cache') ||
+        error?.code === 'PGRST204' ||
+        error?.code === '42703';
+
+      if (isLegacyColumnError) {
+        const fallbackUpdate = await supabase
+          .from('classes')
+          .update({
+            name: section,
+            description: descriptionJson,
+          })
+          .eq('id', classId)
+          .select('*')
+          .single();
+
+        if (!fallbackUpdate.error && fallbackUpdate.data) {
+          updatedModel = mapClassRowToAdminClassModel(
+            fallbackUpdate.data as Record<string, unknown>
+          );
+        } else {
+          throw new Error(
+            `Failed to update class: ${
+              fallbackUpdate.error?.message || error?.message || 'Unknown database error'
+            }`
+          );
+        }
+      } else {
+        throw new Error(
+          `Failed to update class: ${error?.message || 'Unknown database error'}`
+        );
+      }
+    }
+
+    const prevSection = (updates.previousSection || '').trim();
+    if (prevSection && prevSection !== section) {
+      try {
+        await supabase
+          .from('profiles')
+          .update({ section })
+          .eq('section', prevSection);
+      } catch {
+        // Ignore cascade failure if RLS or offline
+      }
+      try {
+        await supabase
+          .from('activities')
+          .update({ section })
+          .eq('section', prevSection);
+      } catch {
+        // Ignore cascade failure
+      }
+    }
+
+    return updatedModel;
+  },
+
+  /**
+   * Admin action: Updates a student's profile details (Full Name, 9-Digit Student Number, Section)
+   * directly from the Admin Class Roster.
+   */
+  async updateStudentProfile(
+    studentId: string,
+    updates: {
+      fullName: string;
+      studentNumber: string;
+      section: string;
+    }
+  ): Promise<UserProfileRecord> {
+    assertSupabaseConfigured();
+
+    const fullName = updates.fullName.trim();
+    const studentNumber = normalizeStudentNumber(updates.studentNumber);
+    const section = updates.section.trim();
+
+    if (!fullName || !studentNumber || !section) {
+      throw new Error(
+        'Please provide the student Full Name, 9-Digit Student Number, and Assigned Section.'
+      );
+    }
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({
+        full_name: fullName,
+        initials: computeInitials(fullName),
+        student_number: studentNumber,
+        section,
+      })
+      .eq('id', studentId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Failed to update student profile: ${error?.message || 'Unknown database error'}`
+      );
+    }
+
+    return mapRowToProfileRecord(data as Record<string, unknown>);
   },
 };

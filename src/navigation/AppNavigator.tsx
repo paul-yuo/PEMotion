@@ -151,19 +151,48 @@ export const AppNavigator: React.FC = () => {
           .then(setAvailableClasses)
           .catch(() => {});
 
-        // Fetch admin-exclusive datasets if authenticated as admin
+        // Fetch admin-exclusive datasets if authenticated as admin (isolated so one failure never blocks others)
         if (profile.role === 'admin') {
-          try {
-            const [profiles, faculty, classes] = await Promise.all([
+          const [profilesResult, facultyResult, classesResult] =
+            await Promise.allSettled([
               AuthService.fetchProfilesForApproval(),
               CloudAssessmentRepository.fetchFaculty(),
               CloudAssessmentRepository.fetchAdminClasses(),
             ]);
-            setAdminProfilesList(profiles);
-            setAdminFacultyList(faculty);
-            setAdminClassesList(classes);
-          } catch {
-            // Ignore transient administrative fetch errors
+
+          const fetchedProfiles =
+            profilesResult.status === 'fulfilled' ? profilesResult.value : [];
+          const fetchedFaculty =
+            facultyResult.status === 'fulfilled' ? facultyResult.value : [];
+          const fetchedClasses =
+            classesResult.status === 'fulfilled' ? classesResult.value : [];
+
+          if (profilesResult.status === 'fulfilled') {
+            setAdminProfilesList(fetchedProfiles);
+          }
+          if (classesResult.status === 'fulfilled') {
+            setAdminClassesList(fetchedClasses);
+          }
+
+          const teacherProfilesFallback = fetchedProfiles.filter(
+            (p) => p.role === 'teacher'
+          );
+          const combinedFacultyMap = new Map<string, UserProfileRecord>();
+          for (const t of teacherProfilesFallback) {
+            combinedFacultyMap.set(t.email.trim().toLowerCase() || t.id, t);
+          }
+          for (const f of fetchedFaculty) {
+            combinedFacultyMap.set(f.email.trim().toLowerCase() || f.id, f);
+          }
+          if (
+            facultyResult.status === 'fulfilled' ||
+            profilesResult.status === 'fulfilled'
+          ) {
+            setAdminFacultyList(
+              Array.from(combinedFacultyMap.values()).sort((a, b) =>
+                a.fullName.localeCompare(b.fullName)
+              )
+            );
           }
         }
       } catch (err) {
@@ -498,6 +527,74 @@ export const AppNavigator: React.FC = () => {
     ]);
     setAvailableClasses((prev) =>
       Array.from(new Set([created.section, ...prev]))
+    );
+  };
+
+  const handleUpdateAdminClass = async (
+    classId: string,
+    updates: {
+      code: string;
+      name: string;
+      section: string;
+      department?: string;
+      previousSection?: string;
+    }
+  ) => {
+    const updated = await CloudAssessmentRepository.updateAdminClass(
+      classId,
+      updates,
+      authenticatedProfile
+    );
+    setAdminClassesList((prev) =>
+      prev.map((item) => (item.id === classId ? updated : item))
+    );
+    setAvailableClasses((prev) => {
+      const next = prev.map((s) =>
+        updates.previousSection && s === updates.previousSection
+          ? updated.section
+          : s
+      );
+      return Array.from(new Set([updated.section, ...next]));
+    });
+    if (
+      updates.previousSection &&
+      updates.previousSection.trim() !== updated.section.trim()
+    ) {
+      const prevSec = updates.previousSection.trim();
+      setAdminProfilesList((prev) =>
+        prev.map((p) =>
+          (p.section || '').trim() === prevSec
+            ? { ...p, section: updated.section }
+            : p
+        )
+      );
+      setTeacherActivities((prev) =>
+        prev.map((a) =>
+          a.section.trim() === prevSec ? { ...a, section: updated.section } : a
+        )
+      );
+      setStudentActivities((prev) =>
+        prev.map((a) =>
+          a.section.trim() === prevSec ? { ...a, section: updated.section } : a
+        )
+      );
+    }
+  };
+
+  const handleUpdateStudentProfile = async (
+    studentId: string,
+    updates: {
+      fullName: string;
+      studentNumber: string;
+      section: string;
+    }
+  ) => {
+    const updatedProfile = await CloudAssessmentRepository.updateStudentProfile(
+      studentId,
+      updates
+    );
+    setAdminProfilesList((prev) =>
+      prev.map((p) => (p.id === studentId ? updatedProfile : p))
     );
   };
 
@@ -1009,6 +1106,13 @@ export const AppNavigator: React.FC = () => {
     const pendingCount = adminProfilesList.filter(
       (p) => p.approvalStatus === 'pending'
     ).length;
+    const studentProfiles = adminProfilesList.filter(
+      (p) => p.role === 'student'
+    );
+    const effectiveFacultyList =
+      adminFacultyList.length > 0
+        ? adminFacultyList
+        : adminProfilesList.filter((p) => p.role === 'teacher');
 
     switch (adminTab) {
       case 'approvals':
@@ -1022,7 +1126,7 @@ export const AppNavigator: React.FC = () => {
       case 'faculty':
         return (
           <AdminFacultyScreen
-            facultyList={adminFacultyList}
+            facultyList={effectiveFacultyList}
             onAuthorizeFaculty={handleAuthorizeFaculty}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
           />
@@ -1031,7 +1135,10 @@ export const AppNavigator: React.FC = () => {
         return (
           <AdminClassesScreen
             classes={adminClassesList}
+            students={studentProfiles}
             onCreateClass={handleCreateAdminClass}
+            onUpdateClass={handleUpdateAdminClass}
+            onUpdateStudentProfile={handleUpdateStudentProfile}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
           />
         );
@@ -1050,10 +1157,8 @@ export const AppNavigator: React.FC = () => {
           <AdminDashboardScreen
             adminProfile={adminProfileView}
             pendingApprovalsCount={pendingCount}
-            totalStudentsCount={
-              adminProfilesList.filter((p) => p.role === 'student').length
-            }
-            totalFacultyCount={adminFacultyList.length}
+            totalStudentsCount={studentProfiles.length}
+            totalFacultyCount={effectiveFacultyList.length}
             totalClassesCount={adminClassesList.length}
             totalSubmissionsCount={submissions.length}
             completionRatePercent={

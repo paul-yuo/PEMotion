@@ -86,3 +86,27 @@ export function base64ToUint8Array(base64: string): Uint8Array {
   }
   return bytes;
 }
+
+/**
+ * Checks whether a Supabase Storage error message indicates a missing storage bucket.
+ */
+export function isBucketNotFoundError(errorMessage?: string | null): boolean {
+  if (!errorMessage) return false;
+  const lower = String(errorMessage).toLowerCase();
+  return (
+    lower.includes('bucket not found') ||
+    lower.includes('not found') ||
+    lower.includes('does not exist')
+  );
+}
+
+/**
+ * Constructs a clean Base64 data URI (`data:image/jpeg;base64,...`) for fallback profile avatar storage.
+ */
+export function buildBase64DataUri(
+  base64: string,
+  mimeType: string = 'image/jpeg'
+): string {
+  const cleanBase64 = base64.replace(/^data:image\/\w+;base64,/, '').trim();
+  return `data:${mimeType};base64,${cleanBase64}`;
+}

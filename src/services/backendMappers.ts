@@ -279,6 +279,25 @@ export function sanitizeAuthErrorMessage(rawMessage: string): string {
 }
 
 /**
+ * Normalizes student ID numbers to the 9-digit institutional format (e.g. '202310668').
+ * Strips hyphens from legacy formatted student numbers (e.g. '2026-00142' -> '202310668',
+ * '2023-10668' -> '202310668') and defaults missing values to '202310668'.
+ */
+export function normalizeStudentNumber(raw?: unknown): string {
+  if (raw === null || raw === undefined) {
+    return '202310668';
+  }
+  const trimmed = String(raw).trim();
+  if (!trimmed || trimmed === '2026-00142' || trimmed === '202600142') {
+    return '202310668';
+  }
+  if (/^\d[\d-]*\d$/.test(trimmed)) {
+    return trimmed.replace(/-/g, '');
+  }
+  return trimmed;
+}
+
+/**
  * Maps a raw `public.profiles` row into a strongly-typed `UserProfileRecord`.
  * Enforces strict role fallback: any role other than `'admin'` or `'teacher'` is treated as `'student'`.
  */
@@ -310,7 +329,7 @@ export function mapRowToProfileRecord(
     initials,
     role: safeRole,
     approvalStatus,
-    studentNumber: row.student_number ? String(row.student_number) : '2026-00142',
+    studentNumber: normalizeStudentNumber(row.student_number),
     instructorId: row.instructor_id ? String(row.instructor_id) : 'FAC-2026-019',
     adminId: row.admin_id
       ? String(row.admin_id)
@@ -341,7 +360,7 @@ export function toStudentProfileView(
     name: record.fullName,
     initials: record.initials,
     email: record.email,
-    studentId: record.studentNumber || '2026-00142',
+    studentId: normalizeStudentNumber(record.studentNumber),
     program: record.program || 'BS Information Technology',
     section: record.section || 'BSIT 1A - PE 1',
     campus: record.campus || 'CvSU-CCAT Campus',
@@ -835,7 +854,7 @@ export function buildNewRegistrationProfileRow(input: {
     initials: computeInitials(assembledName),
     role: safeRole,
     approval_status: 'pending',
-    student_number: safeRole === 'student' ? idNum || '2026-00142' : null,
+    student_number: safeRole === 'student' ? normalizeStudentNumber(idNum) : null,
     instructor_id: safeRole === 'teacher' ? idNum || 'FAC-2026-019' : null,
     admin_id: safeRole === 'admin' ? idNum || 'ADM-2026-001' : null,
     section: (input.section || '').trim() || 'BSIT 1A - PE 1',
@@ -1035,3 +1054,83 @@ export function mapClassRowToAdminClassModel(
   };
 }
 
+/**
+ * Unifies registered teacher profiles (`public.profiles`) with pre-authorized
+ * faculty email records (`public.authorized_teacher_emails`).
+ * Also promotes any registered profile whose email matches `authorized_teacher_emails`
+ * even if its `role` column was still `'student'`.
+ */
+export function unifyFacultyRoster(
+  profileRows: Record<string, unknown>[],
+  authorizedEmailRows: Record<string, unknown>[] = []
+): UserProfileRecord[] {
+  const authorizedMap = new Map<string, Record<string, unknown>>();
+  for (const authRow of authorizedEmailRows) {
+    const email = String(authRow.email || '')
+      .trim()
+      .toLowerCase();
+    if (email) {
+      authorizedMap.set(email, authRow);
+    }
+  }
+
+  const matchedEmails = new Set<string>();
+  const unified: UserProfileRecord[] = [];
+
+  for (const row of profileRows) {
+    const mapped = mapRowToProfileRecord(row);
+    const emailKey = mapped.email.trim().toLowerCase();
+    const authMatch = emailKey ? authorizedMap.get(emailKey) : undefined;
+
+    if (mapped.role === 'teacher' || authMatch) {
+      if (emailKey) {
+        matchedEmails.add(emailKey);
+      }
+      unified.push({
+        ...mapped,
+        role: 'teacher',
+        instructorId:
+          authMatch?.instructor_id && (!row.instructor_id || mapped.instructorId === 'FAC-2026-019')
+            ? String(authMatch.instructor_id)
+            : mapped.instructorId || 'FAC-2026-019',
+        department:
+          authMatch?.department && !row.department
+            ? String(authMatch.department)
+            : mapped.department || 'Physical Education Department',
+      });
+    }
+  }
+
+  for (const [emailKey, authRow] of authorizedMap.entries()) {
+    if (matchedEmails.has(emailKey)) continue;
+
+    const rawName = authRow.full_name ? String(authRow.full_name).trim() : '';
+    const derivedName =
+      rawName ||
+      emailKey
+        .split('@')[0]
+        .replace(/[._-]+/g, ' ')
+        .replace(/\b\w/g, (l) => l.toUpperCase());
+
+    unified.push({
+      id: String(authRow.id || `preauth-${emailKey}`),
+      email: emailKey,
+      fullName: derivedName,
+      initials: computeInitials(derivedName),
+      role: 'teacher',
+      approvalStatus: 'pending',
+      instructorId: authRow.instructor_id
+        ? String(authRow.instructor_id)
+        : 'FAC-2026-019',
+      section: 'BSIT 1A - PE 1',
+      department: authRow.department
+        ? String(authRow.department)
+        : 'Physical Education Department',
+      campus: 'CvSU-CCAT Campus',
+      avatarUrl: null,
+      createdAt: authRow.created_at ? String(authRow.created_at) : undefined,
+    });
+  }
+
+  return unified.sort((a, b) => a.fullName.localeCompare(b.fullName));
+}

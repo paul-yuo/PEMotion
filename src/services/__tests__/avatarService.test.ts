@@ -15,6 +15,8 @@ import {
   buildAvatarPublicUrl,
   resolveDisplayAvatar,
   base64ToUint8Array,
+  isBucketNotFoundError,
+  buildBase64DataUri,
 } from '../avatarUtils.ts';
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
@@ -225,4 +227,22 @@ const bytesFromDataUrl = base64ToUint8Array(withPrefix);
 assertEqual(bytesFromDataUrl.length, bytes.length, 'Data URL prefix must be stripped cleanly');
 console.log('✓ Test 8 passed: In-memory Base64 to Uint8Array binary conversion verified');
 
-console.log('\nALL 8 PROFILE PICTURE & AVATAR SERVICE TESTS PASSED SUCCESSFULLY!\n');
+// =========================================================================
+// TEST 9: Bucket Not Found Detection & Base64 Data URI Fallback
+// =========================================================================
+assertEqual(isBucketNotFoundError('Bucket not found'), true, 'Detects Bucket not found');
+assertEqual(isBucketNotFoundError('The resource was not found'), true, 'Detects resource not found');
+assertEqual(isBucketNotFoundError('Network timeout'), false, 'Does not misclassify network timeout');
+
+const fallbackDataUri = buildBase64DataUri(withPrefix, 'image/jpeg');
+assertEqual(
+  fallbackDataUri,
+  `data:image/jpeg;base64,${sampleBase64}`,
+  'buildBase64DataUri constructs clean data URI without duplicate prefix'
+);
+const resolvedFallbackDisplay = resolveDisplayAvatar(fallbackDataUri, null, 'JD');
+assertEqual(resolvedFallbackDisplay.type, 'image', 'Fallback data URI renders as image in UserAvatar');
+assertEqual(resolvedFallbackDisplay.uri, fallbackDataUri, 'Fallback data URI preserved');
+console.log('✓ Test 9 passed: Bucket not found detection & Base64 data URI fallback verified');
+
+console.log('\nALL 9 PROFILE PICTURE & AVATAR SERVICE TESTS PASSED SUCCESSFULLY!\n');

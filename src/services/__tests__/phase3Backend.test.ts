@@ -29,6 +29,8 @@ import {
   buildNewRegistrationProfileRow,
   validateAndBuildAdminClassPayload,
   mapClassRowToAdminClassModel,
+  normalizeStudentNumber,
+  unifyFacultyRoster,
 } from '../backendMappers.ts';
 import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
 
@@ -129,12 +131,12 @@ console.log(
     email: 'ana.santos@cvsu.edu.ph',
     full_name: 'Ana Santos',
     role: 'student',
-    student_number: '2026-00142',
+    student_number: '202310668',
     section: 'BSIT 1A - PE 1',
   });
   assertEqual(studentRecord.role, 'student', 'Student role mapped accurately');
   const studentView = toStudentProfileView(studentRecord);
-  assertEqual(studentView.studentId, '2026-00142', 'Student ID mapped');
+  assertEqual(studentView.studentId, '202310668', 'Student 9-digit ID mapped');
 
   // Verify unknown / forged role values default strictly to 'student'
   const forgedRecord = mapRowToProfileRecord({
@@ -1431,5 +1433,64 @@ console.log(
   console.log('✓ Test 23 passed: Admin approval transitions and existing approved account preservation verified');
 }
 
-console.log('ALL 23 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+// Test 24: 9-Digit Student Number Normalization & Unified Faculty Roster
+{
+  // 24.1 normalizeStudentNumber formats defaults & strips hyphens
+  assertEqual(normalizeStudentNumber(undefined), '202310668', 'Undefined student number defaults to 202310668');
+  assertEqual(normalizeStudentNumber('2026-00142'), '202310668', 'Legacy default 2026-00142 normalizes to 202310668');
+  assertEqual(normalizeStudentNumber('2023-10668'), '202310668', 'Hyphenated 9-digit student number strips hyphen');
+  assertEqual(normalizeStudentNumber('202310668'), '202310668', 'Clean 9-digit student number is preserved');
 
+  // 24.2 unifyFacultyRoster merges registered teachers, promotes pre-authorized student profiles, and includes unregistered pre-authorized emails
+  const unifiedFaculty = unifyFacultyRoster(
+    [
+      {
+        id: 'prof-1',
+        email: 'marco.reyes@cvsu.edu.ph',
+        full_name: 'Prof. Marco Reyes',
+        role: 'teacher',
+        instructor_id: 'FAC-2026-001',
+        department: 'Physical Education Department',
+      },
+      {
+        id: 'prof-2',
+        email: 'elena.cruz@cvsu.edu.ph',
+        full_name: 'Prof. Elena Cruz',
+        role: 'student', // Registered before pre-authorization trigger ran
+      },
+      {
+        id: 'stu-1',
+        email: 'juan.student@cvsu.edu.ph',
+        full_name: 'Juan Dela Cruz',
+        role: 'student',
+      },
+    ],
+    [
+      {
+        id: 'auth-2',
+        email: 'elena.cruz@cvsu.edu.ph',
+        instructor_id: 'FAC-2026-042',
+        department: 'Physical Education Department',
+      },
+      {
+        id: 'auth-3',
+        email: 'new.faculty@cvsu.edu.ph',
+        instructor_id: 'FAC-2026-099',
+        department: 'Physical Education Department',
+      },
+    ]
+  );
+
+  assertEqual(unifiedFaculty.length, 3, 'Unified faculty roster must contain 3 faculty entries (excluding regular student)');
+  const promotedElena = unifiedFaculty.find((f) => f.email === 'elena.cruz@cvsu.edu.ph');
+  assertEqual(promotedElena?.role, 'teacher', 'Pre-authorized profile is promoted to teacher role');
+  assertEqual(promotedElena?.instructorId, 'FAC-2026-042', 'Pre-authorized instructor ID applied');
+
+  const preAuthOnly = unifiedFaculty.find((f) => f.email === 'new.faculty@cvsu.edu.ph');
+  assertEqual(preAuthOnly?.role, 'teacher', 'Unregistered pre-authorized faculty appears in roster');
+  assertEqual(preAuthOnly?.instructorId, 'FAC-2026-099', 'Unregistered pre-authorized faculty preserves instructorId');
+
+  console.log('✓ Test 24 passed: 9-digit student number normalization & unified faculty roster verified');
+}
+
+console.log('ALL 24 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');

@@ -266,7 +266,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 
             <Input
               label="Student / Employee ID Number *"
-              placeholder="e.g. 2026-00142 or FAC-2026-019"
+              placeholder="e.g. 202310668 or FAC-2026-019"
               value={idNumber}
               onChangeText={(text) => {
                 setIdNumber(text);

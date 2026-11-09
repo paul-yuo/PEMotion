@@ -146,8 +146,8 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         Institutional System Metrics
       </Text>
       <View style={styles.metricsGrid}>
-        {/* Metric 1: Students Enrolled */}
-        <View
+        {/* Metric 1: Students Enrolled -> Classes Roster */}
+        <TouchableOpacity
           style={[
             styles.metricCard,
             {
@@ -155,14 +155,19 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               borderColor: colors.borderLight,
             },
           ]}
+          onPress={() => onNavigateTab('classes')}
+          activeOpacity={0.75}
         >
-          <View
-            style={[
-              styles.metricIconWrap,
-              { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#ECFDF5' },
-            ]}
-          >
-            <Feather name="users" size={18} color="#059669" />
+          <View style={styles.metricCardTopRow}>
+            <View
+              style={[
+                styles.metricIconWrap,
+                { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : '#ECFDF5' },
+              ]}
+            >
+              <Feather name="users" size={18} color="#059669" />
+            </View>
+            <Feather name="arrow-up-right" size={14} color={colors.textMuted} />
           </View>
           <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>
             {totalStudentsCount}
@@ -170,10 +175,10 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
             Students Enrolled
           </Text>
-        </View>
+        </TouchableOpacity>
 
-        {/* Metric 2: Faculty Instructors */}
-        <View
+        {/* Metric 2: Faculty Instructors -> Faculty Module */}
+        <TouchableOpacity
           style={[
             styles.metricCard,
             {
@@ -181,14 +186,19 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               borderColor: colors.borderLight,
             },
           ]}
+          onPress={() => onNavigateTab('faculty')}
+          activeOpacity={0.75}
         >
-          <View
-            style={[
-              styles.metricIconWrap,
-              { backgroundColor: isDark ? 'rgba(37, 99, 235, 0.15)' : '#EFF6FF' },
-            ]}
-          >
-            <Feather name="award" size={18} color="#2563EB" />
+          <View style={styles.metricCardTopRow}>
+            <View
+              style={[
+                styles.metricIconWrap,
+                { backgroundColor: isDark ? 'rgba(37, 99, 235, 0.15)' : '#EFF6FF' },
+              ]}
+            >
+              <Feather name="award" size={18} color="#2563EB" />
+            </View>
+            <Feather name="arrow-up-right" size={14} color={colors.textMuted} />
           </View>
           <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>
             {totalFacultyCount}
@@ -196,10 +206,10 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
             Active Faculty
           </Text>
-        </View>
+        </TouchableOpacity>
 
-        {/* Metric 3: Academic Classes */}
-        <View
+        {/* Metric 3: Academic Classes -> Classes Module */}
+        <TouchableOpacity
           style={[
             styles.metricCard,
             {
@@ -207,14 +217,19 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               borderColor: colors.borderLight,
             },
           ]}
+          onPress={() => onNavigateTab('classes')}
+          activeOpacity={0.75}
         >
-          <View
-            style={[
-              styles.metricIconWrap,
-              { backgroundColor: isDark ? 'rgba(124, 58, 237, 0.15)' : '#F5F3FF' },
-            ]}
-          >
-            <Feather name="book-open" size={18} color="#7C3AED" />
+          <View style={styles.metricCardTopRow}>
+            <View
+              style={[
+                styles.metricIconWrap,
+                { backgroundColor: isDark ? 'rgba(124, 58, 237, 0.15)' : '#F5F3FF' },
+              ]}
+            >
+              <Feather name="book-open" size={18} color="#7C3AED" />
+            </View>
+            <Feather name="arrow-up-right" size={14} color={colors.textMuted} />
           </View>
           <Text style={[styles.metricNumber, { color: colors.textPrimary }]}>
             {totalClassesCount}
@@ -222,10 +237,10 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
             Academic Classes
           </Text>
-        </View>
+        </TouchableOpacity>
 
-        {/* Metric 4: Pending Approvals */}
-        <View
+        {/* Metric 4: Pending Approvals -> Approvals Module */}
+        <TouchableOpacity
           style={[
             styles.metricCard,
             {
@@ -233,14 +248,19 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               borderColor: colors.borderLight,
             },
           ]}
+          onPress={() => onNavigateTab('approvals')}
+          activeOpacity={0.75}
         >
-          <View
-            style={[
-              styles.metricIconWrap,
-              { backgroundColor: isDark ? 'rgba(217, 119, 6, 0.15)' : '#FFFBEB' },
-            ]}
-          >
-            <Feather name="user-check" size={18} color="#D97706" />
+          <View style={styles.metricCardTopRow}>
+            <View
+              style={[
+                styles.metricIconWrap,
+                { backgroundColor: isDark ? 'rgba(217, 119, 6, 0.15)' : '#FFFBEB' },
+              ]}
+            >
+              <Feather name="user-check" size={18} color="#D97706" />
+            </View>
+            <Feather name="arrow-up-right" size={14} color={colors.textMuted} />
           </View>
           <Text
             style={[
@@ -253,7 +273,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
             Pending Approvals
           </Text>
-        </View>
+        </TouchableOpacity>
 
         {/* Metric 5: Total Submissions */}
         <View
@@ -574,6 +594,11 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     borderWidth: 1,
     ...SHADOWS.card,
+  },
+  metricCardTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
   },
   metricIconWrap: {
     width: 36,

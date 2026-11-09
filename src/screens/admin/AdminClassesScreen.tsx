@@ -15,6 +15,8 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
+import { UserProfileRecord } from '../../types';
+import { normalizeStudentNumber } from '../../services/backendMappers';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
 
@@ -29,21 +31,45 @@ interface ClassItem {
 
 interface AdminClassesScreenProps {
   classes: ClassItem[];
+  students?: UserProfileRecord[];
   onCreateClass: (input: {
     code: string;
     name: string;
     section: string;
     department?: string;
   }) => Promise<void>;
+  onUpdateClass?: (
+    classId: string,
+    updates: {
+      code: string;
+      name: string;
+      section: string;
+      department?: string;
+      previousSection?: string;
+    }
+  ) => Promise<void>;
+  onUpdateStudentProfile?: (
+    studentId: string,
+    updates: {
+      fullName: string;
+      studentNumber: string;
+      section: string;
+    }
+  ) => Promise<void>;
   onRefresh?: () => void;
 }
 
 export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
   classes,
+  students = [],
   onCreateClass,
+  onUpdateClass,
+  onUpdateStudentProfile,
 }) => {
   const { colors } = useTheme();
   const [search, setSearch] = useState('');
+
+  // Create Class Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [code, setCode] = useState('PE 1');
   const [name, setName] = useState('Movement Enhancement');
@@ -51,6 +77,21 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
   const [department, setDepartment] = useState('Physical Education Department');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Class Details & Student Roster Modal State
+  const [selectedClass, setSelectedClass] = useState<ClassItem | null>(null);
+  const [editCode, setEditCode] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editSection, setEditSection] = useState('');
+  const [editDepartment, setEditDepartment] = useState('');
+  const [savingClassEdit, setSavingClassEdit] = useState(false);
+
+  // Inline Student Editing State inside Class Details Modal
+  const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
+  const [editStudentName, setEditStudentName] = useState('');
+  const [editStudentNumber, setEditStudentNumber] = useState('');
+  const [editStudentSection, setEditStudentSection] = useState('');
+  const [savingStudentEdit, setSavingStudentEdit] = useState(false);
 
   const filtered = classes.filter((c) => {
     if (!search.trim()) return true;
@@ -62,6 +103,160 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
       c.department.toLowerCase().includes(q)
     );
   });
+
+  const getEnrolledStudentsForSection = (sectionName: string): UserProfileRecord[] => {
+    const normalizedTarget = sectionName.trim().toLowerCase();
+    return students.filter(
+      (s) =>
+        s.role === 'student' &&
+        (s.section || 'BSIT 1A - PE 1').trim().toLowerCase() === normalizedTarget
+    );
+  };
+
+  const handleOpenClassDetails = (classItem: ClassItem) => {
+    setSelectedClass(classItem);
+    setEditCode(classItem.code);
+    setEditName(classItem.name);
+    setEditSection(classItem.section);
+    setEditDepartment(classItem.department);
+    setEditingStudentId(null);
+  };
+
+  const handleCloseClassDetails = () => {
+    setSelectedClass(null);
+    setEditingStudentId(null);
+  };
+
+  const handleStartEditingStudent = (student: UserProfileRecord) => {
+    setEditingStudentId(student.id);
+    setEditStudentName(student.fullName);
+    setEditStudentNumber(normalizeStudentNumber(student.studentNumber));
+    setEditStudentSection(student.section || selectedClass?.section || 'BSIT 1A - PE 1');
+  };
+
+  const handleConfirmSaveClassChanges = () => {
+    if (!selectedClass || savingClassEdit) return;
+    Keyboard.dismiss();
+
+    const trimmedCode = editCode.trim().toUpperCase();
+    const trimmedName = editName.trim();
+    const trimmedSection = editSection.trim();
+    const trimmedDept = editDepartment.trim() || 'Physical Education Department';
+
+    if (!trimmedCode || !trimmedName || !trimmedSection) {
+      Alert.alert(
+        'Missing Required Fields',
+        'Please fill in Course Code, Subject Title, and Section Designation.'
+      );
+      return;
+    }
+
+    const isDuplicate = classes.some(
+      (existing) =>
+        existing.id !== selectedClass.id &&
+        existing.section.trim().toLowerCase() === trimmedSection.toLowerCase()
+    );
+    if (isDuplicate) {
+      Alert.alert(
+        'Duplicate Class Section',
+        `Class section "${trimmedSection}" already exists.`
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Confirm Changes',
+      'Are you sure you want to save these updates?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Confirm',
+          onPress: async () => {
+            if (!onUpdateClass) return;
+            setSavingClassEdit(true);
+            try {
+              await onUpdateClass(selectedClass.id, {
+                code: trimmedCode,
+                name: trimmedName,
+                section: trimmedSection,
+                department: trimmedDept,
+                previousSection: selectedClass.section,
+              });
+              setSelectedClass({
+                ...selectedClass,
+                code: trimmedCode,
+                name: trimmedName,
+                section: trimmedSection,
+                department: trimmedDept,
+              });
+              Alert.alert(
+                'Class Updated',
+                `Section "${trimmedSection}" has been updated successfully.`
+              );
+            } catch (err) {
+              Alert.alert(
+                'Update Failed',
+                err instanceof Error ? err.message : 'Could not update class section.'
+              );
+            } finally {
+              setSavingClassEdit(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleConfirmSaveStudentChanges = (studentId: string) => {
+    if (savingStudentEdit) return;
+    Keyboard.dismiss();
+
+    const trimmedName = editStudentName.trim();
+    const normalizedNumber = normalizeStudentNumber(editStudentNumber);
+    const trimmedSection = editStudentSection.trim();
+
+    if (!trimmedName || !normalizedNumber || !trimmedSection) {
+      Alert.alert(
+        'Missing Student Fields',
+        'Please provide Full Name, 9-Digit Student Number (e.g. 202310668), and Assigned Section.'
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Confirm Changes',
+      'Are you sure you want to save these updates?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Confirm',
+          onPress: async () => {
+            if (!onUpdateStudentProfile) return;
+            setSavingStudentEdit(true);
+            try {
+              await onUpdateStudentProfile(studentId, {
+                fullName: trimmedName,
+                studentNumber: normalizedNumber,
+                section: trimmedSection,
+              });
+              setEditingStudentId(null);
+              Alert.alert(
+                'Student Record Updated',
+                `Updated "${trimmedName}" (${normalizedNumber}) in section "${trimmedSection}".`
+              );
+            } catch (err) {
+              Alert.alert(
+                'Student Update Failed',
+                err instanceof Error ? err.message : 'Could not update student record.'
+              );
+            } finally {
+              setSavingStudentEdit(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleCreate = async () => {
     if (submitting) return;
@@ -117,6 +312,10 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
       setSubmitting(false);
     }
   };
+
+  const enrolledInSelectedClass = selectedClass
+    ? getEnrolledStudentsForSection(selectedClass.section)
+    : [];
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -190,70 +389,342 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
             </Text>
           </View>
         ) : (
-          filtered.map((c) => (
-            <View
-              key={c.id}
-              style={[
-                styles.classCard,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.borderLight,
-                },
-              ]}
-            >
-              <View style={styles.classHeader}>
-                <View
-                  style={[
-                    styles.courseBadge,
-                    {
-                      backgroundColor: colors.primarySoft,
-                      borderColor: colors.primaryBorder,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.courseBadgeText, { color: colors.primary }]}>
-                    {c.code}
+          filtered.map((c) => {
+            const enrolledStudents = getEnrolledStudentsForSection(c.section);
+            const studentDisplayCount =
+              students.length > 0 ? enrolledStudents.length : c.totalStudents;
+
+            return (
+              <TouchableOpacity
+                key={c.id}
+                style={[
+                  styles.classCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.borderLight,
+                  },
+                ]}
+                onPress={() => handleOpenClassDetails(c)}
+                activeOpacity={0.78}
+              >
+                <View style={styles.classHeader}>
+                  <View
+                    style={[
+                      styles.courseBadge,
+                      {
+                        backgroundColor: colors.primarySoft,
+                        borderColor: colors.primaryBorder,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.courseBadgeText, { color: colors.primary }]}>
+                      {c.code}
+                    </Text>
+                  </View>
+                  <View style={styles.headerBadgesRight}>
+                    <View
+                      style={[
+                        styles.studentsBadge,
+                        {
+                          backgroundColor: colors.surfaceSubtle,
+                          borderColor: colors.borderLight,
+                        },
+                      ]}
+                    >
+                      <Feather
+                        name="users"
+                        size={12}
+                        color={colors.primary}
+                        style={{ marginRight: 4 }}
+                      />
+                      <Text
+                        style={[
+                          styles.studentsBadgeText,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {studentDisplayCount} Student{studentDisplayCount === 1 ? '' : 's'}
+                      </Text>
+                    </View>
+                    <Feather
+                      name="edit-3"
+                      size={14}
+                      color={colors.primary}
+                      style={{ marginLeft: 8 }}
+                    />
+                  </View>
+                </View>
+
+                <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+                  {c.section}
+                </Text>
+                <Text style={[styles.courseName, { color: colors.textSecondary }]}>
+                  {c.name}
+                </Text>
+                <View style={styles.cardBottomRow}>
+                  <Text style={[styles.deptName, { color: colors.textMuted }]}>
+                    {c.department}
+                  </Text>
+                  <Text style={[styles.tapHintText, { color: colors.primary }]}>
+                    View Roster & Edit →
                   </Text>
                 </View>
+              </TouchableOpacity>
+            );
+          })
+        )}
+      </ScrollView>
+
+      {/* Class Details, Edit Section & Enrolled Students Roster Modal */}
+      <Modal
+        visible={Boolean(selectedClass)}
+        transparent
+        animationType="slide"
+        onRequestClose={handleCloseClassDetails}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View
+            style={[
+              styles.modalCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                maxHeight: '92%',
+              },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1, paddingRight: SPACING.sm }}>
+                <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
+                  {selectedClass?.section || 'Class Details'}
+                </Text>
+                <Text style={[styles.modalSubtitle, { color: colors.textSecondary }]}>
+                  Edit section details and manage enrolled students
+                </Text>
+              </View>
+              <TouchableOpacity onPress={handleCloseClassDetails}>
+                <Feather name="x" size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Edit Class Attributes Section */}
+              <View
+                style={[
+                  styles.sectionBox,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.borderLight,
+                  },
+                ]}
+              >
+                <Text style={[styles.sectionBoxTitle, { color: colors.textPrimary }]}>
+                  Edit Class Attributes
+                </Text>
+
+                <Input
+                  label="Course Code *"
+                  placeholder="e.g. PE 1 or PATHFit 1"
+                  value={editCode}
+                  onChangeText={setEditCode}
+                  leftIcon="book"
+                  autoCapitalize="characters"
+                />
+
+                <Input
+                  label="Subject Title *"
+                  placeholder="e.g. Movement Enhancement"
+                  value={editName}
+                  onChangeText={setEditName}
+                  leftIcon="award"
+                />
+
+                <Input
+                  label="Section Designation *"
+                  placeholder="e.g. BSIT 1A - PE 1"
+                  value={editSection}
+                  onChangeText={setEditSection}
+                  leftIcon="users"
+                />
+
+                <Input
+                  label="Department"
+                  placeholder="Physical Education Department"
+                  value={editDepartment}
+                  onChangeText={setEditDepartment}
+                  leftIcon="briefcase"
+                />
+
+                <Button
+                  title="Save Class Changes"
+                  variant="secondary"
+                  onPress={handleConfirmSaveClassChanges}
+                  loading={savingClassEdit}
+                  disabled={savingClassEdit}
+                />
+              </View>
+
+              {/* Enrolled Students Roster */}
+              <View style={styles.rosterHeaderRow}>
+                <Text style={[styles.sectionBoxTitle, { color: colors.textPrimary, marginBottom: 0 }]}>
+                  Enrolled Students ({enrolledInSelectedClass.length})
+                </Text>
+                <Text style={[styles.rosterFormatHint, { color: colors.textMuted }]}>
+                  ID Format: 202310668
+                </Text>
+              </View>
+
+              {enrolledInSelectedClass.length === 0 ? (
                 <View
                   style={[
-                    styles.studentsBadge,
+                    styles.emptyRosterBox,
                     {
                       backgroundColor: colors.surfaceSubtle,
                       borderColor: colors.borderLight,
                     },
                   ]}
                 >
-                  <Feather
-                    name="users"
-                    size={12}
-                    color={colors.primary}
-                    style={{ marginRight: 4 }}
-                  />
-                  <Text
-                    style={[
-                      styles.studentsBadgeText,
-                      { color: colors.textSecondary },
-                    ]}
-                  >
-                    {c.totalStudents} Students
+                  <Feather name="users" size={24} color={colors.textMuted} />
+                  <Text style={[styles.emptyRosterText, { color: colors.textSecondary }]}>
+                    No students currently assigned to {selectedClass?.section}.
                   </Text>
                 </View>
-              </View>
+              ) : (
+                enrolledInSelectedClass.map((student) => {
+                  const isEditingThisStudent = editingStudentId === student.id;
+                  const formattedStudentNo = normalizeStudentNumber(student.studentNumber);
 
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-                {c.section}
-              </Text>
-              <Text style={[styles.courseName, { color: colors.textSecondary }]}>
-                {c.name}
-              </Text>
-              <Text style={[styles.deptName, { color: colors.textMuted }]}>
-                {c.department}
-              </Text>
-            </View>
-          ))
-        )}
-      </ScrollView>
+                  return (
+                    <View
+                      key={student.id}
+                      style={[
+                        styles.studentRosterCard,
+                        {
+                          backgroundColor: colors.surfaceSubtle,
+                          borderColor: colors.borderLight,
+                        },
+                      ]}
+                    >
+                      <View style={styles.studentTopRow}>
+                        <View
+                          style={[
+                            styles.studentInitialsCircle,
+                            { backgroundColor: colors.primarySoft },
+                          ]}
+                        >
+                          <Text style={[styles.studentInitialsText, { color: colors.primary }]}>
+                            {student.initials}
+                          </Text>
+                        </View>
+                        <View style={{ flex: 1, marginLeft: SPACING.sm }}>
+                          <Text style={[styles.studentFullName, { color: colors.textPrimary }]}>
+                            {student.fullName}
+                          </Text>
+                          <Text style={[styles.studentEmailText, { color: colors.textSecondary }]}>
+                            {student.email}
+                          </Text>
+                          <View style={styles.studentMetaRow}>
+                            <View
+                              style={[
+                                styles.studentIdPill,
+                                {
+                                  backgroundColor: colors.primarySoft,
+                                  borderColor: colors.primaryBorder,
+                                },
+                              ]}
+                            >
+                              <Text style={[styles.studentIdPillText, { color: colors.primary }]}>
+                                ID: {formattedStudentNo}
+                              </Text>
+                            </View>
+                            <Text style={[styles.studentSectionMeta, { color: colors.textMuted }]}>
+                              {student.section || selectedClass?.section}
+                            </Text>
+                          </View>
+                        </View>
+                        <TouchableOpacity
+                          style={[
+                            styles.editStudentBtn,
+                            {
+                              backgroundColor: colors.surface,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                          onPress={() =>
+                            isEditingThisStudent
+                              ? setEditingStudentId(null)
+                              : handleStartEditingStudent(student)
+                          }
+                        >
+                          <Feather
+                            name={isEditingThisStudent ? 'x' : 'edit-2'}
+                            size={14}
+                            color={colors.primary}
+                          />
+                        </TouchableOpacity>
+                      </View>
+
+                      {isEditingThisStudent ? (
+                        <View
+                          style={[
+                            styles.studentEditForm,
+                            { borderTopColor: colors.borderLight },
+                          ]}
+                        >
+                          <Input
+                            label="Student Full Name *"
+                            placeholder="e.g. Maria Santos"
+                            value={editStudentName}
+                            onChangeText={setEditStudentName}
+                            leftIcon="user"
+                          />
+                          <Input
+                            label="9-Digit Student Number *"
+                            placeholder="e.g. 202310668"
+                            value={editStudentNumber}
+                            onChangeText={setEditStudentNumber}
+                            leftIcon="credit-card"
+                            keyboardType="number-pad"
+                          />
+                          <Input
+                            label="Assigned Section *"
+                            placeholder="e.g. BSIT 1A - PE 1"
+                            value={editStudentSection}
+                            onChangeText={setEditStudentSection}
+                            leftIcon="users"
+                          />
+                          <View style={styles.modalFooter}>
+                            <Button
+                              title="Cancel"
+                              variant="outline"
+                              onPress={() => setEditingStudentId(null)}
+                              style={{ flex: 1, marginRight: SPACING.sm }}
+                            />
+                            <Button
+                              title="Save Student"
+                              variant="secondary"
+                              onPress={() => handleConfirmSaveStudentChanges(student.id)}
+                              loading={savingStudentEdit}
+                              disabled={savingStudentEdit}
+                              style={{ flex: 1.4 }}
+                            />
+                          </View>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Add Class Modal */}
       <Modal
@@ -452,6 +923,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: SPACING.xs,
   },
+  headerBadgesRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   courseBadge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
@@ -483,9 +958,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 2,
   },
+  cardBottomRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 6,
+  },
   deptName: {
     fontSize: 11,
-    marginTop: 4,
+  },
+  tapHintText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   emptyContainer: {
     alignItems: 'center',
@@ -533,5 +1017,99 @@ const styles = StyleSheet.create({
   modalFooter: {
     flexDirection: 'row',
     marginTop: SPACING.sm,
+  },
+  sectionBox: {
+    borderRadius: RADIUS.lg,
+    padding: SPACING.md,
+    borderWidth: 1,
+    marginBottom: SPACING.md,
+  },
+  sectionBoxTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: SPACING.sm,
+  },
+  rosterHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: SPACING.sm,
+  },
+  rosterFormatHint: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  emptyRosterBox: {
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    padding: SPACING.lg,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyRosterText: {
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  studentRosterCard: {
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    padding: SPACING.sm,
+    marginBottom: SPACING.sm,
+  },
+  studentTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  studentInitialsCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: RADIUS.full,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  studentInitialsText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  studentFullName: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  studentEmailText: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  studentMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  studentIdPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  studentIdPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  studentSectionMeta: {
+    fontSize: 11,
+  },
+  editStudentBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: SPACING.xs,
+  },
+  studentEditForm: {
+    marginTop: SPACING.sm,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
   },
 });
