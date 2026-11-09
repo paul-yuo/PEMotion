@@ -28,7 +28,7 @@ interface ReviewSubmissionModalProps {
     submissionId: string,
     finalGrade: number,
     feedback: string
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 const FEEDBACK_PRESETS = [
@@ -54,6 +54,7 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
     submission?.teacherFeedback ||
       'Good form and cadence. Keep your movements controlled throughout the set.'
   );
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (submission) {
@@ -79,7 +80,8 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
     rubric
   );
 
-  const handleApprove = () => {
+  const handleApprove = async () => {
+    if (saving) return;
     const parsed = parseInt(finalGrade.trim(), 10);
     if (Number.isNaN(parsed) || parsed < 0 || parsed > 100) {
       Alert.alert(
@@ -95,8 +97,13 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
       );
       return;
     }
-    onApproveGrade(submission.id, parsed, feedback.trim());
-    onClose();
+    setSaving(true);
+    try {
+      await onApproveGrade(submission.id, parsed, feedback.trim());
+      onClose();
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -634,6 +641,8 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
               }
               variant="primary"
               onPress={handleApprove}
+              loading={saving}
+              disabled={saving}
               style={{ flex: 1.6 }}
             />
           </View>

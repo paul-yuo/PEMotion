@@ -455,6 +455,7 @@ export const AppNavigator: React.FC = () => {
     middleName?: string;
     lastName?: string;
     idNumber?: string;
+    section?: string;
     email: string;
     password: string;
     requestedRole?: UserRole;
@@ -465,6 +466,7 @@ export const AppNavigator: React.FC = () => {
       middleName: params.middleName,
       lastName: params.lastName,
       idNumber: params.idNumber,
+      section: params.section,
       email: params.email,
       password: params.password,
       requestedRole: params.requestedRole || 'student',
@@ -933,6 +935,7 @@ export const AppNavigator: React.FC = () => {
           <StatusBar style={isDark ? 'light' : 'dark'} />
           <RegisterScreen
             isSupabaseConfigured={supabaseConfig.isConfigured}
+            availableClasses={availableClasses}
             onRegister={handleRegisterSubmit}
             onNavigateLogin={() => setAuthScreen('login')}
           />
@@ -978,6 +981,19 @@ export const AppNavigator: React.FC = () => {
         ...authenticatedProfile,
         avatarUrl: newAvatarUrl,
       });
+      setAdminProfilesList((prev) =>
+        prev.map((p) =>
+          p.id === authenticatedProfile.id ? { ...p, avatarUrl: newAvatarUrl } : p
+        )
+      );
+      setAdminFacultyList((prev) =>
+        prev.map((f) =>
+          f.id === authenticatedProfile.id ||
+          f.email.toLowerCase() === authenticatedProfile.email.toLowerCase()
+            ? { ...f, avatarUrl: newAvatarUrl }
+            : f
+        )
+      );
     }
   };
 
@@ -1109,10 +1125,28 @@ export const AppNavigator: React.FC = () => {
     const studentProfiles = adminProfilesList.filter(
       (p) => p.role === 'student'
     );
-    const effectiveFacultyList =
-      adminFacultyList.length > 0
-        ? adminFacultyList
-        : adminProfilesList.filter((p) => p.role === 'teacher');
+    const facultyMergedMap = new Map<string, UserProfileRecord>();
+    for (const t of adminProfilesList.filter((p) => p.role === 'teacher')) {
+      facultyMergedMap.set(t.email.trim().toLowerCase() || t.id, t);
+    }
+    for (const f of adminFacultyList) {
+      const key = f.email.trim().toLowerCase() || f.id;
+      const existing = facultyMergedMap.get(key);
+      facultyMergedMap.set(
+        key,
+        existing
+          ? {
+              ...f,
+              avatarUrl: f.avatarUrl || existing.avatarUrl,
+              fullName: existing.fullName || f.fullName,
+              initials: existing.initials || f.initials,
+            }
+          : f
+      );
+    }
+    const effectiveFacultyList = Array.from(facultyMergedMap.values()).sort(
+      (a, b) => a.fullName.localeCompare(b.fullName)
+    );
 
     switch (adminTab) {
       case 'approvals':
@@ -1148,6 +1182,7 @@ export const AppNavigator: React.FC = () => {
             adminProfile={adminProfileView}
             isConfigured={checkSupabaseConfig().isConfigured}
             onLogout={handleLogout}
+            onChangePassword={(newPass) => AuthService.updatePassword(newPass)}
             onUpdateAvatar={handleUpdateAvatar}
           />
         );

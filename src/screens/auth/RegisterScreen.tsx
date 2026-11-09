@@ -23,14 +23,22 @@ import {
   PENDING_APPROVAL_REGISTRATION_MESSAGE,
 } from '../../services/backendMappers';
 
+const DEFAULT_SECTIONS = [
+  'BSIT 1A - PE 1',
+  'BSCS 1B - PE 1',
+  'BSIT 2A - PE 2',
+];
+
 interface RegisterScreenProps {
   isSupabaseConfigured?: boolean;
+  availableClasses?: string[];
   onRegister: (params: {
     fullName: string;
     firstName?: string;
     middleName?: string;
     lastName?: string;
     idNumber?: string;
+    section?: string;
     email: string;
     password: string;
     requestedRole?: UserRole;
@@ -40,15 +48,23 @@ interface RegisterScreenProps {
 
 export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   isSupabaseConfigured = true,
+  availableClasses,
   onRegister,
   onNavigateLogin,
 }) => {
   const { colors } = useTheme();
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const sectionOptions =
+    availableClasses && availableClasses.length > 0
+      ? availableClasses
+      : DEFAULT_SECTIONS;
   const [firstName, setFirstName] = useState('');
   const [middleName, setMiddleName] = useState('');
   const [lastName, setLastName] = useState('');
   const [idNumber, setIdNumber] = useState('');
+  const [selectedSection, setSelectedSection] = useState<string>(
+    sectionOptions[0] || 'BSIT 1A - PE 1'
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -119,6 +135,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         middleName: middleName.trim() || undefined,
         lastName: lName,
         idNumber: idNum,
+        section: selectedSection,
         email: trimmedEmail,
         password,
         requestedRole: 'student',
@@ -275,6 +292,49 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               onFocus={() => handleFieldFocus(180)}
               leftIcon="credit-card"
             />
+
+            {/* Optional Class Section Selector Pill Row for Students */}
+            <View style={styles.sectionPickerBlock}>
+              <Text style={[styles.sectionPickerLabel, { color: colors.textSecondary }]}>
+                Class Section (Students)
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.sectionPillRow}
+              >
+                {sectionOptions.map((sec) => {
+                  const isSelected = selectedSection === sec;
+                  return (
+                    <TouchableOpacity
+                      key={sec}
+                      style={[
+                        styles.sectionPill,
+                        {
+                          backgroundColor: isSelected
+                            ? colors.primary
+                            : colors.surfaceSubtle,
+                          borderColor: isSelected ? colors.primary : colors.border,
+                        },
+                      ]}
+                      onPress={() => setSelectedSection(sec)}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.sectionPillText,
+                          {
+                            color: isSelected ? '#FFFFFF' : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {sec}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
 
             <Input
               label="Campus Email *"
@@ -451,6 +511,28 @@ const styles = StyleSheet.create({
   },
   nameRow: {
     flexDirection: 'row',
+  },
+  sectionPickerBlock: {
+    marginBottom: SPACING.md,
+  },
+  sectionPickerLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  sectionPillRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  sectionPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+  },
+  sectionPillText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   registerButton: {
     marginTop: SPACING.sm,

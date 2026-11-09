@@ -70,26 +70,42 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
       >
         {/* Sync Error / Offline Cache Banner */}
         {errorMessage ? (
-          <View style={styles.errorBanner}>
+          <View
+            style={[
+              styles.errorBanner,
+              {
+                backgroundColor: colors.errorLight,
+                borderColor: colors.errorBorder,
+              },
+            ]}
+          >
             <Feather
               name="wifi-off"
               size={16}
-              color={COLORS.error}
+              color={colors.error}
               style={{ marginRight: SPACING.sm }}
             />
             <View style={{ flex: 1 }}>
-              <Text style={styles.errorBannerTitle}>
+              <Text style={[styles.errorBannerTitle, { color: colors.error }]}>
                 {isOfflineCached ? 'Offline Mode (Cached Data)' : 'Sync Error'}
               </Text>
-              <Text style={styles.errorBannerText}>{errorMessage}</Text>
+              <Text style={[styles.errorBannerText, { color: colors.textSecondary }]}>
+                {errorMessage}
+              </Text>
             </View>
             {onRefresh ? (
               <TouchableOpacity
-                style={styles.retryChip}
+                style={[
+                  styles.retryChip,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.errorBorder,
+                  },
+                ]}
                 onPress={onRefresh}
                 disabled={loading}
               >
-                <Text style={styles.retryChipText}>
+                <Text style={[styles.retryChipText, { color: colors.error }]}>
                   {loading ? '...' : 'Retry'}
                 </Text>
               </TouchableOpacity>

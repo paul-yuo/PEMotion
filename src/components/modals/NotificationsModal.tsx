@@ -188,7 +188,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                             >
                               {act.targetCount
                                 ? `${act.targetCount} ${
-                                    act.title === 'Plank' ? 'sec' : 'reps'
+                                    act.exerciseType === 'Plank' ? 'sec' : 'reps'
                                   }`
                                 : act.targetDescription}
                             </Text>

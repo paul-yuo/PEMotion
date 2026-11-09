@@ -5,6 +5,10 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
+  Modal,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SPACING, SHADOWS } from '../../constants/theme';
@@ -12,6 +16,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { AdminProfile } from '../../types';
 import { Button } from '../../components/common/Button';
 import { Card } from '../../components/common/Card';
+import { Input } from '../../components/common/Input';
 import { ThemeToggle } from '../../components/common/ThemeToggle';
 import { UserAvatar } from '../../components/common/UserAvatar';
 import { AvatarActionModal } from '../../components/modals/AvatarActionModal';
@@ -21,6 +26,7 @@ interface AdminProfileScreenProps {
   adminProfile: AdminProfile;
   isConfigured: boolean;
   onLogout: () => void;
+  onChangePassword?: (newPassword: string) => Promise<void>;
   onUpdateAvatar?: (avatarUrl: string | null) => void;
 }
 
@@ -28,11 +34,44 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
   adminProfile,
   isConfigured,
   onLogout,
+  onChangePassword,
   onUpdateAvatar,
 }) => {
   const { colors, isDark } = useTheme();
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [isPassModalOpen, setIsPassModalOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPass, setSavingPass] = useState(false);
+
+  const handleSavePassword = async () => {
+    if (!newPassword || newPassword.length < 6) {
+      Alert.alert('Invalid Password', 'New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      Alert.alert('Password Mismatch', 'New password and confirmation do not match.');
+      return;
+    }
+    if (!onChangePassword) return;
+
+    setSavingPass(true);
+    try {
+      await onChangePassword(newPassword);
+      setIsPassModalOpen(false);
+      setNewPassword('');
+      setConfirmPassword('');
+      Alert.alert('Password Updated', 'Your administrator account password has been changed.');
+    } catch (err) {
+      Alert.alert(
+        'Update Failed',
+        err instanceof Error ? err.message : 'Unable to update password.'
+      );
+    } finally {
+      setSavingPass(false);
+    }
+  };
 
   const handleTakePhoto = async () => {
     try {
@@ -260,8 +299,17 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
         </View>
       </View>
 
-      {/* Logout Action */}
-      <View style={{ marginTop: SPACING.md }}>
+      {/* Account Actions */}
+      <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+        Account Settings
+      </Text>
+      <Card style={styles.actionsCard}>
+        <Button
+          title="Change Password"
+          variant="outline"
+          onPress={() => setIsPassModalOpen(true)}
+          style={{ marginBottom: SPACING.sm }}
+        />
         <Button
           title="Sign Out of Admin Portal"
           variant="outline"
@@ -272,7 +320,75 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
           }}
           textStyle={{ color: isDark ? '#F87171' : '#DC2626' }}
         />
-      </View>
+      </Card>
+
+      {/* Password Update Modal */}
+      <Modal
+        visible={isPassModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsPassModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={[styles.modalContainer, { backgroundColor: colors.surface }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
+                Change Account Password
+              </Text>
+              <TouchableOpacity
+                onPress={() => setIsPassModalOpen(false)}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}
+              >
+                <Feather name="x" size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <Input
+                label="New Password"
+                placeholder="At least 6 characters"
+                value={newPassword}
+                onChangeText={setNewPassword}
+                leftIcon="lock"
+                isPassword
+              />
+
+              <Input
+                label="Confirm New Password"
+                placeholder="Re-enter new password"
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                onSubmitEditing={handleSavePassword}
+                returnKeyType="done"
+                leftIcon="lock"
+                isPassword
+              />
+
+              <View style={styles.modalFooter}>
+                <Button
+                  title="Cancel"
+                  variant="outline"
+                  onPress={() => setIsPassModalOpen(false)}
+                  style={{ flex: 1, marginRight: SPACING.sm }}
+                />
+                <Button
+                  title="Update"
+                  variant="primary"
+                  onPress={handleSavePassword}
+                  loading={savingPass}
+                  style={{ flex: 1, marginLeft: SPACING.sm }}
+                />
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <AvatarActionModal
         visible={isAvatarModalOpen}
@@ -334,6 +450,10 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     marginBottom: SPACING.lg,
   },
+  actionsCard: {
+    padding: SPACING.md,
+    marginBottom: SPACING.lg,
+  },
   infoCard: {
     borderRadius: RADIUS.lg,
     padding: SPACING.lg,
@@ -356,5 +476,34 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     marginVertical: 12,
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  modalContainer: {
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
+    padding: SPACING.xl,
+    maxHeight: '85%',
+    ...SHADOWS.modal,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: SPACING.md,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  closeBtn: {
+    padding: SPACING.xs,
+    borderRadius: RADIUS.full,
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    marginTop: SPACING.md,
   },
 });

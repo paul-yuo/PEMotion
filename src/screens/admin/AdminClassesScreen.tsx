@@ -166,11 +166,11 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
 
     Alert.alert(
       'Confirm Changes',
-      'Are you sure you want to save these updates?',
+      'Are you sure you want to save these changes?',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Confirm',
+          text: 'Confirm & Save',
           onPress: async () => {
             if (!onUpdateClass) return;
             setSavingClassEdit(true);
@@ -225,11 +225,11 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
 
     Alert.alert(
       'Confirm Changes',
-      'Are you sure you want to save these updates?',
+      'Are you sure you want to save these changes?',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Confirm',
+          text: 'Confirm & Save',
           onPress: async () => {
             if (!onUpdateStudentProfile) return;
             setSavingStudentEdit(true);

@@ -1081,6 +1081,31 @@ export const CloudAssessmentRepository = {
       totalStudents: 30,
     });
 
+    // Attempt 1: Try the SECURITY DEFINER RPC `admin_update_class_section`
+    try {
+      const { data: rpcData, error: rpcError } = await supabase.rpc(
+        'admin_update_class_section',
+        {
+          p_class_id: classId,
+          p_code: code,
+          p_name: name,
+          p_section: section,
+          p_department: department,
+          p_previous_section: updates.previousSection || null,
+        }
+      );
+
+      if (!rpcError && rpcData) {
+        const rpcModel = mapClassRowToAdminClassModel(
+          rpcData as Record<string, unknown>
+        );
+        await this.upsertLocalCustomClass(rpcModel, updates.previousSection);
+        return rpcModel;
+      }
+    } catch {
+      // Fall through to standard update if RPC is not deployed
+    }
+
     const { data, error } = await supabase
       .from('classes')
       .update({

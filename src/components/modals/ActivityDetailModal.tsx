@@ -78,42 +78,60 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
             ) : null}
 
             {/* Meta Info Box */}
-            <View style={styles.infoBox}>
+            <View
+              style={[
+                styles.infoBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
               <View style={styles.infoRow}>
-                <Feather name="target" size={16} color={COLORS.primary} />
-                <Text style={styles.infoLabel}>Target:</Text>
-                <Text style={styles.infoValue}>{activity.targetDescription}</Text>
+                <Feather name="target" size={16} color={colors.primary} />
+                <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>Target:</Text>
+                <Text style={[styles.infoValue, { color: colors.textPrimary }]}>{activity.targetDescription}</Text>
               </View>
               <View style={styles.infoRow}>
-                <Feather name="calendar" size={16} color={COLORS.primary} />
-                <Text style={styles.infoLabel}>Deadline:</Text>
-                <Text style={styles.infoValue}>{activity.dueDate}</Text>
+                <Feather name="calendar" size={16} color={colors.primary} />
+                <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>Deadline:</Text>
+                <Text style={[styles.infoValue, { color: colors.textPrimary }]}>{activity.dueDate}</Text>
               </View>
               <View style={styles.infoRow}>
-                <Feather name="users" size={16} color={COLORS.primary} />
-                <Text style={styles.infoLabel}>Section:</Text>
-                <Text style={styles.infoValue}>{activity.section}</Text>
+                <Feather name="users" size={16} color={colors.primary} />
+                <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>Section:</Text>
+                <Text style={[styles.infoValue, { color: colors.textPrimary }]}>{activity.section}</Text>
               </View>
             </View>
 
             {/* Instructions */}
-            <Text style={styles.sectionHeading}>Instructions & Assessment Criteria</Text>
-            <Text style={styles.instructionsText}>
+            <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>
+              Instructions & Assessment Criteria
+            </Text>
+            <Text style={[styles.instructionsText, { color: colors.textSecondary }]}>
               {activity.instructions ||
                 'Ensure your full body is visible in the camera frame before starting. Follow the audio and visual feedback to maintain proper form.'}
             </Text>
 
             {/* Assessment Tips Box */}
-            <View style={styles.tipBox}>
-              <Feather name="info" size={16} color={COLORS.info} style={{ marginRight: 8 }} />
-              <Text style={styles.tipText}>
+            <View
+              style={[
+                styles.tipBox,
+                {
+                  backgroundColor: colors.infoLight,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Feather name="info" size={16} color={colors.info} style={{ marginRight: 8 }} />
+              <Text style={[styles.tipText, { color: colors.info }]}>
                 MediaPipe Pose Landmarker tracks your 33 body landmarks in real time. Ensure the room is well-lit and your body is visible in the camera frame.
               </Text>
             </View>
           </ScrollView>
 
           {/* Action Footer */}
-          <View style={styles.footer}>
+          <View style={[styles.footer, { borderTopColor: colors.border }]}>
             <Button
               title="Close"
               variant="outline"

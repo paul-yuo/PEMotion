@@ -17,6 +17,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { UserProfileRecord } from '../../types';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
+import { UserAvatar } from '../../components/common/UserAvatar';
 
 interface AdminFacultyScreenProps {
   facultyList: UserProfileRecord[];
@@ -179,16 +180,7 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
                 },
               ]}
             >
-              <View
-                style={[
-                  styles.avatarWrap,
-                  {
-                    backgroundColor: isDark ? 'rgba(37, 99, 235, 0.15)' : '#EFF6FF',
-                  },
-                ]}
-              >
-                <Text style={styles.avatarText}>{f.initials}</Text>
-              </View>
+              <UserAvatar uri={f.avatarUrl} initials={f.initials} size={44} />
               <View style={{ flex: 1, marginLeft: SPACING.sm }}>
                 <Text style={[styles.facultyName, { color: colors.textPrimary }]}>
                   {f.fullName}
