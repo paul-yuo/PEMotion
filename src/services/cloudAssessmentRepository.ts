@@ -4,8 +4,10 @@ import {
   AdminClassInput,
   AdminClassModel,
   computeInitials,
+  filterStudentSectionActivityRows,
   formatDisplayDate,
   generateClientUuid,
+  getUserCacheKey,
   isRlsPolicyViolationError,
   mapActivityRowToModel,
   mapClassRowToAdminClassModel,
@@ -30,8 +32,10 @@ import {
 
 export {
   computeInitials,
+  filterStudentSectionActivityRows,
   formatDisplayDate,
   generateClientUuid,
+  getUserCacheKey,
   isRlsPolicyViolationError,
   mapActivityRowToModel,
   mapClassRowToAdminClassModel,
@@ -153,6 +157,14 @@ export const CloudAssessmentRepository = {
       );
     } catch {
       // Ignore cache write errors
+    }
+  },
+
+  async clearUserCache(userId: string): Promise<void> {
+    try {
+      await AsyncStorage.removeItem(`${CACHE_PREFIX}${userId}`);
+    } catch {
+      // Ignore cache removal errors
     }
   },
 
@@ -307,18 +319,24 @@ export const CloudAssessmentRepository = {
       }
     }
 
-    const studentActivities = (activityRows || []).map((row) =>
+    const rawActivityRows = (activityRows || []) as Record<string, unknown>[];
+    const studentFilteredRows =
+      profile.role === 'student'
+        ? filterStudentSectionActivityRows(rawActivityRows, profile.section)
+        : rawActivityRows;
+
+    const studentActivities = studentFilteredRows.map((row) =>
       mapActivityRowToModel(
-        row as Record<string, unknown>,
+        row,
         'student',
         studentCompletedActivityIds,
         submissionCountByActivityId
       )
     );
 
-    const teacherActivities = (activityRows || []).map((row) =>
+    const teacherActivities = rawActivityRows.map((row) =>
       mapActivityRowToModel(
-        row as Record<string, unknown>,
+        row,
         'teacher',
         studentCompletedActivityIds,
         submissionCountByActivityId

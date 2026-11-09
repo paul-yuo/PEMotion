@@ -1190,3 +1190,31 @@ export function mergeServerAndLocalAdminClasses(
 
   return Array.from(bySection.values());
 }
+
+/**
+ * Defense-in-depth client-side section filter for student activity rows.
+ * Ensures a student only sees activities matching their current assigned `profile.section`
+ * (case-insensitive trimmed match), preventing stale `class_memberships` rows from leaking
+ * activities from previous sections.
+ */
+export function filterStudentSectionActivityRows<
+  T extends Record<string, unknown>
+>(rows: T[], studentSection?: string | null): T[] {
+  const normalizedTarget = (studentSection || 'BSIT 1A - PE 1')
+    .trim()
+    .toLowerCase();
+  return rows.filter((row) => {
+    const rowSection = String(row.section || 'BSIT 1A - PE 1')
+      .trim()
+      .toLowerCase();
+    return rowSection === normalizedTarget;
+  });
+}
+
+/**
+ * Returns the AsyncStorage cache key for a given user ID.
+ */
+export function getUserCacheKey(userId: string): string {
+  return `@pemotion/phase3/user_cache_v1:${userId}`;
+}
+

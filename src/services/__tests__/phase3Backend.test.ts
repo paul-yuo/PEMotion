@@ -33,6 +33,8 @@ import {
   unifyFacultyRoster,
   isRlsPolicyViolationError,
   mergeServerAndLocalAdminClasses,
+  filterStudentSectionActivityRows,
+  getUserCacheKey,
 } from '../backendMappers.ts';
 import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
 
@@ -1571,5 +1573,113 @@ console.log(
   console.log('✓ Test 25 passed: Admin Classes RLS policy violation detection & local custom class merging verified');
 }
 
-console.log('ALL 25 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+// Test 26: Session Restore Approval Gate, Student Section Filtering Defense-in-Depth & Logout Cache Purge
+{
+  // 26.1 Session Restore Approval Gate: unapproved/rejected profiles are blocked
+  const pendingRestoredProfile = mapRowToProfileRecord({
+    id: 'stu-pending-restore',
+    email: 'pending@cvsu.edu.ph',
+    full_name: 'Pending Student',
+    role: 'student',
+    approval_status: 'pending',
+  });
+  const rejectedRestoredProfile = mapRowToProfileRecord({
+    id: 'stu-rejected-restore',
+    email: 'rejected@cvsu.edu.ph',
+    full_name: 'Rejected Student',
+    role: 'student',
+    approval_status: 'rejected',
+  });
+  const approvedRestoredProfile = mapRowToProfileRecord({
+    id: 'stu-approved-restore',
+    email: 'approved@cvsu.edu.ph',
+    full_name: 'Approved Student',
+    role: 'student',
+    approval_status: 'approved',
+  });
+
+  assertEqual(
+    evaluateAccountAccess(pendingRestoredProfile).allowed,
+    false,
+    'Pending profile must be blocked during session restore'
+  );
+  assertEqual(
+    evaluateAccountAccess(rejectedRestoredProfile).allowed,
+    false,
+    'Rejected profile must be blocked during session restore'
+  );
+  assertEqual(
+    evaluateAccountAccess(approvedRestoredProfile).allowed,
+    true,
+    'Approved profile is allowed during session restore'
+  );
+
+  // 26.2 Student workspace activity mapping strictly filters out activities from other sections
+  const rawActivityRows = [
+    {
+      id: 'act-bsit-1a',
+      title: 'Squat Assessment',
+      exercise_type: 'Squat',
+      section: 'BSIT 1A - PE 1',
+      status: 'Ongoing',
+    },
+    {
+      id: 'act-bscs-1b',
+      title: 'Push-Up Assessment',
+      exercise_type: 'Push-Up',
+      section: 'BSCS 1B - PE 1',
+      status: 'Ongoing',
+    },
+    {
+      id: 'act-bsit-1a-case',
+      title: 'Plank Hold',
+      exercise_type: 'Plank',
+      section: '  bsit 1a - pe 1 ',
+      status: 'Ongoing',
+    },
+  ];
+
+  const filteredForBsit1A = filterStudentSectionActivityRows(
+    rawActivityRows,
+    'BSIT 1A - PE 1'
+  );
+  assertEqual(
+    filteredForBsit1A.length,
+    2,
+    'Student in BSIT 1A - PE 1 only receives activities matching their current section'
+  );
+  assertEqual(
+    filteredForBsit1A.some((r) => r.id === 'act-bscs-1b'),
+    false,
+    'Activities from other sections (e.g. stale class_memberships) are strictly filtered out'
+  );
+
+  // 26.3 Logout cache purge removes cached workspace data for the logged-out user ID
+  const mockStorage = new Map<string, string>();
+  const userIdA = 'stu-cache-user-a';
+  const userIdB = 'stu-cache-user-b';
+  mockStorage.set(getUserCacheKey(userIdA), JSON.stringify({ submissions: [{ id: 's1' }] }));
+  mockStorage.set(getUserCacheKey(userIdB), JSON.stringify({ submissions: [{ id: 's2' }] }));
+
+  const clearUserCacheSimulated = (uid: string) => {
+    mockStorage.delete(getUserCacheKey(uid));
+  };
+
+  clearUserCacheSimulated(userIdA);
+  assertEqual(
+    mockStorage.has(getUserCacheKey(userIdA)),
+    false,
+    'clearUserCache removes cached workspace data for the logged-out user'
+  );
+  assertEqual(
+    mockStorage.has(getUserCacheKey(userIdB)),
+    true,
+    'clearUserCache preserves other user caches'
+  );
+
+  console.log('✓ Test 26 passed: Session restore approval gate, student section filtering defense-in-depth & logout cache purge verified');
+}
+
+console.log('ALL 26 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+
 

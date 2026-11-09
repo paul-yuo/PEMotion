@@ -241,9 +241,11 @@ export const AppNavigator: React.FC = () => {
     AuthService.restoreSession()
       .then((profile) => {
         if (!mounted) return;
-        setAuthenticatedProfile(profile);
-        if (profile) {
+        if (profile && evaluateAccountAccess(profile).allowed) {
+          setAuthenticatedProfile(profile);
           syncWorkspaceWithCloud(profile);
+        } else {
+          setAuthenticatedProfile(null);
         }
       })
       .catch(() => {
@@ -628,6 +630,7 @@ export const AppNavigator: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    const currentUserId = authenticatedProfile?.id;
     try {
       await AuthService.signOut();
     } catch (err) {
@@ -638,6 +641,9 @@ export const AppNavigator: React.FC = () => {
           : 'Cleared local session state.'
       );
     } finally {
+      if (currentUserId) {
+        await CloudAssessmentRepository.clearUserCache(currentUserId);
+      }
       setAuthenticatedProfile(null);
       setStudentActivities([]);
       setTeacherActivities([]);
