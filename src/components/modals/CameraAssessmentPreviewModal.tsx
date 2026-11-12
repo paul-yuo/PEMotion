@@ -129,11 +129,15 @@ export const CameraAssessmentPreviewModal: React.FC<
     : 15;
   const isPlank = activity?.exerciseType === 'Plank';
 
-  const stopCaptureLoop = useCallback(() => {
+  const stopCaptureLoop = useCallback((fullStop: boolean = false) => {
     isLoopActiveRef.current = false;
     isFrameInFlightRef.current = false;
     isTakingPictureRef.current = false;
-    coordinatorRef.current.stop();
+    if (fullStop) {
+      coordinatorRef.current.stop();
+    } else {
+      coordinatorRef.current.pauseCaptureLoop();
+    }
     if (captureTimerRef.current) {
       clearTimeout(captureTimerRef.current);
       captureTimerRef.current = null;
@@ -157,7 +161,7 @@ export const CameraAssessmentPreviewModal: React.FC<
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       if (nextState !== 'active') {
-        stopCaptureLoop();
+        stopCaptureLoop(false);
         setIsAssessmentActive(false);
       }
     });
@@ -172,7 +176,7 @@ export const CameraAssessmentPreviewModal: React.FC<
         activity.targetValue ??
         parseTargetValue(activity.exerciseType, activity.targetDescription);
       analyzerRef.current = new ExercisePoseAnalyzer(activity.exerciseType, target);
-      coordinatorRef.current.stop();
+      coordinatorRef.current.pauseCaptureLoop();
       setLandmarks([]);
       setSnapshot(null);
       setCameraMountError(null);
@@ -197,14 +201,14 @@ export const CameraAssessmentPreviewModal: React.FC<
         requestPermission();
       }
     } else {
-      stopCaptureLoop();
+      stopCaptureLoop(true);
       setIsAssessmentActive(false);
       setIsCameraReady(false);
       setLandmarks([]);
     }
 
     return () => {
-      stopCaptureLoop();
+      stopCaptureLoop(false);
     };
   }, [visible, activity, permission?.granted, permission?.canAskAgain, requestPermission, stopCaptureLoop]);
 
@@ -262,7 +266,7 @@ export const CameraAssessmentPreviewModal: React.FC<
       isTakingPictureRef.current = true;
       const tCapStart = Date.now();
 
-      // Dedicated pre-capture watchdog (2500ms): bound to this exact captureId and camera generation
+      // Dedicated pre-capture watchdog (3500ms): bound to this exact captureId and camera generation
       if (preCaptureWatchdogTimerRef.current) {
         clearTimeout(preCaptureWatchdogTimerRef.current);
       }
@@ -275,7 +279,7 @@ export const CameraAssessmentPreviewModal: React.FC<
         const timeoutResult = coordinatorRef.current.onCaptureTimeout(captureId, lifecycleGen);
         if (timeoutResult.shouldCircuitBreak) {
           // Bounded recovery circuit breaker: hardware permanently stalled
-          stopCaptureLoop();
+          stopCaptureLoop(false);
           setCameraRecoveryState('camera_unavailable');
         } else {
           // Bounded recovery: Remount native CameraView instance to release locked driver
@@ -285,11 +289,11 @@ export const CameraAssessmentPreviewModal: React.FC<
           setIsCameraReady(false);
           setCameraRecoveryState('recovering');
         }
-      }, 2500);
+      }, 3500);
 
       try {
         const photo = await cameraRef.current.takePictureAsync({
-          quality: 0.4, // Calibrated JPEG compression for crisp 480p landmark detection
+          quality: 0.25, // Compact JPEG compression for fast Base64 transfer and 320p landmark detection
           base64: true,
           skipProcessing: true,
           shutterSound: false,
@@ -302,23 +306,33 @@ export const CameraAssessmentPreviewModal: React.FC<
         }
 
         // Strict immutable token validation:
-        // If capture timed out, camera switched, or unmounted, reject stale photo!
+        // If capture timed out, camera switched, or unmounted, reject stale photo and schedule next capture if active
         const isValid = coordinatorRef.current.onCaptureSuccess(captureId, lifecycleGen);
         if (!isValid || !photo?.base64) {
           isTakingPictureRef.current = false;
           isFrameInFlightRef.current = false;
           droppedFramesCountRef.current += 1;
+          if (
+            isLoopActiveRef.current &&
+            isMountedInModalRef.current &&
+            coordinatorRef.current.canStartCapture()
+          ) {
+            scheduleNextFrameCapture(80);
+          }
           return;
         }
 
-        // Capture actual dimensions from photo payload
+        // Capture actual dimensions from photo payload (normalized to portrait when viewfinder is portrait)
         if (
           typeof photo.width === 'number' &&
           typeof photo.height === 'number' &&
           photo.width > 0 &&
           photo.height > 0
         ) {
-          capturedImageSizeRef.current = { width: photo.width, height: photo.height };
+          capturedImageSizeRef.current = {
+            width: Math.min(photo.width, photo.height),
+            height: Math.max(photo.width, photo.height),
+          };
         }
 
         const capDuration = Date.now() - tCapStart;
@@ -335,24 +349,21 @@ export const CameraAssessmentPreviewModal: React.FC<
           const ts = Date.now();
           const frameId = ++frameSequenceRef.current;
 
-          // Dedicated frame watchdog: calibrated to 1500ms to allow valid mid-tier Android inference while preventing lockups
+          // Dedicated WebView inference watchdog (5000ms):
+          // Never advances lastProcessedFrameIdRef prematurely so late-finishing valid frames are still accepted
           if (watchdogTimerRef.current) {
             clearTimeout(watchdogTimerRef.current);
           }
-          const currentFrameId = frameId;
           watchdogTimerRef.current = setTimeout(() => {
-            if (lastProcessedFrameIdRef.current < currentFrameId) {
-              lastProcessedFrameIdRef.current = currentFrameId;
-            }
             isFrameInFlightRef.current = false;
             droppedFramesCountRef.current += 1;
             webViewRef.current?.injectJavaScript(
               'window.resetFrameProcessing && window.resetFrameProcessing(); true;'
             );
             if (isLoopActiveRef.current && isMountedInModalRef.current) {
-              scheduleNextFrameCapture(0);
+              scheduleNextFrameCapture(60);
             }
-          }, 1500);
+          }, 5000);
 
           webViewRef.current.injectJavaScript(
             `window.processBase64Frame && window.processBase64Frame(${JSON.stringify(
@@ -362,28 +373,26 @@ export const CameraAssessmentPreviewModal: React.FC<
         } else {
           isFrameInFlightRef.current = false;
           droppedFramesCountRef.current += 1;
-          scheduleNextFrameCapture(0);
+          scheduleNextFrameCapture(60);
         }
       } catch {
         if (preCaptureWatchdogTimerRef.current) {
           clearTimeout(preCaptureWatchdogTimerRef.current);
           preCaptureWatchdogTimerRef.current = null;
         }
-        coordinatorRef.current.onCaptureError(captureId, lifecycleGen);
+        // Reset capture pending lock without tripping circuit breaker on transient CameraX surface busyness
+        coordinatorRef.current.pauseCaptureLoop();
         isTakingPictureRef.current = false;
         isFrameInFlightRef.current = false;
         droppedFramesCountRef.current += 1;
         processingErrorsCountRef.current += 1;
 
-        if (coordinatorRef.current.getState() === 'camera_unavailable') {
-          stopCaptureLoop();
-          setCameraRecoveryState('camera_unavailable');
-        } else if (
+        if (
           coordinatorRef.current.getState() === 'ready' &&
           isLoopActiveRef.current &&
           isMountedInModalRef.current
         ) {
-          scheduleNextFrameCapture(0);
+          scheduleNextFrameCapture(180);
         }
       }
     };
@@ -412,7 +421,7 @@ export const CameraAssessmentPreviewModal: React.FC<
         scheduleNextFrameCapture(0);
       }
     } else {
-      stopCaptureLoop();
+      stopCaptureLoop(false);
     }
   }, [
     visible,
@@ -451,23 +460,33 @@ export const CameraAssessmentPreviewModal: React.FC<
             payload.error || 'Unable to load MediaPipe Pose Landmarker model.'
           );
           processingErrorsCountRef.current += 1;
-          stopCaptureLoop();
+          stopCaptureLoop(false);
         } else if (payload.type === 'POSE_RESULT') {
           const incomingFrameId = Number(payload.frameId || 0);
           const captureTs = Number(payload.timestampMs || 0);
           const now = Date.now();
           const latencyMs = captureTs > 0 ? now - captureTs : 0;
 
-          // Reject stale frames that completed after a subsequent frame was already processed
-          if (incomingFrameId > 0 && incomingFrameId <= lastProcessedFrameIdRef.current) {
+          // Reject stale frames that completed after a newer frame was already processed
+          if (incomingFrameId > 0 && incomingFrameId < lastProcessedFrameIdRef.current) {
             droppedFramesCountRef.current += 1;
             if (isLoopActiveRef.current) {
-              scheduleNextFrameCapture(0);
+              scheduleNextFrameCapture(30);
             }
             return;
           }
           if (incomingFrameId > 0) {
             lastProcessedFrameIdRef.current = incomingFrameId;
+          }
+
+          // Update decoded image dimensions from WebView (respecting EXIF orientation)
+          const fw = Number(payload.frameWidth || 0);
+          const fh = Number(payload.frameHeight || 0);
+          if (fw > 0 && fh > 0) {
+            capturedImageSizeRef.current = {
+              width: Math.min(fw, fh),
+              height: Math.max(fw, fh),
+            };
           }
 
           // Performance telemetry recording
@@ -550,32 +569,22 @@ export const CameraAssessmentPreviewModal: React.FC<
             setSnapshot(analysis);
           }
 
-          // Strict body visibility and freshness check:
-          // If detection drops or body leaves the frame, immediately clear landmarks to prevent ghost skeleton freezing
-          const isBodyVisible = analysis ? analysis.isBodyVisible : detected.length >= 29;
-          if (detected.length >= 29 && isBodyVisible) {
+          // Render body landmarks whenever MediaPipe detects the 33-keypoint topology:
+          // Never wipe landmarks after 600ms while the next camera capture/inference is still in flight
+          if (detected.length >= 29) {
             lastLandmarkTimestampRef.current = captureTs || now;
             setLandmarks(detected);
 
-            // Active reactive timer: automatically clears skeleton overlay if landmark stream pauses or stalls
             const timerGen = ++overlayTimerGenRef.current;
             if (overlayExpirationTimerRef.current) {
               clearTimeout(overlayExpirationTimerRef.current);
             }
             overlayExpirationTimerRef.current = setTimeout(() => {
               if (timerGen !== overlayTimerGenRef.current) return;
+              // Do not clear overlay if a frame capture or inference is actively in flight
+              if (isFrameInFlightRef.current || isTakingPictureRef.current) return;
               setLandmarks([]);
-              setSnapshot((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      isBodyVisible: false,
-                      phase: 'out_of_frame',
-                      feedback: 'Tracking lost — step inside the camera view.',
-                    }
-                  : null
-              );
-            }, 600);
+            }, 5000);
           } else {
             overlayTimerGenRef.current += 1;
             if (overlayExpirationTimerRef.current) {
@@ -587,7 +596,7 @@ export const CameraAssessmentPreviewModal: React.FC<
           }
 
           if (isLoopActiveRef.current) {
-            scheduleNextFrameCapture(0);
+            scheduleNextFrameCapture(30);
           }
         } else if (
           payload.type === 'FRAME_SKIPPED' ||
@@ -598,13 +607,13 @@ export const CameraAssessmentPreviewModal: React.FC<
             processingErrorsCountRef.current += 1;
           }
           if (isLoopActiveRef.current) {
-            scheduleNextFrameCapture(0);
+            scheduleNextFrameCapture(60);
           }
         }
       } catch {
         processingErrorsCountRef.current += 1;
         if (isLoopActiveRef.current) {
-          scheduleNextFrameCapture(0);
+          scheduleNextFrameCapture(60);
         }
       }
     },
@@ -645,7 +654,7 @@ export const CameraAssessmentPreviewModal: React.FC<
   };
 
   const handleCameraReady = () => {
-    coordinatorRef.current.onCameraReady(cameraKey);
+    coordinatorRef.current.onCameraReady(coordinatorRef.current.getLifecycleGen());
     setIsCameraReady(true);
     setIsSwitchingCamera(false);
     setCameraMountError(null);
@@ -806,7 +815,7 @@ export const CameraAssessmentPreviewModal: React.FC<
         bg: 'rgba(34, 197, 94, 0.22)',
       };
     }
-    if (!snapshot || !snapshot.isBodyVisible) {
+    if (!snapshot || (!snapshot.isBodyVisible && landmarks.length < 29)) {
       return {
         label: 'No Body in Frame',
         color: COLORS.warning,
@@ -981,7 +990,6 @@ export const CameraAssessmentPreviewModal: React.FC<
                 if (
                   landmarks.length < 29 ||
                   !isAssessmentActive ||
-                  !snapshot?.isBodyVisible ||
                   isSwitchingCamera ||
                   cameraRecoveryState !== 'ready'
                 ) {
@@ -994,6 +1002,10 @@ export const CameraAssessmentPreviewModal: React.FC<
                   viewfinderSize
                 );
                 const isFront = facing === 'front';
+                const minRenderVis = Math.min(
+                  0.2,
+                  EXERCISE_THRESHOLDS.MIN_LANDMARK_VISIBILITY
+                );
 
                 return (
                   <Svg
@@ -1007,10 +1019,8 @@ export const CameraAssessmentPreviewModal: React.FC<
                       if (
                         !start ||
                         !end ||
-                        (start.visibility ?? 0) <
-                          EXERCISE_THRESHOLDS.MIN_LANDMARK_VISIBILITY ||
-                        (end.visibility ?? 0) <
-                          EXERCISE_THRESHOLDS.MIN_LANDMARK_VISIBILITY
+                        (start.visibility ?? 0) < minRenderVis ||
+                        (end.visibility ?? 0) < minRenderVis
                       ) {
                         return null;
                       }
@@ -1038,10 +1048,7 @@ export const CameraAssessmentPreviewModal: React.FC<
                     {/* Body joint nodes (indices 11..28 only — no facial landmarks rendered) */}
                     {landmarks.slice(11, 29).map((lm, offset) => {
                       const idx = offset + 11;
-                      if (
-                        (lm.visibility ?? 0) <
-                        EXERCISE_THRESHOLDS.MIN_LANDMARK_VISIBILITY
-                      ) {
+                      if ((lm.visibility ?? 0) < minRenderVis) {
                         return null;
                       }
                       const pt = mapLandmarkToViewfinder(lm, transform, isFront);
@@ -1050,9 +1057,13 @@ export const CameraAssessmentPreviewModal: React.FC<
                           key={`joint-${idx}`}
                           cx={pt.x}
                           cy={pt.y}
-                          r={5}
+                          r={5.5}
                           fill="#FFFFFF"
-                          stroke={COLORS.primary}
+                          stroke={
+                            snapshot?.isPostureValid
+                              ? COLORS.primary
+                              : COLORS.warning
+                          }
                           strokeWidth={2.5}
                         />
                       );

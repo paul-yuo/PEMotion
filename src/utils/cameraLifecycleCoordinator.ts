@@ -245,6 +245,19 @@ export class CameraLifecycleCoordinator {
   }
 
   /**
+   * Pauses capture activity without incrementing cameraLifecycleGen or invalidating a mounted CameraView.
+   * Preserves 'recovering' and 'camera_unavailable' states during camera switches or watchdog recovery.
+   */
+  public pauseCaptureLoop(): void {
+    this.activeCaptureId = 0;
+    this.isNativeCapturePending = false;
+    this.timedOutCaptureIds.clear();
+    if (this.state === 'capturing' || this.state === 'capture_timeout') {
+      this.state = 'ready';
+    }
+  }
+
+  /**
    * Completely stops all coordinator activity (on modal close, unmount, or backgrounding).
    */
   public stop(): void {
