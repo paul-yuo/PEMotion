@@ -21,6 +21,7 @@ import {
   RubricCriterion,
 } from '../../types';
 import { parseRubricText } from '../../utils/poseAssessmentEngine';
+import { validateAndFormatDeadline } from '../../utils/deadlineReminder';
 import { Button } from '../common/Button';
 import { Input } from '../common/Input';
 
@@ -140,12 +141,19 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   // Strict numeric reps / duration
   const [targetNumber, setTargetNumber] = useState('20');
 
-  // Interactive Date Field State (Part A)
+  // Interactive Date & Exact Time Field State (Part A)
   const [dateInputText, setDateInputText] = useState(() => getFutureDateIso(7));
-  const [dueDate, setDueDate] = useState(() =>
-    formatIsoToDisplayDate(getFutureDateIso(7))
-  );
+  const [timeInputText, setTimeInputText] = useState('11:59');
+  const [timePeriod, setTimePeriod] = useState<'AM' | 'PM'>('PM');
+  const [dueDate, setDueDate] = useState(() => {
+    const initial = validateAndFormatDeadline(getFutureDateIso(7), '11:59', 'PM');
+    return (
+      initial.formattedDueDate ||
+      `${formatIsoToDisplayDate(getFutureDateIso(7))}, 11:59 PM`
+    );
+  });
   const [dateError, setDateError] = useState<string | null>(null);
+  const [timeError, setTimeError] = useState<string | null>(null);
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState(false);
   const [calendarViewDate, setCalendarViewDate] = useState(() => {
     const d = new Date();
@@ -179,49 +187,35 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
     }
   };
 
-  // Interactive Date Validation & Formatting (Part A)
-  const handleDateChange = (rawText: string) => {
-    // Auto-format digits into YYYY-MM-DD when typing
-    const cleaned = rawText.replace(/[^0-9-]/g, '');
-    setDateInputText(cleaned);
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
-      setDateError('Enter date in YYYY-MM-DD format (e.g., 2026-11-15)');
-      return;
+  const syncDeadlineState = (
+    nextDate: string,
+    nextTime: string,
+    nextPeriod: 'AM' | 'PM'
+  ) => {
+    const result = validateAndFormatDeadline(nextDate, nextTime, nextPeriod);
+    setDateError(result.dateError);
+    setTimeError(result.timeError);
+    if (!result.dateError && !result.timeError && result.formattedDueDate) {
+      setDueDate(result.formattedDueDate);
     }
-
-    const [y, m, d] = cleaned.split('-').map(Number);
-    const parsed = new Date(y, m - 1, d);
-    if (
-      isNaN(parsed.getTime()) ||
-      parsed.getFullYear() !== y ||
-      parsed.getMonth() !== m - 1 ||
-      parsed.getDate() !== d
-    ) {
-      setDateError('Invalid calendar date');
-      return;
-    }
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    if (parsed < today) {
-      setDateError('Deadline cannot be in the past');
-      return;
-    }
-
-    setDateError(null);
-    setDueDate(
-      parsed.toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })
-    );
   };
 
-  const applyQuickOffsetDays = (daysFromNow: number) => {
-    const iso = getFutureDateIso(daysFromNow);
-    handleDateChange(iso);
+  // Interactive Date & Time Validation & Formatting (Part A)
+  const handleDateChange = (rawText: string) => {
+    const cleaned = rawText.replace(/[^0-9-]/g, '');
+    setDateInputText(cleaned);
+    syncDeadlineState(cleaned, timeInputText, timePeriod);
+  };
+
+  const handleTimeChange = (rawText: string) => {
+    const cleaned = rawText.replace(/[^0-9:]/g, '');
+    setTimeInputText(cleaned);
+    syncDeadlineState(dateInputText, cleaned, timePeriod);
+  };
+
+  const handleTimePeriodChange = (nextPeriod: 'AM' | 'PM') => {
+    setTimePeriod(nextPeriod);
+    syncDeadlineState(dateInputText, timeInputText, nextPeriod);
   };
 
   // Calendar grid helper
@@ -330,10 +324,23 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       return;
     }
 
-    if (dateError || !dueDate.trim()) {
+    const deadlineCheck = validateAndFormatDeadline(
+      dateInputText,
+      timeInputText,
+      timePeriod
+    );
+    if (
+      deadlineCheck.dateError ||
+      deadlineCheck.timeError ||
+      !deadlineCheck.formattedDueDate
+    ) {
+      setDateError(deadlineCheck.dateError);
+      setTimeError(deadlineCheck.timeError);
       Alert.alert(
         'Invalid Submission Deadline',
-        dateError || 'Please enter a valid future deadline date (YYYY-MM-DD).'
+        deadlineCheck.dateError ||
+          deadlineCheck.timeError ||
+          'Please enter a valid future deadline date (YYYY-MM-DD) and exact time (HH:MM).'
       );
       return;
     }
@@ -399,7 +406,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       targetValue: numericTarget,
       targetCount: numericTarget,
       rubric,
-      dueDate: dueDate.trim(),
+      dueDate: deadlineCheck.formattedDueDate,
       status: 'Ongoing',
       submittedCount: 0,
       totalStudents: 30,
@@ -525,11 +532,11 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
               />
             </View>
 
-            {/* Part A: Interactive Date Field for Submission Deadline */}
+            {/* Part A: Interactive Date & Exact Time Fields for Submission Deadline */}
             <View style={styles.dateFieldSection}>
               <View style={styles.targetLabelRow}>
                 <Text style={styles.label}>Submission Deadline</Text>
-                {!dateError && dueDate ? (
+                {!dateError && !timeError && dueDate ? (
                   <View style={styles.datePreviewBadge}>
                     <Feather
                       name="clock"
@@ -579,36 +586,72 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 <Text style={styles.dateErrorText}>{dateError}</Text>
               ) : null}
 
-              {/* Quick Date Increment Chips */}
-              <View style={styles.quickDateRow}>
-                {[
-                  { label: '+3d', days: 3 },
-                  { label: '+1w', days: 7 },
-                  { label: '+2w', days: 14 },
-                  { label: '+1mo', days: 30 },
-                ].map((chip) => {
-                  const chipIso = getFutureDateIso(chip.days);
-                  const isSelected = dateInputText === chipIso && !dateError;
-                  return (
-                    <TouchableOpacity
-                      key={chip.label}
-                      style={[
-                        styles.quickDateChip,
-                        isSelected && styles.quickDateChipActive,
-                      ]}
-                      onPress={() => applyQuickOffsetDays(chip.days)}
-                    >
-                      <Text
-                        style={[
-                          styles.quickDateChipText,
-                          isSelected && styles.quickDateChipTextActive,
-                        ]}
-                      >
-                        {chip.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+              {/* Exact Submission Time Input Row */}
+              <View style={styles.timeFieldWrap}>
+                <Text style={styles.timeSubLabel}>Deadline Time (Exact Time)</Text>
+                <View
+                  style={[
+                    styles.dateInputRow,
+                    timeError ? { borderColor: colors.error } : null,
+                  ]}
+                >
+                  <Feather
+                    name="clock"
+                    size={16}
+                    color={timeError ? colors.error : colors.primary}
+                    style={{ marginRight: 8 }}
+                  />
+                  <TextInput
+                    style={styles.dateTextInput}
+                    value={timeInputText}
+                    onChangeText={handleTimeChange}
+                    placeholder="HH:MM (e.g. 05:00)"
+                    placeholderTextColor={colors.textMuted}
+                    maxLength={5}
+                    keyboardType="numbers-and-punctuation"
+                  />
+                  <View style={styles.periodToggleGroup}>
+                    {(['AM', 'PM'] as const).map((period) => {
+                      const active = timePeriod === period;
+                      return (
+                        <TouchableOpacity
+                          key={period}
+                          style={[
+                            styles.periodToggleBtn,
+                            active && styles.periodToggleBtnActive,
+                          ]}
+                          onPress={() => handleTimePeriodChange(period)}
+                          activeOpacity={0.75}
+                        >
+                          <Text
+                            style={[
+                              styles.periodToggleText,
+                              active && styles.periodToggleTextActive,
+                            ]}
+                          >
+                            {period}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {timeError ? (
+                  <Text style={styles.dateErrorText}>{timeError}</Text>
+                ) : null}
+
+                <View style={styles.reminderInfoRow}>
+                  <Feather
+                    name="bell"
+                    size={12}
+                    color={colors.primary}
+                    style={{ marginRight: 5 }}
+                  />
+                  <Text style={styles.reminderInfoText}>
+                    Students are automatically notified 2–3 days before this exact deadline.
+                  </Text>
+                </View>
               </View>
             </View>
 
@@ -1342,30 +1385,50 @@ const createStyles = (colors: ThemeColors) =>
       fontWeight: '600',
       marginTop: 4,
     },
-    quickDateRow: {
-      flexDirection: 'row',
-      gap: 8,
-      marginTop: 8,
+    timeFieldWrap: {
+      marginTop: SPACING.sm,
     },
-    quickDateChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 5,
-      borderRadius: RADIUS.full,
-      backgroundColor: colors.surfaceSubtle,
+    timeSubLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      marginBottom: 6,
+    },
+    periodToggleGroup: {
+      flexDirection: 'row',
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.sm,
       borderWidth: 1,
       borderColor: colors.border,
+      padding: 2,
+      gap: 2,
     },
-    quickDateChipActive: {
+    periodToggleBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: RADIUS.sm - 2,
+    },
+    periodToggleBtnActive: {
       backgroundColor: colors.primary,
-      borderColor: colors.primary,
     },
-    quickDateChipText: {
+    periodToggleText: {
       fontSize: 11,
       fontWeight: '700',
       color: colors.textSecondary,
     },
-    quickDateChipTextActive: {
+    periodToggleTextActive: {
       color: colors.textInverse,
+    },
+    reminderInfoRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 6,
+    },
+    reminderInfoText: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      fontWeight: '500',
+      flex: 1,
     },
     rubricCard: {
       backgroundColor: colors.surfaceSubtle,

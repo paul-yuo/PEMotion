@@ -11,11 +11,17 @@ import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Activity, Submission, UserRole } from '../../types';
+import {
+  DeadlineReminder,
+  evaluateDeadlineReminder,
+  getStudentDeadlineReminders,
+} from '../../utils/deadlineReminder';
 
 interface NotificationsModalProps {
   visible: boolean;
   role: UserRole;
   pendingActivities?: Activity[];
+  deadlineReminders?: DeadlineReminder[];
   gradedSubmissions?: Submission[];
   pendingReviews?: Submission[];
   onClose: () => void;
@@ -27,6 +33,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   visible,
   role,
   pendingActivities = [],
+  deadlineReminders,
   gradedSubmissions = [],
   pendingReviews = [],
   onClose,
@@ -38,8 +45,13 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   const isStudent = role === 'student';
   const isTeacher = role === 'teacher';
 
+  const activeDeadlineReminders =
+    deadlineReminders ?? getStudentDeadlineReminders(pendingActivities);
+
   const totalStudentNotifications =
-    pendingActivities.length + gradedSubmissions.length;
+    activeDeadlineReminders.length +
+    pendingActivities.length +
+    gradedSubmissions.length;
   const totalTeacherNotifications = pendingReviews.length;
 
   return (
@@ -92,7 +104,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               </View>
               <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
                 {isStudent
-                  ? 'Your active assignments and grade announcements'
+                  ? 'Your deadline reminders, active assignments, and grade announcements'
                   : isTeacher
                   ? 'Submissions and activities requiring instructor attention'
                   : 'Institutional updates and administrative alerts'}
@@ -120,6 +132,164 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             {/* STUDENT VIEW */}
             {isStudent ? (
               <>
+                {/* Section 0: 2-3 Days Before Deadline Reminder Notifications */}
+                {activeDeadlineReminders.length > 0 ? (
+                  <View style={styles.sectionContainer}>
+                    <View style={styles.sectionHeader}>
+                      <Feather
+                        name="alert-circle"
+                        size={15}
+                        color={colors.warning}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.sectionTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        Upcoming Deadline Reminders ({activeDeadlineReminders.length})
+                      </Text>
+                    </View>
+
+                    {activeDeadlineReminders.map((rem) => (
+                      <View
+                        key={`reminder-${rem.activity.id}`}
+                        style={[
+                          styles.card,
+                          {
+                            backgroundColor: isDark
+                              ? 'rgba(217, 119, 6, 0.12)'
+                              : '#FFFBEB',
+                            borderColor: isDark
+                              ? 'rgba(217, 119, 6, 0.45)'
+                              : '#FCD34D',
+                          },
+                        ]}
+                      >
+                        <View style={styles.cardHeader}>
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.cardTitle,
+                                { color: colors.textPrimary },
+                              ]}
+                            >
+                              {rem.activity.title}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.cardSection,
+                                { color: colors.textSecondary },
+                              ]}
+                            >
+                              {rem.activity.section}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.targetBadge,
+                              {
+                                backgroundColor: isDark
+                                  ? 'rgba(217, 119, 6, 0.25)'
+                                  : '#FEF3C7',
+                                borderColor: isDark
+                                  ? 'rgba(217, 119, 6, 0.5)'
+                                  : '#F59E0B',
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.targetBadgeText,
+                                {
+                                  color: isDark ? '#FBBF24' : '#B45309',
+                                },
+                              ]}
+                            >
+                              {rem.shortLabel}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.feedbackBox,
+                            {
+                              backgroundColor: colors.surface,
+                              borderColor: isDark
+                                ? 'rgba(217, 119, 6, 0.35)'
+                                : '#FDE68A',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.feedbackLabel,
+                              { color: isDark ? '#FBBF24' : '#B45309' },
+                            ]}
+                          >
+                            2–3 Day Deadline Reminder
+                          </Text>
+                          <Text
+                            style={[
+                              styles.feedbackText,
+                              {
+                                color: colors.textPrimary,
+                                fontStyle: 'normal',
+                              },
+                            ]}
+                          >
+                            {rem.reminderMessage}
+                          </Text>
+                        </View>
+
+                        <View style={styles.cardFooter}>
+                          <View style={styles.dueRow}>
+                            <Feather
+                              name="clock"
+                              size={13}
+                              color={isDark ? '#FBBF24' : '#B45309'}
+                              style={{ marginRight: 4 }}
+                            />
+                            <Text
+                              style={[
+                                styles.dueText,
+                                {
+                                  color: isDark ? '#FBBF24' : '#B45309',
+                                  fontWeight: '700',
+                                },
+                              ]}
+                            >
+                              Due: {rem.dueDateDisplay}
+                            </Text>
+                          </View>
+
+                          <TouchableOpacity
+                            style={[
+                              styles.actionBtn,
+                              { backgroundColor: colors.primary },
+                            ]}
+                            onPress={() => onSelectActivity(rem.activity)}
+                            activeOpacity={0.8}
+                          >
+                            <Feather
+                              name="play"
+                              size={12}
+                              color="#FFFFFF"
+                              style={{ marginRight: 4 }}
+                            />
+                            <Text style={styles.actionBtnText}>
+                              Start Assessment
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
                 {/* Section 1: Pending Activities */}
                 {pendingActivities.length > 0 ? (
                   <View style={styles.sectionContainer}>
@@ -140,100 +310,117 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                       </Text>
                     </View>
 
-                    {pendingActivities.map((act) => (
-                      <View
-                        key={act.id}
-                        style={[
-                          styles.card,
-                          {
-                            backgroundColor: colors.surfaceSubtle,
-                            borderColor: colors.borderLight,
-                          },
-                        ]}
-                      >
-                        <View style={styles.cardHeader}>
-                          <View style={{ flex: 1 }}>
-                            <Text
+                    {pendingActivities.map((act) => {
+                      const rem = evaluateDeadlineReminder(act);
+                      return (
+                        <View
+                          key={act.id}
+                          style={[
+                            styles.card,
+                            {
+                              backgroundColor: colors.surfaceSubtle,
+                              borderColor: colors.borderLight,
+                            },
+                          ]}
+                        >
+                          <View style={styles.cardHeader}>
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                style={[
+                                  styles.cardTitle,
+                                  { color: colors.textPrimary },
+                                ]}
+                              >
+                                {act.title}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.cardSection,
+                                  { color: colors.textSecondary },
+                                ]}
+                              >
+                                {act.section}
+                              </Text>
+                            </View>
+
+                            <View
                               style={[
-                                styles.cardTitle,
-                                { color: colors.textPrimary },
+                                styles.targetBadge,
+                                {
+                                  backgroundColor: colors.primarySoft,
+                                  borderColor: colors.primaryBorder,
+                                },
                               ]}
                             >
-                              {act.title}
-                            </Text>
-                            <Text
-                              style={[
-                                styles.cardSection,
-                                { color: colors.textSecondary },
-                              ]}
-                            >
-                              {act.section}
-                            </Text>
+                              <Text
+                                style={[
+                                  styles.targetBadgeText,
+                                  { color: colors.primary },
+                                ]}
+                              >
+                                {act.targetCount
+                                  ? `${act.targetCount} ${
+                                      act.exerciseType === 'Plank' ? 'sec' : 'reps'
+                                    }`
+                                  : act.targetDescription}
+                              </Text>
+                            </View>
                           </View>
 
-                          <View
-                            style={[
-                              styles.targetBadge,
-                              {
-                                backgroundColor: colors.primarySoft,
-                                borderColor: colors.primaryBorder,
-                              },
-                            ]}
-                          >
-                            <Text
+                          <View style={styles.cardFooter}>
+                            <View style={styles.dueRow}>
+                              <Feather
+                                name="calendar"
+                                size={13}
+                                color={
+                                  rem?.isWithinReminderWindow
+                                    ? colors.warning
+                                    : colors.textSecondary
+                                }
+                                style={{ marginRight: 4 }}
+                              />
+                              <Text
+                                style={[
+                                  styles.dueText,
+                                  {
+                                    color: rem?.isWithinReminderWindow
+                                      ? colors.warning
+                                      : colors.textSecondary,
+                                    fontWeight: rem?.isWithinReminderWindow
+                                      ? '700'
+                                      : '400',
+                                  },
+                                ]}
+                              >
+                                Due: {act.dueDate}
+                                {rem?.isWithinReminderWindow
+                                  ? ` (${rem.shortLabel})`
+                                  : ''}
+                              </Text>
+                            </View>
+
+                            <TouchableOpacity
                               style={[
-                                styles.targetBadgeText,
-                                { color: colors.primary },
+                                styles.actionBtn,
+                                { backgroundColor: colors.primary },
                               ]}
+                              onPress={() => onSelectActivity(act)}
+                              activeOpacity={0.8}
                             >
-                              {act.targetCount
-                                ? `${act.targetCount} ${
-                                    act.exerciseType === 'Plank' ? 'sec' : 'reps'
-                                  }`
-                                : act.targetDescription}
-                            </Text>
+                              <Feather
+                                name="play"
+                                size={12}
+                                color="#FFFFFF"
+                                style={{ marginRight: 4 }}
+                              />
+                              <Text style={styles.actionBtnText}>
+                                Start Assessment
+                              </Text>
+                            </TouchableOpacity>
                           </View>
                         </View>
-
-                        <View style={styles.cardFooter}>
-                          <View style={styles.dueRow}>
-                            <Feather
-                              name="calendar"
-                              size={13}
-                              color={colors.textSecondary}
-                              style={{ marginRight: 4 }}
-                            />
-                            <Text
-                              style={[
-                                styles.dueText,
-                                { color: colors.textSecondary },
-                              ]}
-                            >
-                              Due: {act.dueDate}
-                            </Text>
-                          </View>
-
-                          <TouchableOpacity
-                            style={[
-                              styles.actionBtn,
-                              { backgroundColor: colors.primary },
-                            ]}
-                            onPress={() => onSelectActivity(act)}
-                            activeOpacity={0.8}
-                          >
-                            <Feather
-                              name="play"
-                              size={12}
-                              color="#FFFFFF"
-                              style={{ marginRight: 4 }}
-                            />
-                            <Text style={styles.actionBtnText}>
-                              Start Assessment
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    ))}
+                      );
+                    })}
                   </View>
                 ) : null}
 

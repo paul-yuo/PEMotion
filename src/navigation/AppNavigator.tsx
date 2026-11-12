@@ -56,6 +56,7 @@ import { CreateActivityModal } from '../components/modals/CreateActivityModal';
 import { ReviewSubmissionModal } from '../components/modals/ReviewSubmissionModal';
 import { CameraAssessmentPreviewModal } from '../components/modals/CameraAssessmentPreviewModal';
 import { NotificationsModal } from '../components/modals/NotificationsModal';
+import { getStudentDeadlineReminders } from '../utils/deadlineReminder';
 
 type AuthScreenType = 'login' | 'register' | 'forgot_password' | 'reset_password';
 
@@ -1008,12 +1009,18 @@ export const AppNavigator: React.FC = () => {
     (a) => !a.isCompletedByStudent && a.status !== 'Closed'
   );
 
+  const studentDeadlineReminders = getStudentDeadlineReminders(
+    studentPendingActivities
+  );
+
   const studentGradedSubmissions = submissions.filter(
     (s) => s.status === 'Graded'
   );
 
   const studentNotificationCount =
-    studentPendingActivities.length + studentGradedSubmissions.length;
+    studentDeadlineReminders.length +
+    studentPendingActivities.length +
+    studentGradedSubmissions.length;
 
   const teacherPendingReviews = submissions.filter(
     (s) => s.status === 'Pending Review'
@@ -1305,6 +1312,7 @@ export const AppNavigator: React.FC = () => {
         visible={isNotificationsOpen}
         role={activeRole}
         pendingActivities={studentPendingActivities}
+        deadlineReminders={studentDeadlineReminders}
         gradedSubmissions={studentGradedSubmissions}
         pendingReviews={teacherPendingReviews}
         onClose={() => setIsNotificationsOpen(false)}
