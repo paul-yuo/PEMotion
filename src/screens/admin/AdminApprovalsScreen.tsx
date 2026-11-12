@@ -12,46 +12,103 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { ApprovalStatus, UserProfileRecord } from '../../types';
+import {
+  ApprovalStatus,
+  TeacherClassAccessRequest,
+  UserProfileRecord,
+} from '../../types';
 
 interface AdminApprovalsScreenProps {
   profiles: UserProfileRecord[];
+  classRequests?: TeacherClassAccessRequest[];
   loading?: boolean;
   onRefresh?: () => void;
   onUpdateApproval: (profileId: string, status: ApprovalStatus) => Promise<void>;
+  onUpdateClassRequest?: (
+    requestId: string,
+    status: ApprovalStatus
+  ) => Promise<void>;
 }
+
+type ApprovalCategory = 'accounts' | 'class_requests';
 
 export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
   profiles,
+  classRequests = [],
   loading = false,
   onRefresh,
   onUpdateApproval,
+  onUpdateClassRequest,
 }) => {
   const { colors, isDark } = useTheme();
+  const [approvalCategory, setApprovalCategory] =
+    useState<ApprovalCategory>('accounts');
   const [selectedTab, setSelectedTab] = useState<ApprovalStatus>('pending');
   const [searchQuery, setSearchQuery] = useState('');
   const [processingId, setProcessingId] = useState<string | null>(null);
 
-  const pendingCount = profiles.filter((p) => p.approvalStatus === 'pending').length;
-  const approvedCount = profiles.filter((p) => p.approvalStatus === 'approved').length;
-  const rejectedCount = profiles.filter((p) => p.approvalStatus === 'rejected').length;
+  // List 1: Account Registrations counts
+  const pendingAccountsCount = profiles.filter(
+    (p) => p.approvalStatus === 'pending'
+  ).length;
+  const approvedAccountsCount = profiles.filter(
+    (p) => p.approvalStatus === 'approved'
+  ).length;
+  const rejectedAccountsCount = profiles.filter(
+    (p) => p.approvalStatus === 'rejected'
+  ).length;
 
-  const filteredProfiles = profiles
-    .filter((p) => {
-      const matchesTab = (p.approvalStatus || 'pending') === selectedTab;
-      if (!matchesTab) return false;
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase();
-      return (
-        p.fullName.toLowerCase().includes(q) ||
-        p.email.toLowerCase().includes(q) ||
-        (p.studentNumber && p.studentNumber.toLowerCase().includes(q)) ||
-        (p.instructorId && p.instructorId.toLowerCase().includes(q)) ||
-        (p.adminId && p.adminId.toLowerCase().includes(q)) ||
-        (p.section && p.section.toLowerCase().includes(q)) ||
-        (p.program && p.program.toLowerCase().includes(q))
-      );
-    });
+  // List 2: Teacher Class Section Access Requests counts
+  const pendingClassReqCount = classRequests.filter(
+    (r) => r.status === 'pending'
+  ).length;
+  const approvedClassReqCount = classRequests.filter(
+    (r) => r.status === 'approved'
+  ).length;
+  const rejectedClassReqCount = classRequests.filter(
+    (r) => r.status === 'rejected'
+  ).length;
+
+  const activePendingCount =
+    approvalCategory === 'accounts' ? pendingAccountsCount : pendingClassReqCount;
+  const activeApprovedCount =
+    approvalCategory === 'accounts'
+      ? approvedAccountsCount
+      : approvedClassReqCount;
+  const activeRejectedCount =
+    approvalCategory === 'accounts'
+      ? rejectedAccountsCount
+      : rejectedClassReqCount;
+
+  const filteredProfiles = profiles.filter((p) => {
+    const matchesTab = (p.approvalStatus || 'pending') === selectedTab;
+    if (!matchesTab) return false;
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      p.fullName.toLowerCase().includes(q) ||
+      p.email.toLowerCase().includes(q) ||
+      (p.studentNumber && p.studentNumber.toLowerCase().includes(q)) ||
+      (p.instructorId && p.instructorId.toLowerCase().includes(q)) ||
+      (p.adminId && p.adminId.toLowerCase().includes(q)) ||
+      (p.section && p.section.toLowerCase().includes(q)) ||
+      (p.program && p.program.toLowerCase().includes(q))
+    );
+  });
+
+  const filteredClassRequests = classRequests.filter((req) => {
+    const matchesTab = (req.status || 'pending') === selectedTab;
+    if (!matchesTab) return false;
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      req.teacherName.toLowerCase().includes(q) ||
+      req.teacherEmail.toLowerCase().includes(q) ||
+      req.section.toLowerCase().includes(q) ||
+      (req.instructorId && req.instructorId.toLowerCase().includes(q)) ||
+      (req.department && req.department.toLowerCase().includes(q))
+    );
+  });
 
   const handleAction = async (profile: UserProfileRecord, status: ApprovalStatus) => {
     const actionLabel =
@@ -87,8 +144,50 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
     );
   };
 
+  const handleClassRequestAction = async (
+    req: TeacherClassAccessRequest,
+    status: ApprovalStatus
+  ) => {
+    if (!onUpdateClassRequest) return;
+    const actionLabel =
+      status === 'approved'
+        ? selectedTab === 'rejected'
+          ? 'Re-Approve Class Access'
+          : 'Approve Class Access'
+        : 'Reject Request';
+
+    Alert.alert(
+      actionLabel,
+      status === 'approved'
+        ? `Grant ${req.teacherName} permission to manage and create activities for class section "${req.section}"?`
+        : `Decline ${req.teacherName}'s request to access class section "${req.section}"?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: actionLabel,
+          style: status === 'rejected' ? 'destructive' : 'default',
+          onPress: async () => {
+            setProcessingId(req.id);
+            try {
+              await onUpdateClassRequest(req.id, status);
+            } catch (err) {
+              Alert.alert(
+                'Class Request Update Failed',
+                err instanceof Error
+                  ? err.message
+                  : 'Could not update class access request.'
+              );
+            } finally {
+              setProcessingId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const formatRegistrationDate = (isoString?: string) => {
-    if (!isoString) return 'Recently registered';
+    if (!isoString) return 'Recently submitted';
     try {
       const d = new Date(isoString);
       return d.toLocaleDateString('en-US', {
@@ -97,13 +196,13 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
         year: 'numeric',
       });
     } catch {
-      return 'Recently registered';
+      return 'Recently submitted';
     }
   };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Search Header */}
+      {/* Search & Category Switcher Header */}
       <View
         style={[
           styles.header,
@@ -113,6 +212,87 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
           },
         ]}
       >
+        {/* Two Separate Approval Lists Switcher: Account Registrations vs Teacher Class Requests */}
+        <View
+          style={[
+            styles.categorySwitchRow,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <TouchableOpacity
+            style={[
+              styles.categorySwitchBtn,
+              approvalCategory === 'accounts' && {
+                backgroundColor: colors.primary,
+              },
+            ]}
+            onPress={() => setApprovalCategory('accounts')}
+            activeOpacity={0.8}
+          >
+            <Feather
+              name="user-check"
+              size={14}
+              color={
+                approvalCategory === 'accounts'
+                  ? '#FFFFFF'
+                  : colors.textSecondary
+              }
+              style={{ marginRight: 6 }}
+            />
+            <Text
+              style={[
+                styles.categorySwitchText,
+                {
+                  color:
+                    approvalCategory === 'accounts'
+                      ? '#FFFFFF'
+                      : colors.textSecondary,
+                },
+              ]}
+            >
+              Account Registrations ({pendingAccountsCount})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.categorySwitchBtn,
+              approvalCategory === 'class_requests' && {
+                backgroundColor: colors.primary,
+              },
+            ]}
+            onPress={() => setApprovalCategory('class_requests')}
+            activeOpacity={0.8}
+          >
+            <Feather
+              name="book-open"
+              size={14}
+              color={
+                approvalCategory === 'class_requests'
+                  ? '#FFFFFF'
+                  : colors.textSecondary
+              }
+              style={{ marginRight: 6 }}
+            />
+            <Text
+              style={[
+                styles.categorySwitchText,
+                {
+                  color:
+                    approvalCategory === 'class_requests'
+                      ? '#FFFFFF'
+                      : colors.textSecondary,
+                },
+              ]}
+            >
+              Teacher Class Requests ({pendingClassReqCount})
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         <View
           style={[
             styles.searchBar,
@@ -129,7 +309,11 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
             style={{ marginRight: 8 }}
           />
           <TextInput
-            placeholder="Search by name, email, ID number, section..."
+            placeholder={
+              approvalCategory === 'accounts'
+                ? 'Search registered accounts by name, email, ID...'
+                : 'Search teacher class requests by teacher or section...'
+            }
             placeholderTextColor={colors.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -142,7 +326,7 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
           ) : null}
         </View>
 
-        {/* Tab Selector */}
+        {/* Status Tab Selector */}
         <View style={styles.tabRow}>
           <TouchableOpacity
             style={[
@@ -166,7 +350,7 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
                 selectedTab === 'pending' && styles.tabBtnTextActive,
               ]}
             >
-              Pending ({pendingCount})
+              Pending ({activePendingCount})
             </Text>
           </TouchableOpacity>
 
@@ -192,7 +376,7 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
                 selectedTab === 'approved' && styles.tabBtnTextActive,
               ]}
             >
-              Approved ({approvedCount})
+              Approved ({activeApprovedCount})
             </Text>
           </TouchableOpacity>
 
@@ -218,13 +402,13 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
                 selectedTab === 'rejected' && styles.tabBtnTextActive,
               ]}
             >
-              Rejected ({rejectedCount})
+              Rejected ({activeRejectedCount})
             </Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Profiles List */}
+      {/* Scrollable Body: List 1 (Account Registrations) OR List 2 (Teacher Class Access Requests) */}
       <ScrollView
         contentContainerStyle={styles.scrollList}
         showsVerticalScrollIndicator={false}
@@ -233,9 +417,363 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
           <View style={styles.emptyContainer}>
             <ActivityIndicator size="large" color={colors.primary} />
             <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-              Loading campus account records...
+              Loading approval records...
             </Text>
           </View>
+        ) : approvalCategory === 'class_requests' ? (
+          filteredClassRequests.length === 0 ? (
+            <View style={styles.emptyContainer}>
+              <Feather
+                name="book-open"
+                size={42}
+                color={colors.primary}
+                style={{ marginBottom: 12 }}
+              />
+              <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                No {selectedTab} teacher class requests
+              </Text>
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                {selectedTab === 'pending'
+                  ? 'No instructors are currently waiting for permission to access a class section.'
+                  : `No teacher class requests with ${selectedTab} status were found.`}
+              </Text>
+            </View>
+          ) : (
+            filteredClassRequests.map((req) => {
+              const isProcessing = processingId === req.id;
+              return (
+                <View
+                  key={req.id}
+                  style={[
+                    styles.profileCard,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.borderLight,
+                    },
+                  ]}
+                >
+                  <View style={styles.cardHeader}>
+                    <View
+                      style={[
+                        styles.avatarWrap,
+                        {
+                          backgroundColor: colors.primarySoft,
+                          borderColor: colors.primaryBorder,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.avatarText,
+                          { color: colors.primaryDark },
+                        ]}
+                      >
+                        {req.teacherInitials}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1, marginLeft: SPACING.sm }}>
+                      <Text
+                        style={[
+                          styles.profileName,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        {req.teacherName}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.profileEmail,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {req.teacherEmail}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.statusPill,
+                        req.status === 'approved'
+                          ? {
+                              backgroundColor: isDark
+                                ? 'rgba(16, 185, 129, 0.15)'
+                                : '#ECFDF5',
+                              borderColor: isDark
+                                ? 'rgba(16, 185, 129, 0.4)'
+                                : '#A7F3D0',
+                            }
+                          : req.status === 'rejected'
+                          ? {
+                              backgroundColor: isDark
+                                ? 'rgba(239, 68, 68, 0.15)'
+                                : '#FEF2F2',
+                              borderColor: isDark
+                                ? 'rgba(239, 68, 68, 0.4)'
+                                : '#FECACA',
+                            }
+                          : {
+                              backgroundColor: isDark
+                                ? 'rgba(217, 119, 6, 0.15)'
+                                : '#FFFBEB',
+                              borderColor: isDark
+                                ? 'rgba(217, 119, 6, 0.4)'
+                                : '#FCD34D',
+                            },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.statusPillText,
+                          {
+                            color:
+                              req.status === 'approved'
+                                ? isDark
+                                  ? '#34D399'
+                                  : '#065F46'
+                                : req.status === 'rejected'
+                                ? isDark
+                                  ? '#F87171'
+                                  : '#991B1B'
+                                : isDark
+                                ? '#FBBF24'
+                                : '#B45309',
+                          },
+                        ]}
+                      >
+                        {req.status}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.detailsGrid,
+                      {
+                        backgroundColor: colors.surfaceSubtle,
+                        borderColor: colors.borderLight,
+                      },
+                    ]}
+                  >
+                    <View style={styles.detailRow}>
+                      <Feather
+                        name="book"
+                        size={13}
+                        color={colors.primary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.detailLabel,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        Requested Class Section:{' '}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.detailValue,
+                          { color: colors.primary, fontWeight: '700' },
+                        ]}
+                      >
+                        {req.section}
+                      </Text>
+                    </View>
+
+                    <View style={styles.detailRow}>
+                      <Feather
+                        name="credit-card"
+                        size={13}
+                        color={colors.textSecondary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.detailLabel,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        Instructor ID:{' '}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.detailValue,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        {req.instructorId || 'FAC-2026-019'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.detailRow}>
+                      <Feather
+                        name="briefcase"
+                        size={13}
+                        color={colors.textSecondary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.detailLabel,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        Department:{' '}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.detailValue,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        {req.department || 'Physical Education Department'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.detailRow}>
+                      <Feather
+                        name="calendar"
+                        size={13}
+                        color={colors.textSecondary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.detailLabel,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        Requested On:{' '}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.detailValue,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        {formatRegistrationDate(req.requestedAt)}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {selectedTab === 'pending' ? (
+                    <View style={styles.actionButtonsRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.rejectBtn,
+                          {
+                            backgroundColor: isDark
+                              ? 'rgba(239, 68, 68, 0.15)'
+                              : '#FEF2F2',
+                            borderColor: isDark
+                              ? 'rgba(239, 68, 68, 0.4)'
+                              : '#FECACA',
+                          },
+                          isProcessing && { opacity: 0.6 },
+                        ]}
+                        onPress={() => handleClassRequestAction(req, 'rejected')}
+                        disabled={isProcessing}
+                      >
+                        <Feather
+                          name="x"
+                          size={14}
+                          color={isDark ? '#F87171' : '#DC2626'}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text
+                          style={[
+                            styles.rejectBtnText,
+                            { color: isDark ? '#F87171' : '#DC2626' },
+                          ]}
+                        >
+                          Reject
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.approveBtn,
+                          { backgroundColor: colors.primary },
+                          isProcessing && { opacity: 0.6 },
+                        ]}
+                        onPress={() => handleClassRequestAction(req, 'approved')}
+                        disabled={isProcessing}
+                      >
+                        <Feather
+                          name="check"
+                          size={14}
+                          color="#FFFFFF"
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text style={styles.approveBtnText}>
+                          Approve Class Access
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : selectedTab === 'rejected' ? (
+                    <TouchableOpacity
+                      style={[
+                        styles.reApproveBtn,
+                        {
+                          backgroundColor: colors.primarySoft,
+                          borderColor: colors.primaryBorder,
+                        },
+                        isProcessing && { opacity: 0.6 },
+                      ]}
+                      onPress={() => handleClassRequestAction(req, 'approved')}
+                      disabled={isProcessing}
+                    >
+                      <Feather
+                        name="rotate-ccw"
+                        size={14}
+                        color={colors.primary}
+                        style={{ marginRight: 4 }}
+                      />
+                      <Text
+                        style={[
+                          styles.reApproveBtnText,
+                          { color: colors.primary },
+                        ]}
+                      >
+                        Re-Approve Class Access
+                      </Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={[
+                        styles.rejectBtn,
+                        {
+                          backgroundColor: isDark
+                            ? 'rgba(239, 68, 68, 0.1)'
+                            : '#FEF2F2',
+                          borderColor: isDark
+                            ? 'rgba(239, 68, 68, 0.3)'
+                            : '#FECACA',
+                          marginTop: 4,
+                        },
+                        isProcessing && { opacity: 0.6 },
+                      ]}
+                      onPress={() => handleClassRequestAction(req, 'rejected')}
+                      disabled={isProcessing}
+                    >
+                      <Feather
+                        name="slash"
+                        size={14}
+                        color={isDark ? '#F87171' : '#DC2626'}
+                        style={{ marginRight: 4 }}
+                      />
+                      <Text
+                        style={[
+                          styles.rejectBtnText,
+                          { color: isDark ? '#F87171' : '#DC2626' },
+                        ]}
+                      >
+                        Revoke Class Access
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              );
+            })
+          )
         ) : filteredProfiles.length === 0 ? (
           <View style={styles.emptyContainer}>
             <Feather
@@ -534,6 +1072,27 @@ const styles = StyleSheet.create({
   header: {
     padding: SPACING.md,
     borderBottomWidth: 1,
+  },
+  categorySwitchRow: {
+    flexDirection: 'row',
+    borderRadius: RADIUS.md,
+    padding: 4,
+    borderWidth: 1,
+    gap: 6,
+    marginBottom: SPACING.sm,
+  },
+  categorySwitchBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: RADIUS.sm,
+  },
+  categorySwitchText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   searchBar: {
     flexDirection: 'row',

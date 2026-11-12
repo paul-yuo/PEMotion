@@ -18,6 +18,7 @@ import {
   ExerciseSessionMetrics,
   UserProfileRecord,
   ApprovalStatus,
+  TeacherClassAccessRequest,
 } from '../types';
 import { setupSupabaseAuthAppStateListener, checkSupabaseConfig } from '../services/supabaseClient';
 import {
@@ -33,6 +34,7 @@ import {
   evaluateAccountAccess,
 } from '../services/authService';
 import { CloudAssessmentRepository } from '../services/cloudAssessmentRepository';
+import { AdminClassModel } from '../services/backendMappers';
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
 import { ForgotPasswordScreen } from '../screens/auth/ForgotPasswordScreen';
@@ -90,18 +92,12 @@ export const AppNavigator: React.FC = () => {
     'dashboard' | 'approvals' | 'faculty' | 'classes' | 'profile'
   >('dashboard');
 
-  // Admin Data State
+  // Admin & Teacher Class Access Data State
   const [adminProfilesList, setAdminProfilesList] = useState<UserProfileRecord[]>([]);
   const [adminFacultyList, setAdminFacultyList] = useState<UserProfileRecord[]>([]);
-  const [adminClassesList, setAdminClassesList] = useState<
-    Array<{
-      id: string;
-      code: string;
-      name: string;
-      section: string;
-      department: string;
-      totalStudents: number;
-    }>
+  const [adminClassesList, setAdminClassesList] = useState<AdminClassModel[]>([]);
+  const [teacherClassRequests, setTeacherClassRequests] = useState<
+    TeacherClassAccessRequest[]
   >([]);
   const [availableClasses, setAvailableClasses] = useState<string[]>([]);
 
@@ -152,13 +148,29 @@ export const AppNavigator: React.FC = () => {
           .then(setAvailableClasses)
           .catch(() => {});
 
+        // Fetch class metadata & teacher class access requests for both teacher and admin roles
+        if (profile.role === 'teacher' || profile.role === 'admin') {
+          Promise.allSettled([
+            CloudAssessmentRepository.fetchAdminClasses(),
+            CloudAssessmentRepository.fetchTeacherClassRequests(),
+          ]).then(([classesRes, reqsRes]) => {
+            if (classesRes.status === 'fulfilled') {
+              setAdminClassesList(classesRes.value);
+            }
+            if (reqsRes.status === 'fulfilled') {
+              setTeacherClassRequests(reqsRes.value);
+            }
+          });
+        }
+
         // Fetch admin-exclusive datasets if authenticated as admin (isolated so one failure never blocks others)
         if (profile.role === 'admin') {
-          const [profilesResult, facultyResult, classesResult] =
+          const [profilesResult, facultyResult, classesResult, classReqsResult] =
             await Promise.allSettled([
               AuthService.fetchProfilesForApproval(),
               CloudAssessmentRepository.fetchFaculty(),
               CloudAssessmentRepository.fetchAdminClasses(),
+              CloudAssessmentRepository.fetchTeacherClassRequests(),
             ]);
 
           const fetchedProfiles =
@@ -173,6 +185,9 @@ export const AppNavigator: React.FC = () => {
           }
           if (classesResult.status === 'fulfilled') {
             setAdminClassesList(fetchedClasses);
+          }
+          if (classReqsResult.status === 'fulfilled') {
+            setTeacherClassRequests(classReqsResult.value);
           }
 
           const teacherProfilesFallback = fetchedProfiles.filter(
@@ -498,6 +513,65 @@ export const AppNavigator: React.FC = () => {
       'Approval Status Updated',
       `"${updated.fullName}" account status is now marked as "${status}".`
     );
+  };
+
+  const handleUpdateClassRequest = async (
+    requestId: string,
+    status: ApprovalStatus
+  ) => {
+    const updatedReq =
+      await CloudAssessmentRepository.updateTeacherClassRequestStatus(
+        requestId,
+        status,
+        authenticatedProfile
+      );
+    setTeacherClassRequests((prev) => {
+      const filtered = prev.filter(
+        (r) =>
+          r.id !== requestId &&
+          !(
+            r.teacherId === updatedReq.teacherId &&
+            r.section.toLowerCase() === updatedReq.section.toLowerCase()
+          )
+      );
+      return [updatedReq, ...filtered];
+    });
+    CloudAssessmentRepository.fetchAdminClasses()
+      .then(setAdminClassesList)
+      .catch(() => {});
+    Alert.alert(
+      status === 'approved'
+        ? 'Class Access Approved'
+        : 'Class Access Updated',
+      status === 'approved'
+        ? `${updatedReq.teacherName} now has access to assign PE activities to "${updatedReq.section}".`
+        : `${updatedReq.teacherName}'s class request for "${updatedReq.section}" is now marked as "${status}".`
+    );
+  };
+
+  const handleRequestClassAccess = async (
+    section: string
+  ): Promise<TeacherClassAccessRequest> => {
+    if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
+      throw new Error('Only authenticated instructors can request class access.');
+    }
+    const createdReq =
+      await CloudAssessmentRepository.requestTeacherClassAccess(
+        authenticatedProfile,
+        section
+      );
+    setTeacherClassRequests((prev) => {
+      const filtered = prev.filter(
+        (r) =>
+          r.id !== createdReq.id &&
+          !(
+            r.teacherId === createdReq.teacherId &&
+            r.section.toLowerCase() === createdReq.section.toLowerCase()
+          )
+      );
+      return [createdReq, ...filtered];
+    });
+    return createdReq;
   };
 
   const handleAuthorizeFaculty = async (
@@ -1026,7 +1100,20 @@ export const AppNavigator: React.FC = () => {
     (s) => s.status === 'Pending Review'
   );
 
-  const teacherNotificationCount = teacherPendingReviews.length;
+  const myTeacherClassRequests = teacherClassRequests.filter(
+    (req) =>
+      req.teacherId === authenticatedProfile.id ||
+      (authenticatedProfile.email &&
+        req.teacherEmail.trim().toLowerCase() ===
+          authenticatedProfile.email.trim().toLowerCase())
+  );
+
+  const teacherNotificationCount =
+    teacherPendingReviews.length + myTeacherClassRequests.length;
+
+  const pendingAdminClassRequestsCount = teacherClassRequests.filter(
+    (req) => req.status === 'pending'
+  ).length;
 
   // Render Authenticated Student Screens
   const renderStudentScreen = () => {
@@ -1132,9 +1219,9 @@ export const AppNavigator: React.FC = () => {
   // Render Authenticated Administrator Screens
   const renderAdminScreen = () => {
     const adminProfileView = toAdminProfileView(authenticatedProfile);
-    const pendingCount = adminProfilesList.filter(
-      (p) => p.approvalStatus === 'pending'
-    ).length;
+    const pendingCount =
+      adminProfilesList.filter((p) => p.approvalStatus === 'pending').length +
+      pendingAdminClassRequestsCount;
     const studentProfiles = adminProfilesList.filter(
       (p) => p.role === 'student'
     );
@@ -1166,7 +1253,9 @@ export const AppNavigator: React.FC = () => {
         return (
           <AdminApprovalsScreen
             profiles={adminProfilesList}
+            classRequests={teacherClassRequests}
             onUpdateApproval={handleUpdateApproval}
+            onUpdateClassRequest={handleUpdateClassRequest}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
           />
         );
@@ -1249,7 +1338,8 @@ export const AppNavigator: React.FC = () => {
         }
         badgeCount={
           activeRole === 'admin'
-            ? adminProfilesList.filter((p) => p.approvalStatus === 'pending').length
+            ? adminProfilesList.filter((p) => p.approvalStatus === 'pending').length +
+              pendingAdminClassRequestsCount
             : 0
         }
         onSelectTab={(tabKey: string) => {
@@ -1280,6 +1370,10 @@ export const AppNavigator: React.FC = () => {
       <CreateActivityModal
         visible={isCreateActivityOpen}
         availableClasses={availableClasses}
+        teacherProfile={authenticatedProfile}
+        adminClasses={adminClassesList}
+        teacherClassRequests={myTeacherClassRequests}
+        onRequestClassAccess={handleRequestClassAccess}
         onClose={() => setIsCreateActivityOpen(false)}
         onCreateActivity={handleCreateActivity}
       />
@@ -1315,6 +1409,7 @@ export const AppNavigator: React.FC = () => {
         deadlineReminders={studentDeadlineReminders}
         gradedSubmissions={studentGradedSubmissions}
         pendingReviews={teacherPendingReviews}
+        teacherClassRequests={myTeacherClassRequests}
         onClose={() => setIsNotificationsOpen(false)}
         onSelectActivity={(act) => {
           setIsNotificationsOpen(false);
@@ -1325,6 +1420,10 @@ export const AppNavigator: React.FC = () => {
           if (activeRole === 'student') setStudentTab(tab);
           else if (activeRole === 'teacher') setTeacherTab(tab);
           else if (activeRole === 'admin') setAdminTab(tab as any);
+        }}
+        onOpenCreateActivity={() => {
+          setIsNotificationsOpen(false);
+          setIsCreateActivityOpen(true);
         }}
       />
     </SafeAreaView>

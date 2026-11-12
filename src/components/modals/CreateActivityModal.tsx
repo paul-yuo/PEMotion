@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -19,7 +19,13 @@ import {
   ActivityRubric,
   ExerciseType,
   RubricCriterion,
+  TeacherClassAccessRequest,
+  UserProfileRecord,
 } from '../../types';
+import {
+  AdminClassModel,
+  resolveTeacherSectionAccess,
+} from '../../services/backendMappers';
 import { parseRubricText } from '../../utils/poseAssessmentEngine';
 import { validateAndFormatDeadline } from '../../utils/deadlineReminder';
 import { Button } from '../common/Button';
@@ -28,6 +34,10 @@ import { Input } from '../common/Input';
 interface CreateActivityModalProps {
   visible: boolean;
   availableClasses?: string[];
+  teacherProfile?: UserProfileRecord | null;
+  adminClasses?: AdminClassModel[];
+  teacherClassRequests?: TeacherClassAccessRequest[];
+  onRequestClassAccess?: (section: string) => Promise<unknown> | void;
   onClose: () => void;
   onCreateActivity: (newActivity: Activity) => void;
 }
@@ -124,6 +134,10 @@ const RUBRIC_PRESETS: Array<{
 export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   visible,
   availableClasses,
+  teacherProfile,
+  adminClasses = [],
+  teacherClassRequests = [],
+  onRequestClassAccess,
   onClose,
   onCreateActivity,
 }) => {
@@ -134,9 +148,54 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       ? availableClasses
       : DEFAULT_SECTIONS;
 
+  const approvedSections = useMemo(
+    () =>
+      sectionsList.filter(
+        (sec) =>
+          resolveTeacherSectionAccess(
+            sec,
+            teacherProfile,
+            adminClasses,
+            teacherClassRequests
+          ).canSelect
+      ),
+    [sectionsList, teacherProfile, adminClasses, teacherClassRequests]
+  );
+
   const [selectedExercise, setSelectedExercise] = useState<ExerciseType>('Squat');
-  const [selectedSection, setSelectedSection] = useState(sectionsList[0]);
+  const [selectedSection, setSelectedSection] = useState(
+    () => approvedSections[0] || ''
+  );
   const [isSectionPickerOpen, setIsSectionPickerOpen] = useState(false);
+  const [requestingSection, setRequestingSection] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (selectedSection && approvedSections.includes(selectedSection)) {
+      return;
+    }
+    setSelectedSection(approvedSections[0] || '');
+  }, [approvedSections, selectedSection]);
+
+  const handleRequestClassSection = async (section: string) => {
+    if (!onRequestClassAccess) return;
+    setRequestingSection(section);
+    try {
+      await onRequestClassAccess(section);
+      Alert.alert(
+        'Class Application Sent',
+        `Your request to apply for "${section}" has been submitted to the Administrator. You will receive a notification once it is approved.`
+      );
+    } catch (err) {
+      Alert.alert(
+        'Request Failed',
+        err instanceof Error
+          ? err.message
+          : 'Could not submit class access request.'
+      );
+    } finally {
+      setRequestingSection(null);
+    }
+  };
 
   // Strict numeric reps / duration
   const [targetNumber, setTargetNumber] = useState('20');
@@ -313,6 +372,20 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   };
 
   const handleSubmit = () => {
+    const sectionAccess = resolveTeacherSectionAccess(
+      selectedSection,
+      teacherProfile,
+      adminClasses,
+      teacherClassRequests
+    );
+    if (!selectedSection || !sectionAccess.canSelect) {
+      Alert.alert(
+        'Class Section Approval Required',
+        'You are not yet assigned to this class section. Please tap "Assigned Section" and press "Request to Apply" so the Administrator can approve your access first.'
+      );
+      return;
+    }
+
     const numericTarget = parseInt(targetNumber, 10);
     if (!numericTarget || numericTarget <= 0) {
       Alert.alert(
@@ -484,18 +557,29 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
             {/* Admin-Managed Section Dropdown */}
             <Text style={styles.label}>Assigned Section</Text>
             <TouchableOpacity
-              style={styles.dropdownTrigger}
+              style={[
+                styles.dropdownTrigger,
+                !selectedSection && { borderColor: colors.warning },
+              ]}
               onPress={() => setIsSectionPickerOpen(true)}
               activeOpacity={0.7}
             >
-              <View style={styles.dropdownValueRow}>
+              <View style={[styles.dropdownValueRow, { flex: 1 }]}>
                 <Feather
-                  name="users"
+                  name={selectedSection ? 'users' : 'lock'}
                   size={16}
-                  color={colors.primary}
+                  color={selectedSection ? colors.primary : colors.warning}
                   style={{ marginRight: 8 }}
                 />
-                <Text style={styles.dropdownValueText}>{selectedSection}</Text>
+                <Text
+                  style={[
+                    styles.dropdownValueText,
+                    !selectedSection && { color: colors.warning },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {selectedSection || 'No Approved Class — Tap to Request Access'}
+                </Text>
               </View>
               <Feather
                 name="chevron-down"
@@ -1049,48 +1133,218 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 { borderBottomColor: colors.borderLight },
               ]}
             >
-              <Text
-                style={[styles.pickerModalTitle, { color: colors.textPrimary }]}
-              >
-                Select Class Section
-              </Text>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text
+                  style={[styles.pickerModalTitle, { color: colors.textPrimary }]}
+                >
+                  Select Class Section
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: colors.textSecondary,
+                    marginTop: 2,
+                  }}
+                >
+                  Unassigned classes are disabled until approved by the Admin.
+                </Text>
+              </View>
               <TouchableOpacity onPress={() => setIsSectionPickerOpen(false)}>
                 <Feather name="x" size={18} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
-            <ScrollView style={{ maxHeight: 240 }}>
-              {sectionsList.map((sec) => (
-                <TouchableOpacity
-                  key={sec}
-                  style={[
-                    styles.pickerOption,
-                    { borderBottomColor: colors.borderLight },
-                    selectedSection === sec && {
-                      backgroundColor: colors.primarySoft,
-                    },
-                  ]}
-                  onPress={() => {
-                    setSelectedSection(sec);
-                    setIsSectionPickerOpen(false);
-                  }}
-                >
-                  <Text
+            <ScrollView style={{ maxHeight: 300 }}>
+              {sectionsList.map((sec) => {
+                const access = resolveTeacherSectionAccess(
+                  sec,
+                  teacherProfile,
+                  adminClasses,
+                  teacherClassRequests
+                );
+                const isSelected = selectedSection === sec && access.canSelect;
+                const isRequesting = requestingSection === sec;
+
+                return (
+                  <View
+                    key={sec}
                     style={[
-                      styles.pickerOptionText,
-                      { color: colors.textPrimary },
-                      selectedSection === sec && {
-                        color: colors.primary,
-                        fontWeight: '700',
+                      styles.pickerOption,
+                      { borderBottomColor: colors.borderLight },
+                      isSelected && {
+                        backgroundColor: colors.primarySoft,
+                      },
+                      !access.canSelect && {
+                        backgroundColor: colors.surfaceSubtle,
                       },
                     ]}
                   >
-                    {sec}
-                  </Text>
-                  {selectedSection === sec ? (
-                    <Feather name="check" size={16} color={colors.primary} />
-                  ) : null}
-                </TouchableOpacity>
-              ))}
+                    <TouchableOpacity
+                      disabled={!access.canSelect}
+                      style={{ flex: 1, paddingRight: 8 }}
+                      onPress={() => {
+                        if (access.canSelect) {
+                          setSelectedSection(sec);
+                          setIsSectionPickerOpen(false);
+                        }
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <View
+                        style={{ flexDirection: 'row', alignItems: 'center' }}
+                      >
+                        <Feather
+                          name={access.canSelect ? 'unlock' : 'lock'}
+                          size={13}
+                          color={
+                            access.canSelect
+                              ? colors.primary
+                              : access.status === 'pending'
+                              ? colors.warning
+                              : colors.textMuted
+                          }
+                          style={{ marginRight: 6 }}
+                        />
+                        <Text
+                          style={[
+                            styles.pickerOptionText,
+                            {
+                              color: access.canSelect
+                                ? colors.textPrimary
+                                : colors.textSecondary,
+                            },
+                            isSelected && {
+                              color: colors.primary,
+                              fontWeight: '700',
+                            },
+                          ]}
+                        >
+                          {sec}
+                        </Text>
+                      </View>
+                      <Text
+                        style={{
+                          fontSize: 10,
+                          marginTop: 2,
+                          marginLeft: 19,
+                          fontWeight: '600',
+                          color: access.canSelect
+                            ? colors.primary
+                            : access.status === 'pending'
+                            ? colors.warning
+                            : access.status === 'rejected'
+                            ? colors.error
+                            : colors.textMuted,
+                        }}
+                      >
+                        {access.canSelect
+                          ? 'Approved • Assigned to you'
+                          : access.status === 'pending'
+                          ? 'Pending Admin Approval'
+                          : access.status === 'rejected'
+                          ? 'Request declined — Tap Re-Apply to request again'
+                          : 'Disabled — Request Admin approval to apply'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {access.canSelect ? (
+                      <TouchableOpacity
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: colors.primarySoft,
+                          borderWidth: 1,
+                          borderColor: colors.primaryBorder,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: RADIUS.sm,
+                        }}
+                        onPress={() => {
+                          setSelectedSection(sec);
+                          setIsSectionPickerOpen(false);
+                        }}
+                      >
+                        <Feather
+                          name={isSelected ? 'check-circle' : 'circle'}
+                          size={13}
+                          color={colors.primary}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: colors.primary,
+                          }}
+                        >
+                          {isSelected ? 'Selected' : 'Select'}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : access.status === 'pending' ? (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: colors.warningLight,
+                          paddingHorizontal: 8,
+                          paddingVertical: 5,
+                          borderRadius: RADIUS.sm,
+                        }}
+                      >
+                        <Feather
+                          name="clock"
+                          size={12}
+                          color={colors.warning}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: colors.warning,
+                          }}
+                        >
+                          Pending
+                        </Text>
+                      </View>
+                    ) : (
+                      <TouchableOpacity
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: colors.primary,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: RADIUS.sm,
+                          opacity: isRequesting ? 0.6 : 1,
+                        }}
+                        disabled={isRequesting}
+                        onPress={() => handleRequestClassSection(sec)}
+                        activeOpacity={0.8}
+                      >
+                        <Feather
+                          name="send"
+                          size={11}
+                          color={colors.textInverse}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: colors.textInverse,
+                          }}
+                        >
+                          {isRequesting
+                            ? 'Sending...'
+                            : access.status === 'rejected'
+                            ? 'Re-Apply'
+                            : 'Request to Apply'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })}
             </ScrollView>
           </View>
         </TouchableOpacity>

@@ -12,21 +12,26 @@ import {
   mapActivityRowToModel,
   mapClassRowToAdminClassModel,
   mapRowToProfileRecord,
+  mapRowToTeacherClassRequest,
   mapSubmissionRowToModel,
   mergeServerAndLocalAdminClasses,
   mergeServerAndQueuedSubmissions,
+  mergeTeacherClassRequests,
   normalizeStudentNumber,
   parseTargetValue,
+  resolveTeacherSectionAccess,
   unifyFacultyRoster,
   validateAndBuildAdminClassPayload,
 } from './backendMappers';
 import {
   Activity,
   ActivityRubric,
+  ApprovalStatus,
   ExerciseSessionMetrics,
   QueuedOfflineSubmission,
   Submission,
   SyncStatus,
+  TeacherClassAccessRequest,
   UserProfileRecord,
 } from '../types';
 
@@ -39,10 +44,13 @@ export {
   isRlsPolicyViolationError,
   mapActivityRowToModel,
   mapClassRowToAdminClassModel,
+  mapRowToTeacherClassRequest,
   mapSubmissionRowToModel,
   mergeServerAndLocalAdminClasses,
   mergeServerAndQueuedSubmissions,
+  mergeTeacherClassRequests,
   normalizeStudentNumber,
+  resolveTeacherSectionAccess,
   unifyFacultyRoster,
   validateAndBuildAdminClassPayload,
 };
@@ -50,6 +58,7 @@ export {
 const OUTBOX_STORAGE_KEY = '@pemotion/phase3/outbox_submissions_v1';
 const CACHE_PREFIX = '@pemotion/phase3/user_cache_v1:';
 export const ADMIN_CUSTOM_CLASSES_KEY = '@pemotion/admin_custom_classes_v1';
+export const TEACHER_CLASS_REQUESTS_KEY = '@pemotion/teacher_class_requests_v1';
 
 export interface CloudWorkspaceSnapshot {
   studentActivities: Activity[];
@@ -1273,5 +1282,285 @@ export const CloudAssessmentRepository = {
     }
 
     return mapRowToProfileRecord(data as Record<string, unknown>);
+  },
+
+  async getLocalTeacherClassRequests(): Promise<TeacherClassAccessRequest[]> {
+    try {
+      const raw = await AsyncStorage.getItem(TEACHER_CLASS_REQUESTS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? (parsed as TeacherClassAccessRequest[])
+        : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveLocalTeacherClassRequests(
+    requests: TeacherClassAccessRequest[]
+  ): Promise<void> {
+    try {
+      await AsyncStorage.setItem(
+        TEACHER_CLASS_REQUESTS_KEY,
+        JSON.stringify(requests)
+      );
+    } catch {
+      // Ignore storage write error
+    }
+  },
+
+  async upsertLocalTeacherClassRequest(
+    req: TeacherClassAccessRequest
+  ): Promise<TeacherClassAccessRequest[]> {
+    const existing = await this.getLocalTeacherClassRequests();
+    const merged = mergeTeacherClassRequests(existing, [req]);
+    await this.saveLocalTeacherClassRequests(merged);
+    return merged;
+  },
+
+  /**
+   * Fetches all teacher class access requests across `public.teacher_class_requests`,
+   * embedded `public.classes.description` metadata, and local AsyncStorage.
+   */
+  async fetchTeacherClassRequests(): Promise<TeacherClassAccessRequest[]> {
+    const localRequests = await this.getLocalTeacherClassRequests();
+    const serverRequests: TeacherClassAccessRequest[] = [];
+
+    try {
+      assertSupabaseConfigured();
+      // 1. Query dedicated public.teacher_class_requests table if migrated
+      const { data: tableRows, error: tableErr } = await supabase
+        .from('teacher_class_requests')
+        .select('*')
+        .order('requested_at', { ascending: false });
+
+      if (!tableErr && Array.isArray(tableRows)) {
+        for (const row of tableRows) {
+          serverRequests.push(
+            mapRowToTeacherClassRequest(row as Record<string, unknown>)
+          );
+        }
+      }
+
+      // 2. Also read any embedded classRequests inside public.classes.description JSON
+      const { data: classRows } = await supabase.from('classes').select('*');
+      if (Array.isArray(classRows)) {
+        for (const cRow of classRows) {
+          const mappedClass = mapClassRowToAdminClassModel(
+            cRow as Record<string, unknown>
+          );
+          if (
+            Array.isArray(mappedClass.embeddedClassRequests) &&
+            mappedClass.embeddedClassRequests.length > 0
+          ) {
+            for (const emb of mappedClass.embeddedClassRequests) {
+              serverRequests.push(
+                mapRowToTeacherClassRequest(
+                  emb as unknown as Record<string, unknown>
+                )
+              );
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall back to local requests if offline
+    }
+
+    const merged = mergeTeacherClassRequests(serverRequests, localRequests);
+    await this.saveLocalTeacherClassRequests(merged);
+    return merged;
+  },
+
+  /**
+   * Teacher action: Submits a request to the Administrator to apply for access to a class section.
+   */
+  async requestTeacherClassAccess(
+    teacherProfile: UserProfileRecord,
+    section: string,
+    classId?: string | null
+  ): Promise<TeacherClassAccessRequest> {
+    const trimmedSection = (section || '').trim();
+    if (!trimmedSection) {
+      throw new Error('Please specify a valid class section to request.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const newReq: TeacherClassAccessRequest = {
+      id: generateClientUuid(),
+      teacherId: teacherProfile.id,
+      teacherName: teacherProfile.fullName,
+      teacherEmail: teacherProfile.email.trim().toLowerCase(),
+      teacherInitials:
+        teacherProfile.initials || computeInitials(teacherProfile.fullName),
+      instructorId: teacherProfile.instructorId || 'FAC-2026-019',
+      department:
+        teacherProfile.department || 'Physical Education Department',
+      section: trimmedSection,
+      classId: classId || null,
+      status: 'pending',
+      requestedAt: nowIso,
+      reviewedAt: null,
+      reviewedBy: null,
+    };
+
+    try {
+      assertSupabaseConfigured();
+      // 1. Upsert into public.teacher_class_requests if table exists
+      const { data: insertedRow, error: insertErr } = await supabase
+        .from('teacher_class_requests')
+        .upsert(
+          {
+            teacher_id: newReq.teacherId,
+            teacher_name: newReq.teacherName,
+            teacher_email: newReq.teacherEmail,
+            teacher_initials: newReq.teacherInitials,
+            instructor_id: newReq.instructorId,
+            department: newReq.department,
+            section: newReq.section,
+            class_id: newReq.classId,
+            status: 'pending',
+            requested_at: nowIso,
+            reviewed_at: null,
+          },
+          { onConflict: 'teacher_email,section' }
+        )
+        .select('*')
+        .maybeSingle();
+
+      if (!insertErr && insertedRow) {
+        const mapped = mapRowToTeacherClassRequest(
+          insertedRow as Record<string, unknown>
+        );
+        await this.upsertLocalTeacherClassRequest(mapped);
+        return mapped;
+      }
+
+      // 2. Fallback: Also embed the request into the matching public.classes row description JSON
+      const { data: classRows } = await supabase.from('classes').select('*');
+      if (Array.isArray(classRows)) {
+        const targetRow = classRows.find((r: Record<string, unknown>) => {
+          const m = mapClassRowToAdminClassModel(r);
+          return m.section.trim().toLowerCase() === trimmedSection.toLowerCase();
+        });
+        if (targetRow) {
+          const mappedClass = mapClassRowToAdminClassModel(
+            targetRow as Record<string, unknown>
+          );
+          const mergedEmbedded = mergeTeacherClassRequests(
+            mappedClass.embeddedClassRequests || [],
+            [newReq]
+          );
+          const updatedDesc = JSON.stringify({
+            code: mappedClass.code,
+            subjectName: mappedClass.name,
+            section: mappedClass.section,
+            department: mappedClass.department,
+            totalStudents: mappedClass.totalStudents,
+            teacherId: mappedClass.teacherId,
+            classRequests: mergedEmbedded,
+          });
+          await supabase
+            .from('classes')
+            .update({ description: updatedDesc })
+            .eq('id', mappedClass.id);
+        }
+      }
+    } catch {
+      // Persist locally if offline or RLS restricted
+    }
+
+    await this.upsertLocalTeacherClassRequest(newReq);
+    return newReq;
+  },
+
+  /**
+   * Admin action: Approves or rejects a teacher's class section access request.
+   * When approved, also assigns `teacher_id` on the matching class section.
+   */
+  async updateTeacherClassRequestStatus(
+    requestId: string,
+    status: ApprovalStatus,
+    adminProfile?: UserProfileRecord | null
+  ): Promise<TeacherClassAccessRequest> {
+    const allRequests = await this.fetchTeacherClassRequests();
+    const target = allRequests.find((r) => r.id === requestId);
+    if (!target) {
+      throw new Error('Class access request not found.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedReq: TeacherClassAccessRequest = {
+      ...target,
+      status,
+      reviewedAt: nowIso,
+      reviewedBy: adminProfile?.id || null,
+    };
+
+    try {
+      assertSupabaseConfigured();
+      // 1. Update public.teacher_class_requests if table exists
+      await supabase
+        .from('teacher_class_requests')
+        .update({
+          status,
+          reviewed_at: nowIso,
+          reviewed_by: adminProfile?.id || null,
+        })
+        .eq('id', requestId);
+
+      // 2. Also update the matching public.classes row (teacher_id + embedded classRequests)
+      const { data: classRows } = await supabase.from('classes').select('*');
+      if (Array.isArray(classRows)) {
+        const targetRow = classRows.find((r: Record<string, unknown>) => {
+          const m = mapClassRowToAdminClassModel(r);
+          return (
+            m.section.trim().toLowerCase() ===
+            updatedReq.section.trim().toLowerCase()
+          );
+        });
+        if (targetRow) {
+          const mappedClass = mapClassRowToAdminClassModel(
+            targetRow as Record<string, unknown>
+          );
+          const mergedEmbedded = mergeTeacherClassRequests(
+            mappedClass.embeddedClassRequests || [],
+            [updatedReq]
+          );
+          const nextTeacherId =
+            status === 'approved'
+              ? updatedReq.teacherId
+              : mappedClass.teacherId === updatedReq.teacherId
+              ? undefined
+              : mappedClass.teacherId;
+
+          const updatedDesc = JSON.stringify({
+            code: mappedClass.code,
+            subjectName: mappedClass.name,
+            section: mappedClass.section,
+            department: mappedClass.department,
+            totalStudents: mappedClass.totalStudents,
+            teacherId: nextTeacherId,
+            classRequests: mergedEmbedded,
+          });
+
+          await supabase
+            .from('classes')
+            .update({
+              description: updatedDesc,
+              ...(status === 'approved' && updatedReq.teacherId
+                ? { teacher_id: updatedReq.teacherId }
+                : {}),
+            })
+            .eq('id', mappedClass.id);
+        }
+      }
+    } catch {
+      // Local storage fallback below guarantees state persistence
+    }
+
+    await this.upsertLocalTeacherClassRequest(updatedReq);
+    return updatedReq;
   },
 };
