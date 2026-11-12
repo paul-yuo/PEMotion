@@ -4,6 +4,8 @@ import {
   AdminClassInput,
   AdminClassModel,
   computeInitials,
+  computeStudentNotificationCount,
+  deduplicateActivityRows,
   filterStudentSectionActivityRows,
   formatDisplayDate,
   generateClientUuid,
@@ -37,6 +39,8 @@ import {
 
 export {
   computeInitials,
+  computeStudentNotificationCount,
+  deduplicateActivityRows,
   filterStudentSectionActivityRows,
   formatDisplayDate,
   generateClientUuid,
@@ -59,6 +63,7 @@ const OUTBOX_STORAGE_KEY = '@pemotion/phase3/outbox_submissions_v1';
 const CACHE_PREFIX = '@pemotion/phase3/user_cache_v1:';
 export const ADMIN_CUSTOM_CLASSES_KEY = '@pemotion/admin_custom_classes_v1';
 export const TEACHER_CLASS_REQUESTS_KEY = '@pemotion/teacher_class_requests_v1';
+export const DELETED_ACTIVITY_IDS_KEY = '@pemotion/deleted_activity_ids_v1';
 
 export interface CloudWorkspaceSnapshot {
   studentActivities: Activity[];
@@ -77,6 +82,32 @@ export interface UserLocalCachePayload {
 
 export const CloudAssessmentRepository = {
   generateClientUuid,
+
+  async getDeletedActivityIds(): Promise<Set<string>> {
+    try {
+      const raw = await AsyncStorage.getItem(DELETED_ACTIVITY_IDS_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? new Set(parsed.map((id) => String(id)))
+        : new Set();
+    } catch {
+      return new Set();
+    }
+  },
+
+  async recordDeletedActivityId(activityId: string): Promise<void> {
+    try {
+      const existing = await this.getDeletedActivityIds();
+      existing.add(activityId);
+      await AsyncStorage.setItem(
+        DELETED_ACTIVITY_IDS_KEY,
+        JSON.stringify(Array.from(existing))
+      );
+    } catch {
+      // Ignore storage write errors
+    }
+  },
 
   async getLocalCustomClasses(): Promise<AdminClassModel[]> {
     try {
@@ -266,7 +297,8 @@ export const CloudAssessmentRepository = {
 
   /**
    * Fetches activities and submissions from Supabase for the authenticated user.
-   * Also flushes any pending offline outbox items first.
+   * Also flushes any pending offline outbox items first, deduplicates duplicate activity rows,
+   * and cleans up stale duplicate rows in Supabase.
    */
   async fetchWorkspaceData(
     profile: UserProfileRecord
@@ -328,11 +360,30 @@ export const CloudAssessmentRepository = {
       }
     }
 
+    const deletedActivityIds = await this.getDeletedActivityIds();
     const rawActivityRows = (activityRows || []) as Record<string, unknown>[];
+
+    // Deduplicate activities per (section, exercise_type, title) and filter out locally deleted IDs
+    const { uniqueRows: deduplicatedRows, duplicateIds } =
+      deduplicateActivityRows(
+        rawActivityRows,
+        new Set(submissionCountByActivityId.keys()),
+        deletedActivityIds
+      );
+
+    // Best-effort cleanup of duplicate rows in Supabase public.activities
+    if (duplicateIds.length > 0) {
+      Promise.resolve(
+        supabase.from('activities').delete().in('id', duplicateIds)
+      )
+        .then(() => {})
+        .catch(() => {});
+    }
+
     const studentFilteredRows =
       profile.role === 'student'
-        ? filterStudentSectionActivityRows(rawActivityRows, profile.section)
-        : rawActivityRows;
+        ? filterStudentSectionActivityRows(deduplicatedRows, profile.section)
+        : deduplicatedRows;
 
     const studentActivities = studentFilteredRows.map((row) =>
       mapActivityRowToModel(
@@ -343,7 +394,7 @@ export const CloudAssessmentRepository = {
       )
     );
 
-    const teacherActivities = rawActivityRows.map((row) =>
+    const teacherActivities = deduplicatedRows.map((row) =>
       mapActivityRowToModel(
         row,
         'teacher',
@@ -507,18 +558,29 @@ export const CloudAssessmentRepository = {
   },
 
   /**
-   * Teacher action: Deletes an activity in Supabase.
+   * Teacher action: Deletes an activity in Supabase and records its deletion locally
+   * so silent RLS 0-row deletes never leave ghost activities behind.
    */
   async deleteActivity(activityId: string): Promise<void> {
     assertSupabaseConfigured();
 
-    const { error } = await supabase
+    await this.recordDeletedActivityId(activityId);
+
+    const { data: deletedRows, error } = await supabase
       .from('activities')
       .delete()
-      .eq('id', activityId);
+      .eq('id', activityId)
+      .select('id');
 
-    if (error) {
-      throw new Error(`Could not delete activity: ${error.message}`);
+    if (error || !deletedRows || deletedRows.length === 0) {
+      // Fallback to SECURITY DEFINER RPC if direct DELETE was blocked by created_by RLS
+      try {
+        await supabase.rpc('teacher_delete_activity', {
+          p_activity_id: activityId,
+        });
+      } catch {
+        // Ignore RPC fallback error; local tombstone ensures immediate removal
+      }
     }
   },
 

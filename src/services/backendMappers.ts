@@ -1404,3 +1404,88 @@ export function getUserCacheKey(userId: string): string {
   return `@pemotion/phase3/user_cache_v1:${userId}`;
 }
 
+export interface DeduplicatedActivityRowsResult<
+  T extends Record<string, unknown>
+> {
+  uniqueRows: T[];
+  duplicateIds: string[];
+}
+
+/**
+ * Deduplicates raw `public.activities` rows (assumed ordered by `created_at` descending)
+ * by `(lower(trim(section)), lower(trim(exercise_type)), lower(trim(title)))` and filters
+ * out any locally deleted activity IDs.
+ * Keeps the row that has student submissions (if any) or the newest row, and returns
+ * `duplicateIds` so duplicate rows can also be removed from Supabase `public.activities`.
+ */
+export function deduplicateActivityRows<T extends Record<string, unknown>>(
+  rows: T[],
+  activityIdsWithSubmissions: Set<string> = new Set(),
+  deletedActivityIds: Set<string> = new Set()
+): DeduplicatedActivityRowsResult<T> {
+  const seenByKey = new Map<string, { index: number; row: T }>();
+  const uniqueRows: T[] = [];
+  const duplicateIds: string[] = [];
+
+  for (const row of rows) {
+    const rowId = String(row.id || '').trim();
+    if (rowId && deletedActivityIds.has(rowId)) {
+      continue;
+    }
+
+    const sectionKey = String(row.section || 'BSIT 1A - PE 1')
+      .trim()
+      .toLowerCase();
+    const exerciseKey = String(row.exercise_type || row.title || '')
+      .trim()
+      .toLowerCase();
+    const titleKey = String(row.title || exerciseKey)
+      .trim()
+      .toLowerCase();
+    const compositeKey = `${sectionKey}::${exerciseKey}::${titleKey}`;
+
+    const existing = seenByKey.get(compositeKey);
+    if (!existing) {
+      seenByKey.set(compositeKey, { index: uniqueRows.length, row });
+      uniqueRows.push(row);
+    } else {
+      const existingId = String(existing.row.id || '').trim();
+      const existingHasSubs = Boolean(
+        existingId && activityIdsWithSubmissions.has(existingId)
+      );
+      const currentHasSubs = Boolean(
+        rowId && activityIdsWithSubmissions.has(rowId)
+      );
+
+      if (currentHasSubs && !existingHasSubs) {
+        // Prefer the row that has student submissions and mark the unsubmitted duplicate for cleanup
+        if (existingId) {
+          duplicateIds.push(existingId);
+        }
+        uniqueRows[existing.index] = row;
+        seenByKey.set(compositeKey, { index: existing.index, row });
+      } else {
+        if (rowId) {
+          duplicateIds.push(rowId);
+        }
+      }
+    }
+  }
+
+  return { uniqueRows, duplicateIds };
+}
+
+/**
+ * Computes the accurate student notification count without double-counting
+ * pending activities that also fall within the 2–3 day deadline reminder window.
+ */
+export function computeStudentNotificationCount(
+  pendingActivities: Pick<Activity, 'id'>[],
+  gradedSubmissions: Pick<Submission, 'id'>[] = []
+): number {
+  const uniquePendingIds = new Set(pendingActivities.map((a) => a.id));
+  const uniqueGradedIds = new Set(gradedSubmissions.map((s) => s.id));
+  return uniquePendingIds.size + uniqueGradedIds.size;
+}
+
+

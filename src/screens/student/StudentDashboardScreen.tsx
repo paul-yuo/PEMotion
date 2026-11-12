@@ -65,9 +65,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
         subtitle={`Student • ${profile.section.split(' - ')[0]}`}
         title={`Hi, ${profile.name.split(' ')[0]}!`}
         notificationCount={
-          notificationCount !== undefined
-            ? notificationCount
-            : pendingCount + deadlineReminders.length
+          notificationCount !== undefined ? notificationCount : pendingCount
         }
         onPressNotification={onOpenNotifications}
         onPressAvatar={() => onNavigateTab('profile')}
@@ -264,7 +262,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
             </Text>
           </Card>
         ) : (
-          activities.slice(0, 3).map((activity) => {
+          activities.map((activity) => {
             const rem = evaluateDeadlineReminder(activity);
             return (
               <Card key={activity.id} style={styles.activityCard}>

@@ -57,9 +57,16 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   const activeDeadlineReminders =
     deadlineReminders ?? getStudentDeadlineReminders(pendingActivities);
 
+  const reminderActivityIds = new Set(
+    activeDeadlineReminders.map((rem) => rem.activity.id)
+  );
+  const regularPendingActivities = pendingActivities.filter(
+    (act) => !reminderActivityIds.has(act.id)
+  );
+
   const totalStudentNotifications =
     activeDeadlineReminders.length +
-    pendingActivities.length +
+    regularPendingActivities.length +
     gradedSubmissions.length;
   const totalTeacherNotifications =
     pendingReviews.length + teacherClassRequests.length;
@@ -301,7 +308,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 ) : null}
 
                 {/* Section 1: Pending Activities */}
-                {pendingActivities.length > 0 ? (
+                {regularPendingActivities.length > 0 ? (
                   <View style={styles.sectionContainer}>
                     <View style={styles.sectionHeader}>
                       <Feather
@@ -316,11 +323,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                           { color: colors.textPrimary },
                         ]}
                       >
-                        Pending Activities to Complete ({pendingActivities.length})
+                        Pending Activities to Complete ({regularPendingActivities.length})
                       </Text>
                     </View>
 
-                    {pendingActivities.map((act) => {
+                    {regularPendingActivities.map((act) => {
                       const rem = evaluateDeadlineReminder(act);
                       return (
                         <View

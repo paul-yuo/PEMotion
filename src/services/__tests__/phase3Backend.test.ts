@@ -38,6 +38,8 @@ import {
   mapRowToTeacherClassRequest,
   mergeTeacherClassRequests,
   resolveTeacherSectionAccess,
+  deduplicateActivityRows,
+  computeStudentNotificationCount,
 } from '../backendMappers.ts';
 import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
 
@@ -1783,7 +1785,83 @@ console.log(
   console.log('✓ Test 27 passed: Teacher class section access request, approval resolution & deduplication verified');
 }
 
-console.log('ALL 27 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+// Test 28: Activity Row Deduplication, Deleted Tombstones & Accurate Student Notification Count
+{
+  const rawRows = [
+    {
+      id: 'act-jj-new',
+      title: 'Jumping Jack',
+      exercise_type: 'Jumping Jack',
+      section: 'BSIT 1A - PE 1',
+      due_date: '12 Nov 2026',
+    },
+    {
+      id: 'act-squat',
+      title: 'Squat',
+      exercise_type: 'Squat',
+      section: 'BSIT 1A - PE 1',
+      due_date: '18 Nov 2026',
+    },
+    {
+      id: 'act-plank',
+      title: 'Plank',
+      exercise_type: 'Plank',
+      section: 'BSIT 1A - PE 1',
+      due_date: '16 Nov 2026',
+    },
+    {
+      id: 'act-jj-dup-old',
+      title: 'Jumping Jack',
+      exercise_type: 'Jumping Jack',
+      section: 'BSIT 1A - PE 1',
+      due_date: '10 Nov 2026',
+    },
+    {
+      id: 'act-deleted-1',
+      title: 'Lunges',
+      exercise_type: 'Lunges',
+      section: 'BSIT 1A - PE 1',
+      due_date: '19 Nov 2026',
+    },
+  ];
+
+  const deduped = deduplicateActivityRows(
+    rawRows,
+    new Set(),
+    new Set(['act-deleted-1'])
+  );
+
+  assertEqual(
+    deduped.uniqueRows.length,
+    3,
+    'Deduplicated activities must keep 3 unique activities and exclude deleted tombstones'
+  );
+  assertEqual(
+    deduped.duplicateIds.length,
+    1,
+    'Identifies 1 duplicate activity row ID for Supabase cleanup'
+  );
+  assertEqual(
+    deduped.duplicateIds[0],
+    'act-jj-dup-old',
+    'Marks older duplicate Jumping Jack row for cleanup'
+  );
+
+  const count = computeStudentNotificationCount(
+    [{ id: 'act-jj-new' }, { id: 'act-squat' }, { id: 'act-plank' }],
+    []
+  );
+  assertEqual(
+    count,
+    3,
+    'Student with 3 pending activities (including 2-3 day reminder) has notification count of 3, never 4'
+  );
+
+  console.log('✓ Test 28 passed: Activity row deduplication, deleted tombstones & accurate student notification count verified');
+}
+
+console.log('ALL 28 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+
 
 
 

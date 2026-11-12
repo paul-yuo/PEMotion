@@ -34,7 +34,10 @@ import {
   evaluateAccountAccess,
 } from '../services/authService';
 import { CloudAssessmentRepository } from '../services/cloudAssessmentRepository';
-import { AdminClassModel } from '../services/backendMappers';
+import {
+  AdminClassModel,
+  computeStudentNotificationCount,
+} from '../services/backendMappers';
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
 import { ForgotPasswordScreen } from '../screens/auth/ForgotPasswordScreen';
@@ -818,6 +821,7 @@ export const AppNavigator: React.FC = () => {
     try {
       await CloudAssessmentRepository.deleteActivity(activity.id);
       setTeacherActivities((prev) => prev.filter((a) => a.id !== activity.id));
+      setStudentActivities((prev) => prev.filter((a) => a.id !== activity.id));
       Alert.alert(
         'Activity Deleted',
         `"${activity.title}" was removed from Supabase.`
@@ -1091,10 +1095,10 @@ export const AppNavigator: React.FC = () => {
     (s) => s.status === 'Graded'
   );
 
-  const studentNotificationCount =
-    studentDeadlineReminders.length +
-    studentPendingActivities.length +
-    studentGradedSubmissions.length;
+  const studentNotificationCount = computeStudentNotificationCount(
+    studentPendingActivities,
+    studentGradedSubmissions
+  );
 
   const teacherPendingReviews = submissions.filter(
     (s) => s.status === 'Pending Review'
