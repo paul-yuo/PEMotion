@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -19,14 +19,25 @@ import {
   ActivityRubric,
   ExerciseType,
   RubricCriterion,
+  TeacherClassAccessRequest,
+  UserProfileRecord,
 } from '../../types';
+import {
+  AdminClassModel,
+  resolveTeacherSectionAccess,
+} from '../../services/backendMappers';
 import { parseRubricText } from '../../utils/poseAssessmentEngine';
+import { validateAndFormatDeadline } from '../../utils/deadlineReminder';
 import { Button } from '../common/Button';
 import { Input } from '../common/Input';
 
 interface CreateActivityModalProps {
   visible: boolean;
   availableClasses?: string[];
+  teacherProfile?: UserProfileRecord | null;
+  adminClasses?: AdminClassModel[];
+  teacherClassRequests?: TeacherClassAccessRequest[];
+  onRequestClassAccess?: (section: string) => Promise<unknown> | void;
   onClose: () => void;
   onCreateActivity: (newActivity: Activity) => void;
 }
@@ -123,6 +134,10 @@ const RUBRIC_PRESETS: Array<{
 export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   visible,
   availableClasses,
+  teacherProfile,
+  adminClasses = [],
+  teacherClassRequests = [],
+  onRequestClassAccess,
   onClose,
   onCreateActivity,
 }) => {
@@ -133,19 +148,71 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       ? availableClasses
       : DEFAULT_SECTIONS;
 
+  const approvedSections = useMemo(
+    () =>
+      sectionsList.filter(
+        (sec) =>
+          resolveTeacherSectionAccess(
+            sec,
+            teacherProfile,
+            adminClasses,
+            teacherClassRequests
+          ).canSelect
+      ),
+    [sectionsList, teacherProfile, adminClasses, teacherClassRequests]
+  );
+
   const [selectedExercise, setSelectedExercise] = useState<ExerciseType>('Squat');
-  const [selectedSection, setSelectedSection] = useState(sectionsList[0]);
+  const [selectedSection, setSelectedSection] = useState(
+    () => approvedSections[0] || ''
+  );
   const [isSectionPickerOpen, setIsSectionPickerOpen] = useState(false);
+  const [requestingSection, setRequestingSection] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (selectedSection && approvedSections.includes(selectedSection)) {
+      return;
+    }
+    setSelectedSection(approvedSections[0] || '');
+  }, [approvedSections, selectedSection]);
+
+  const handleRequestClassSection = async (section: string) => {
+    if (!onRequestClassAccess) return;
+    setRequestingSection(section);
+    try {
+      await onRequestClassAccess(section);
+      Alert.alert(
+        'Class Application Sent',
+        `Your request to apply for "${section}" has been submitted to the Administrator. You will receive a notification once it is approved.`
+      );
+    } catch (err) {
+      Alert.alert(
+        'Request Failed',
+        err instanceof Error
+          ? err.message
+          : 'Could not submit class access request.'
+      );
+    } finally {
+      setRequestingSection(null);
+    }
+  };
 
   // Strict numeric reps / duration
   const [targetNumber, setTargetNumber] = useState('20');
 
-  // Interactive Date Field State (Part A)
+  // Interactive Date & Exact Time Field State (Part A)
   const [dateInputText, setDateInputText] = useState(() => getFutureDateIso(7));
-  const [dueDate, setDueDate] = useState(() =>
-    formatIsoToDisplayDate(getFutureDateIso(7))
-  );
+  const [timeInputText, setTimeInputText] = useState('11:59');
+  const [timePeriod, setTimePeriod] = useState<'AM' | 'PM'>('PM');
+  const [dueDate, setDueDate] = useState(() => {
+    const initial = validateAndFormatDeadline(getFutureDateIso(7), '11:59', 'PM');
+    return (
+      initial.formattedDueDate ||
+      `${formatIsoToDisplayDate(getFutureDateIso(7))}, 11:59 PM`
+    );
+  });
   const [dateError, setDateError] = useState<string | null>(null);
+  const [timeError, setTimeError] = useState<string | null>(null);
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState(false);
   const [calendarViewDate, setCalendarViewDate] = useState(() => {
     const d = new Date();
@@ -179,49 +246,35 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
     }
   };
 
-  // Interactive Date Validation & Formatting (Part A)
-  const handleDateChange = (rawText: string) => {
-    // Auto-format digits into YYYY-MM-DD when typing
-    const cleaned = rawText.replace(/[^0-9-]/g, '');
-    setDateInputText(cleaned);
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
-      setDateError('Enter date in YYYY-MM-DD format (e.g., 2026-11-15)');
-      return;
+  const syncDeadlineState = (
+    nextDate: string,
+    nextTime: string,
+    nextPeriod: 'AM' | 'PM'
+  ) => {
+    const result = validateAndFormatDeadline(nextDate, nextTime, nextPeriod);
+    setDateError(result.dateError);
+    setTimeError(result.timeError);
+    if (!result.dateError && !result.timeError && result.formattedDueDate) {
+      setDueDate(result.formattedDueDate);
     }
-
-    const [y, m, d] = cleaned.split('-').map(Number);
-    const parsed = new Date(y, m - 1, d);
-    if (
-      isNaN(parsed.getTime()) ||
-      parsed.getFullYear() !== y ||
-      parsed.getMonth() !== m - 1 ||
-      parsed.getDate() !== d
-    ) {
-      setDateError('Invalid calendar date');
-      return;
-    }
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    if (parsed < today) {
-      setDateError('Deadline cannot be in the past');
-      return;
-    }
-
-    setDateError(null);
-    setDueDate(
-      parsed.toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })
-    );
   };
 
-  const applyQuickOffsetDays = (daysFromNow: number) => {
-    const iso = getFutureDateIso(daysFromNow);
-    handleDateChange(iso);
+  // Interactive Date & Time Validation & Formatting (Part A)
+  const handleDateChange = (rawText: string) => {
+    const cleaned = rawText.replace(/[^0-9-]/g, '');
+    setDateInputText(cleaned);
+    syncDeadlineState(cleaned, timeInputText, timePeriod);
+  };
+
+  const handleTimeChange = (rawText: string) => {
+    const cleaned = rawText.replace(/[^0-9:]/g, '');
+    setTimeInputText(cleaned);
+    syncDeadlineState(dateInputText, cleaned, timePeriod);
+  };
+
+  const handleTimePeriodChange = (nextPeriod: 'AM' | 'PM') => {
+    setTimePeriod(nextPeriod);
+    syncDeadlineState(dateInputText, timeInputText, nextPeriod);
   };
 
   // Calendar grid helper
@@ -319,6 +372,20 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   };
 
   const handleSubmit = () => {
+    const sectionAccess = resolveTeacherSectionAccess(
+      selectedSection,
+      teacherProfile,
+      adminClasses,
+      teacherClassRequests
+    );
+    if (!selectedSection || !sectionAccess.canSelect) {
+      Alert.alert(
+        'Class Section Approval Required',
+        'You are not yet assigned to this class section. Please tap "Assigned Section" and press "Request to Apply" so the Administrator can approve your access first.'
+      );
+      return;
+    }
+
     const numericTarget = parseInt(targetNumber, 10);
     if (!numericTarget || numericTarget <= 0) {
       Alert.alert(
@@ -330,10 +397,23 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       return;
     }
 
-    if (dateError || !dueDate.trim()) {
+    const deadlineCheck = validateAndFormatDeadline(
+      dateInputText,
+      timeInputText,
+      timePeriod
+    );
+    if (
+      deadlineCheck.dateError ||
+      deadlineCheck.timeError ||
+      !deadlineCheck.formattedDueDate
+    ) {
+      setDateError(deadlineCheck.dateError);
+      setTimeError(deadlineCheck.timeError);
       Alert.alert(
         'Invalid Submission Deadline',
-        dateError || 'Please enter a valid future deadline date (YYYY-MM-DD).'
+        deadlineCheck.dateError ||
+          deadlineCheck.timeError ||
+          'Please enter a valid future deadline date (YYYY-MM-DD) and exact time (HH:MM).'
       );
       return;
     }
@@ -399,7 +479,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       targetValue: numericTarget,
       targetCount: numericTarget,
       rubric,
-      dueDate: dueDate.trim(),
+      dueDate: deadlineCheck.formattedDueDate,
       status: 'Ongoing',
       submittedCount: 0,
       totalStudents: 30,
@@ -477,18 +557,29 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
             {/* Admin-Managed Section Dropdown */}
             <Text style={styles.label}>Assigned Section</Text>
             <TouchableOpacity
-              style={styles.dropdownTrigger}
+              style={[
+                styles.dropdownTrigger,
+                !selectedSection && { borderColor: colors.warning },
+              ]}
               onPress={() => setIsSectionPickerOpen(true)}
               activeOpacity={0.7}
             >
-              <View style={styles.dropdownValueRow}>
+              <View style={[styles.dropdownValueRow, { flex: 1 }]}>
                 <Feather
-                  name="users"
+                  name={selectedSection ? 'users' : 'lock'}
                   size={16}
-                  color={colors.primary}
+                  color={selectedSection ? colors.primary : colors.warning}
                   style={{ marginRight: 8 }}
                 />
-                <Text style={styles.dropdownValueText}>{selectedSection}</Text>
+                <Text
+                  style={[
+                    styles.dropdownValueText,
+                    !selectedSection && { color: colors.warning },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {selectedSection || 'No Approved Class — Tap to Request Access'}
+                </Text>
               </View>
               <Feather
                 name="chevron-down"
@@ -525,11 +616,11 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
               />
             </View>
 
-            {/* Part A: Interactive Date Field for Submission Deadline */}
+            {/* Part A: Interactive Date & Exact Time Fields for Submission Deadline */}
             <View style={styles.dateFieldSection}>
               <View style={styles.targetLabelRow}>
                 <Text style={styles.label}>Submission Deadline</Text>
-                {!dateError && dueDate ? (
+                {!dateError && !timeError && dueDate ? (
                   <View style={styles.datePreviewBadge}>
                     <Feather
                       name="clock"
@@ -579,36 +670,72 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 <Text style={styles.dateErrorText}>{dateError}</Text>
               ) : null}
 
-              {/* Quick Date Increment Chips */}
-              <View style={styles.quickDateRow}>
-                {[
-                  { label: '+3d', days: 3 },
-                  { label: '+1w', days: 7 },
-                  { label: '+2w', days: 14 },
-                  { label: '+1mo', days: 30 },
-                ].map((chip) => {
-                  const chipIso = getFutureDateIso(chip.days);
-                  const isSelected = dateInputText === chipIso && !dateError;
-                  return (
-                    <TouchableOpacity
-                      key={chip.label}
-                      style={[
-                        styles.quickDateChip,
-                        isSelected && styles.quickDateChipActive,
-                      ]}
-                      onPress={() => applyQuickOffsetDays(chip.days)}
-                    >
-                      <Text
-                        style={[
-                          styles.quickDateChipText,
-                          isSelected && styles.quickDateChipTextActive,
-                        ]}
-                      >
-                        {chip.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+              {/* Exact Submission Time Input Row */}
+              <View style={styles.timeFieldWrap}>
+                <Text style={styles.timeSubLabel}>Deadline Time (Exact Time)</Text>
+                <View
+                  style={[
+                    styles.dateInputRow,
+                    timeError ? { borderColor: colors.error } : null,
+                  ]}
+                >
+                  <Feather
+                    name="clock"
+                    size={16}
+                    color={timeError ? colors.error : colors.primary}
+                    style={{ marginRight: 8 }}
+                  />
+                  <TextInput
+                    style={styles.dateTextInput}
+                    value={timeInputText}
+                    onChangeText={handleTimeChange}
+                    placeholder="HH:MM (e.g. 05:00)"
+                    placeholderTextColor={colors.textMuted}
+                    maxLength={5}
+                    keyboardType="numbers-and-punctuation"
+                  />
+                  <View style={styles.periodToggleGroup}>
+                    {(['AM', 'PM'] as const).map((period) => {
+                      const active = timePeriod === period;
+                      return (
+                        <TouchableOpacity
+                          key={period}
+                          style={[
+                            styles.periodToggleBtn,
+                            active && styles.periodToggleBtnActive,
+                          ]}
+                          onPress={() => handleTimePeriodChange(period)}
+                          activeOpacity={0.75}
+                        >
+                          <Text
+                            style={[
+                              styles.periodToggleText,
+                              active && styles.periodToggleTextActive,
+                            ]}
+                          >
+                            {period}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {timeError ? (
+                  <Text style={styles.dateErrorText}>{timeError}</Text>
+                ) : null}
+
+                <View style={styles.reminderInfoRow}>
+                  <Feather
+                    name="bell"
+                    size={12}
+                    color={colors.primary}
+                    style={{ marginRight: 5 }}
+                  />
+                  <Text style={styles.reminderInfoText}>
+                    Students are automatically notified 2–3 days before this exact deadline.
+                  </Text>
+                </View>
               </View>
             </View>
 
@@ -1006,48 +1133,218 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 { borderBottomColor: colors.borderLight },
               ]}
             >
-              <Text
-                style={[styles.pickerModalTitle, { color: colors.textPrimary }]}
-              >
-                Select Class Section
-              </Text>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text
+                  style={[styles.pickerModalTitle, { color: colors.textPrimary }]}
+                >
+                  Select Class Section
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: colors.textSecondary,
+                    marginTop: 2,
+                  }}
+                >
+                  Unassigned classes are disabled until approved by the Admin.
+                </Text>
+              </View>
               <TouchableOpacity onPress={() => setIsSectionPickerOpen(false)}>
                 <Feather name="x" size={18} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
-            <ScrollView style={{ maxHeight: 240 }}>
-              {sectionsList.map((sec) => (
-                <TouchableOpacity
-                  key={sec}
-                  style={[
-                    styles.pickerOption,
-                    { borderBottomColor: colors.borderLight },
-                    selectedSection === sec && {
-                      backgroundColor: colors.primarySoft,
-                    },
-                  ]}
-                  onPress={() => {
-                    setSelectedSection(sec);
-                    setIsSectionPickerOpen(false);
-                  }}
-                >
-                  <Text
+            <ScrollView style={{ maxHeight: 300 }}>
+              {sectionsList.map((sec) => {
+                const access = resolveTeacherSectionAccess(
+                  sec,
+                  teacherProfile,
+                  adminClasses,
+                  teacherClassRequests
+                );
+                const isSelected = selectedSection === sec && access.canSelect;
+                const isRequesting = requestingSection === sec;
+
+                return (
+                  <View
+                    key={sec}
                     style={[
-                      styles.pickerOptionText,
-                      { color: colors.textPrimary },
-                      selectedSection === sec && {
-                        color: colors.primary,
-                        fontWeight: '700',
+                      styles.pickerOption,
+                      { borderBottomColor: colors.borderLight },
+                      isSelected && {
+                        backgroundColor: colors.primarySoft,
+                      },
+                      !access.canSelect && {
+                        backgroundColor: colors.surfaceSubtle,
                       },
                     ]}
                   >
-                    {sec}
-                  </Text>
-                  {selectedSection === sec ? (
-                    <Feather name="check" size={16} color={colors.primary} />
-                  ) : null}
-                </TouchableOpacity>
-              ))}
+                    <TouchableOpacity
+                      disabled={!access.canSelect}
+                      style={{ flex: 1, paddingRight: 8 }}
+                      onPress={() => {
+                        if (access.canSelect) {
+                          setSelectedSection(sec);
+                          setIsSectionPickerOpen(false);
+                        }
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <View
+                        style={{ flexDirection: 'row', alignItems: 'center' }}
+                      >
+                        <Feather
+                          name={access.canSelect ? 'unlock' : 'lock'}
+                          size={13}
+                          color={
+                            access.canSelect
+                              ? colors.primary
+                              : access.status === 'pending'
+                              ? colors.warning
+                              : colors.textMuted
+                          }
+                          style={{ marginRight: 6 }}
+                        />
+                        <Text
+                          style={[
+                            styles.pickerOptionText,
+                            {
+                              color: access.canSelect
+                                ? colors.textPrimary
+                                : colors.textSecondary,
+                            },
+                            isSelected && {
+                              color: colors.primary,
+                              fontWeight: '700',
+                            },
+                          ]}
+                        >
+                          {sec}
+                        </Text>
+                      </View>
+                      <Text
+                        style={{
+                          fontSize: 10,
+                          marginTop: 2,
+                          marginLeft: 19,
+                          fontWeight: '600',
+                          color: access.canSelect
+                            ? colors.primary
+                            : access.status === 'pending'
+                            ? colors.warning
+                            : access.status === 'rejected'
+                            ? colors.error
+                            : colors.textMuted,
+                        }}
+                      >
+                        {access.canSelect
+                          ? 'Approved • Assigned to you'
+                          : access.status === 'pending'
+                          ? 'Pending Admin Approval'
+                          : access.status === 'rejected'
+                          ? 'Request declined — Tap Re-Apply to request again'
+                          : 'Disabled — Request Admin approval to apply'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {access.canSelect ? (
+                      <TouchableOpacity
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: colors.primarySoft,
+                          borderWidth: 1,
+                          borderColor: colors.primaryBorder,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: RADIUS.sm,
+                        }}
+                        onPress={() => {
+                          setSelectedSection(sec);
+                          setIsSectionPickerOpen(false);
+                        }}
+                      >
+                        <Feather
+                          name={isSelected ? 'check-circle' : 'circle'}
+                          size={13}
+                          color={colors.primary}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: colors.primary,
+                          }}
+                        >
+                          {isSelected ? 'Selected' : 'Select'}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : access.status === 'pending' ? (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: colors.warningLight,
+                          paddingHorizontal: 8,
+                          paddingVertical: 5,
+                          borderRadius: RADIUS.sm,
+                        }}
+                      >
+                        <Feather
+                          name="clock"
+                          size={12}
+                          color={colors.warning}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: colors.warning,
+                          }}
+                        >
+                          Pending
+                        </Text>
+                      </View>
+                    ) : (
+                      <TouchableOpacity
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: colors.primary,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: RADIUS.sm,
+                          opacity: isRequesting ? 0.6 : 1,
+                        }}
+                        disabled={isRequesting}
+                        onPress={() => handleRequestClassSection(sec)}
+                        activeOpacity={0.8}
+                      >
+                        <Feather
+                          name="send"
+                          size={11}
+                          color={colors.textInverse}
+                          style={{ marginRight: 4 }}
+                        />
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: colors.textInverse,
+                          }}
+                        >
+                          {isRequesting
+                            ? 'Sending...'
+                            : access.status === 'rejected'
+                            ? 'Re-Apply'
+                            : 'Request to Apply'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })}
             </ScrollView>
           </View>
         </TouchableOpacity>
@@ -1342,30 +1639,50 @@ const createStyles = (colors: ThemeColors) =>
       fontWeight: '600',
       marginTop: 4,
     },
-    quickDateRow: {
-      flexDirection: 'row',
-      gap: 8,
-      marginTop: 8,
+    timeFieldWrap: {
+      marginTop: SPACING.sm,
     },
-    quickDateChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 5,
-      borderRadius: RADIUS.full,
-      backgroundColor: colors.surfaceSubtle,
+    timeSubLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      marginBottom: 6,
+    },
+    periodToggleGroup: {
+      flexDirection: 'row',
+      backgroundColor: colors.surface,
+      borderRadius: RADIUS.sm,
       borderWidth: 1,
       borderColor: colors.border,
+      padding: 2,
+      gap: 2,
     },
-    quickDateChipActive: {
+    periodToggleBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: RADIUS.sm - 2,
+    },
+    periodToggleBtnActive: {
       backgroundColor: colors.primary,
-      borderColor: colors.primary,
     },
-    quickDateChipText: {
+    periodToggleText: {
       fontSize: 11,
       fontWeight: '700',
       color: colors.textSecondary,
     },
-    quickDateChipTextActive: {
+    periodToggleTextActive: {
       color: colors.textInverse,
+    },
+    reminderInfoRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 6,
+    },
+    reminderInfoText: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      fontWeight: '500',
+      flex: 1,
     },
     rubricCard: {
       backgroundColor: colors.surfaceSubtle,

@@ -11,6 +11,10 @@ import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Activity, StudentProfile } from '../../types';
+import {
+  evaluateDeadlineReminder,
+  getStudentDeadlineReminders,
+} from '../../utils/deadlineReminder';
 import { Header } from '../../components/common/Header';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
@@ -42,7 +46,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
   onNavigateTab,
   onOpenNotifications,
 }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const assignedCount = activities.length;
   const completedCount = activities.filter(
     (a) => a.isCompletedByStudent || a.status === 'Completed'
@@ -50,6 +54,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
   const pendingCount = activities.filter(
     (a) => !a.isCompletedByStudent && a.status !== 'Closed'
   ).length;
+  const deadlineReminders = getStudentDeadlineReminders(activities);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -59,7 +64,9 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
         avatarUrl={profile.avatarUrl}
         subtitle={`Student • ${profile.section.split(' - ')[0]}`}
         title={`Hi, ${profile.name.split(' ')[0]}!`}
-        notificationCount={notificationCount !== undefined ? notificationCount : pendingCount}
+        notificationCount={
+          notificationCount !== undefined ? notificationCount : pendingCount
+        }
         onPressNotification={onOpenNotifications}
         onPressAvatar={() => onNavigateTab('profile')}
       />
@@ -111,6 +118,65 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
               </TouchableOpacity>
             ) : null}
           </View>
+        ) : null}
+
+        {/* 2-3 Days Before Deadline Student Reminder Banner */}
+        {deadlineReminders.length > 0 ? (
+          <TouchableOpacity
+            style={[
+              styles.errorBanner,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(217, 119, 6, 0.14)'
+                  : '#FFFBEB',
+                borderColor: isDark
+                  ? 'rgba(217, 119, 6, 0.45)'
+                  : '#FCD34D',
+              },
+            ]}
+            onPress={() => onSelectActivity(deadlineReminders[0].activity)}
+            activeOpacity={0.85}
+          >
+            <Feather
+              name="bell"
+              size={18}
+              color={isDark ? '#FBBF24' : '#B45309'}
+              style={{ marginRight: SPACING.sm }}
+            />
+            <View style={{ flex: 1 }}>
+              <Text
+                style={[
+                  styles.errorBannerTitle,
+                  { color: isDark ? '#FBBF24' : '#B45309' },
+                ]}
+              >
+                {deadlineReminders.length === 1
+                  ? `Deadline Reminder (${deadlineReminders[0].shortLabel})`
+                  : `${deadlineReminders.length} Activities Due Within 2–3 Days`}
+              </Text>
+              <Text
+                style={[
+                  styles.errorBannerText,
+                  { color: colors.textPrimary, fontWeight: '500' },
+                ]}
+              >
+                {deadlineReminders[0].reminderMessage}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.retryChip,
+                {
+                  backgroundColor: colors.primary,
+                  borderColor: colors.primary,
+                },
+              ]}
+            >
+              <Text style={[styles.retryChipText, { color: '#FFFFFF' }]}>
+                Start
+              </Text>
+            </View>
+          </TouchableOpacity>
         ) : null}
 
         {/* Your Progress Section */}
@@ -196,38 +262,54 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
             </Text>
           </Card>
         ) : (
-          activities.slice(0, 3).map((activity) => (
-            <Card key={activity.id} style={styles.activityCard}>
-              <View style={styles.activityMain}>
-                <View style={styles.activityLeft}>
-                  <View style={styles.titleRow}>
-                    <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>
-                    <Badge status={activity.isCompletedByStudent ? 'Completed' : activity.status} />
+          activities.map((activity) => {
+            const rem = evaluateDeadlineReminder(activity);
+            return (
+              <Card key={activity.id} style={styles.activityCard}>
+                <View style={styles.activityMain}>
+                  <View style={styles.activityLeft}>
+                    <View style={styles.titleRow}>
+                      <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>
+                      <Badge status={activity.isCompletedByStudent ? 'Completed' : activity.status} />
+                    </View>
+                    <Text style={[styles.activityMeta, { color: colors.textSecondary }]}>
+                      {activity.targetDescription}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.activityDueDate,
+                        {
+                          color: rem?.isWithinReminderWindow
+                            ? isDark
+                              ? '#FBBF24'
+                              : '#B45309'
+                            : colors.textMuted,
+                          fontWeight: rem?.isWithinReminderWindow ? '700' : '400',
+                        },
+                      ]}
+                    >
+                      Due {activity.dueDate}
+                      {rem?.isWithinReminderWindow ? ` • ${rem.shortLabel}` : ''}
+                    </Text>
                   </View>
-                  <Text style={[styles.activityMeta, { color: colors.textSecondary }]}>
-                    {activity.targetDescription}
-                  </Text>
-                  <Text style={[styles.activityDueDate, { color: colors.textMuted }]}>
-                    Due {activity.dueDate}
-                  </Text>
-                </View>
 
-                <TouchableOpacity
-                  style={[
-                    styles.viewButton,
-                    {
-                      borderColor: colors.border,
-                      backgroundColor: colors.surfaceSubtle,
-                    },
-                  ]}
-                  onPress={() => onSelectActivity(activity)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.viewButtonText, { color: colors.primary }]}>View</Text>
-                </TouchableOpacity>
-              </View>
-            </Card>
-          ))
+                  <TouchableOpacity
+                    style={[
+                      styles.viewButton,
+                      {
+                        borderColor: colors.border,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}
+                    onPress={() => onSelectActivity(activity)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.viewButtonText, { color: colors.primary }]}>View</Text>
+                  </TouchableOpacity>
+                </View>
+              </Card>
+            );
+          })
         )}
 
         {/* Cloud & Offline Outbox Status Banner */}

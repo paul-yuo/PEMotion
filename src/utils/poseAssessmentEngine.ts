@@ -271,8 +271,23 @@ export class ExercisePoseAnalyzer {
     return alpha * next + (1 - alpha) * prev;
   }
 
-  private transitionWithHysteresis(nextPhase: MovementPhase, _dtMs?: number): boolean {
+  private transitionWithHysteresis(nextPhase: MovementPhase, dtMs?: number): boolean {
     if (this.phase === nextPhase) {
+      this.candidatePhase = null;
+      this.candidateFrameCount = 0;
+      return true;
+    }
+
+    // Real mobile still-capture cadence (dtMs >= 320ms, i.e., ~1-3 FPS):
+    // When the user is already actively tracked in frame (phase !== 'calibrating' && phase !== 'out_of_frame'),
+    // a full 320ms+ camera interval represents genuine physical movement rather than a high-FPS single-frame glitch.
+    if (
+      typeof dtMs === 'number' &&
+      dtMs >= 320 &&
+      this.phase !== 'calibrating' &&
+      this.phase !== 'out_of_frame'
+    ) {
+      this.phase = nextPhase;
       this.candidatePhase = null;
       this.candidateFrameCount = 0;
       return true;
@@ -296,7 +311,7 @@ export class ExercisePoseAnalyzer {
     }
 
     // Strict phase confirmation: require candidateFrameCount >= MIN_PHASE_CONFIRMATION_FRAMES (>= 2 frames).
-    // Single-frame glitches are strictly rejected, preventing false inflection triggers at low FPS.
+    // Single-frame glitches are strictly rejected, preventing false inflection triggers at high/synthetic FPS.
     const isConfirmed =
       this.candidateFrameCount >= EXERCISE_THRESHOLDS.MIN_PHASE_CONFIRMATION_FRAMES;
 
@@ -315,7 +330,7 @@ export class ExercisePoseAnalyzer {
   ): boolean {
     if (!lm) return false;
     const v = lm.visibility ?? 0;
-    const inBounds = lm.x >= -0.05 && lm.x <= 1.05 && lm.y >= -0.05 && lm.y <= 1.05;
+    const inBounds = lm.x >= -0.15 && lm.x <= 1.15 && lm.y >= -0.15 && lm.y <= 1.15;
     return v >= minVis && inBounds;
   }
 
@@ -498,6 +513,7 @@ export class ExercisePoseAnalyzer {
     const hasValidLandmarks = landmarks.length >= 29;
     let avgVisibility = 0;
     let visibleCount = 0;
+    let lowLightVisibleCount = 0;
     let requiredIndices: number[] = [];
 
     if (hasValidLandmarks) {
@@ -510,6 +526,9 @@ export class ExercisePoseAnalyzer {
         if (this.isLandmarkVisibleAndInBounds(lm)) {
           visibleCount += 1;
         }
+        if (this.isLandmarkVisibleAndInBounds(lm, 0.22)) {
+          lowLightVisibleCount += 1;
+        }
       }
       avgVisibility = Math.round((visSum / requiredIndices.length) * 100);
     }
@@ -517,9 +536,21 @@ export class ExercisePoseAnalyzer {
     const sideCheck = hasValidLandmarks
       ? this.checkSideProfileVisibility(landmarks)
       : { passed: false };
+    const torsoCoreVisible =
+      hasValidLandmarks &&
+      (this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.LEFT_SHOULDER], 0.28) ||
+        this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.RIGHT_SHOULDER], 0.28)) &&
+      (this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.LEFT_HIP], 0.28) ||
+        this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.RIGHT_HIP], 0.28));
+    const hasLowLightFullBody =
+      torsoCoreVisible &&
+      lowLightVisibleCount >= Math.ceil(requiredIndices.length * 0.75);
+
     const hasEnoughVisible =
       hasValidLandmarks &&
-      (visibleCount >= Math.ceil(requiredIndices.length * 0.65) || sideCheck.passed);
+      (visibleCount >= Math.ceil(requiredIndices.length * 0.65) ||
+        sideCheck.passed ||
+        hasLowLightFullBody);
 
     if (
       sideCheck.passed &&
@@ -531,8 +562,8 @@ export class ExercisePoseAnalyzer {
 
     if (!hasEnoughVisible) {
       this.landmarkLossGraceFrames += 1;
-      // 3-frame grace buffer on landmark loss: tolerate momentary occlusions without resetting repetition progress
-      if (this.landmarkLossGraceFrames <= 3 && this.lastAnalysisSnapshot) {
+      // 6-frame grace buffer on landmark loss: tolerate momentary indoor lighting/occlusion dips without resetting rep progress
+      if (this.landmarkLossGraceFrames <= 6 && this.lastAnalysisSnapshot) {
         return {
           ...this.lastAnalysisSnapshot,
           visibilityScore: avgVisibility,

@@ -35,6 +35,11 @@ import {
   mergeServerAndLocalAdminClasses,
   filterStudentSectionActivityRows,
   getUserCacheKey,
+  mapRowToTeacherClassRequest,
+  mergeTeacherClassRequests,
+  resolveTeacherSectionAccess,
+  deduplicateActivityRows,
+  computeStudentNotificationCount,
 } from '../backendMappers.ts';
 import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
 
@@ -1680,6 +1685,183 @@ console.log(
   console.log('✓ Test 26 passed: Session restore approval gate, student section filtering defense-in-depth & logout cache purge verified');
 }
 
-console.log('ALL 26 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+// Test 27: Teacher Class Section Access Request, Approval Resolution & Deduplication
+{
+  const teacherProfile = mapRowToProfileRecord({
+    id: 'teacher-1',
+    email: 'prof.santos@cvsu.edu.ph',
+    full_name: 'Prof. Elena Santos',
+    role: 'teacher',
+    section: 'BSIT 1A - PE 1',
+    approval_status: 'approved',
+  });
+
+  const adminClasses = [
+    mapClassRowToAdminClassModel({
+      id: 'cls-1',
+      code: 'PE 1',
+      name: 'Movement Enhancement',
+      section: 'BSIT 1A - PE 1',
+      teacher_id: 'teacher-1',
+    }),
+    mapClassRowToAdminClassModel({
+      id: 'cls-2',
+      code: 'PE 1',
+      name: 'Movement Enhancement',
+      section: 'BSIT 1B - PE 1',
+      teacher_id: 'teacher-other',
+    }),
+    mapClassRowToAdminClassModel({
+      id: 'cls-3',
+      code: 'PE 1',
+      name: 'Movement Enhancement',
+      section: 'BSCS 1A - PE 1',
+    }),
+  ];
+
+  // 27.1 Assigned section is automatically approved
+  const assignedAccess = resolveTeacherSectionAccess(
+    'BSIT 1A - PE 1',
+    teacherProfile,
+    adminClasses,
+    []
+  );
+  assertEqual(assignedAccess.canSelect, true, 'Assigned section grants immediate access');
+  assertEqual(assignedAccess.status, 'assigned', 'Assigned section status is assigned');
+
+  // 27.2 Unassigned section without request is disabled ('unassigned')
+  const unassignedAccess = resolveTeacherSectionAccess(
+    'BSIT 1B - PE 1',
+    teacherProfile,
+    adminClasses,
+    []
+  );
+  assertEqual(unassignedAccess.canSelect, false, 'Unassigned section blocks selection before applying');
+  assertEqual(unassignedAccess.status, 'unassigned', 'Unassigned section reports unassigned status');
+
+  // 27.3 Pending class request keeps section disabled with 'pending' status
+  const pendingReq = mapRowToTeacherClassRequest({
+    id: 'req-1',
+    teacher_id: 'teacher-1',
+    teacher_name: 'Prof. Elena Santos',
+    teacher_email: 'prof.santos@cvsu.edu.ph',
+    section: 'BSIT 1B - PE 1',
+    status: 'pending',
+    requested_at: '2026-11-12T10:00:00.000Z',
+  });
+  const pendingAccess = resolveTeacherSectionAccess(
+    'BSIT 1B - PE 1',
+    teacherProfile,
+    adminClasses,
+    [pendingReq]
+  );
+  assertEqual(pendingAccess.canSelect, false, 'Pending request keeps section disabled until admin approves');
+  assertEqual(pendingAccess.status, 'pending', 'Pending request reports pending status');
+
+  // 27.4 Admin approval unlocks section selection ('assigned')
+  const approvedReq = mapRowToTeacherClassRequest({
+    id: 'req-1',
+    teacher_id: 'teacher-1',
+    teacher_name: 'Prof. Elena Santos',
+    teacher_email: 'prof.santos@cvsu.edu.ph',
+    section: 'BSIT 1B - PE 1',
+    status: 'approved',
+    requested_at: '2026-11-12T10:00:00.000Z',
+    reviewed_at: '2026-11-12T11:00:00.000Z',
+  });
+  const mergedReqs = mergeTeacherClassRequests([pendingReq], [approvedReq]);
+  assertEqual(mergedReqs.length, 1, 'mergeTeacherClassRequests deduplicates by teacher + section');
+  assertEqual(mergedReqs[0].status, 'approved', 'Newer approved status wins during merge');
+
+  const unlockedAccess = resolveTeacherSectionAccess(
+    'BSIT 1B - PE 1',
+    teacherProfile,
+    adminClasses,
+    mergedReqs
+  );
+  assertEqual(unlockedAccess.canSelect, true, 'Admin approval unlocks class section for teacher');
+  assertEqual(unlockedAccess.status, 'assigned', 'Unlocked class section reports assigned status');
+
+  console.log('✓ Test 27 passed: Teacher class section access request, approval resolution & deduplication verified');
+}
+
+// Test 28: Activity Row Deduplication, Deleted Tombstones & Accurate Student Notification Count
+{
+  const rawRows = [
+    {
+      id: 'act-jj-new',
+      title: 'Jumping Jack',
+      exercise_type: 'Jumping Jack',
+      section: 'BSIT 1A - PE 1',
+      due_date: '12 Nov 2026',
+    },
+    {
+      id: 'act-squat',
+      title: 'Squat',
+      exercise_type: 'Squat',
+      section: 'BSIT 1A - PE 1',
+      due_date: '18 Nov 2026',
+    },
+    {
+      id: 'act-plank',
+      title: 'Plank',
+      exercise_type: 'Plank',
+      section: 'BSIT 1A - PE 1',
+      due_date: '16 Nov 2026',
+    },
+    {
+      id: 'act-jj-dup-old',
+      title: 'Jumping Jack',
+      exercise_type: 'Jumping Jack',
+      section: 'BSIT 1A - PE 1',
+      due_date: '10 Nov 2026',
+    },
+    {
+      id: 'act-deleted-1',
+      title: 'Lunges',
+      exercise_type: 'Lunges',
+      section: 'BSIT 1A - PE 1',
+      due_date: '19 Nov 2026',
+    },
+  ];
+
+  const deduped = deduplicateActivityRows(
+    rawRows,
+    new Set(),
+    new Set(['act-deleted-1'])
+  );
+
+  assertEqual(
+    deduped.uniqueRows.length,
+    3,
+    'Deduplicated activities must keep 3 unique activities and exclude deleted tombstones'
+  );
+  assertEqual(
+    deduped.duplicateIds.length,
+    1,
+    'Identifies 1 duplicate activity row ID for Supabase cleanup'
+  );
+  assertEqual(
+    deduped.duplicateIds[0],
+    'act-jj-dup-old',
+    'Marks older duplicate Jumping Jack row for cleanup'
+  );
+
+  const count = computeStudentNotificationCount(
+    [{ id: 'act-jj-new' }, { id: 'act-squat' }, { id: 'act-plank' }],
+    []
+  );
+  assertEqual(
+    count,
+    3,
+    'Student with 3 pending activities (including 2-3 day reminder) has notification count of 3, never 4'
+  );
+
+  console.log('✓ Test 28 passed: Activity row deduplication, deleted tombstones & accurate student notification count verified');
+}
+
+console.log('ALL 28 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+
+
 
 

@@ -10,37 +10,66 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Activity, Submission, UserRole } from '../../types';
+import {
+  Activity,
+  Submission,
+  TeacherClassAccessRequest,
+  UserRole,
+} from '../../types';
+import {
+  DeadlineReminder,
+  evaluateDeadlineReminder,
+  getStudentDeadlineReminders,
+} from '../../utils/deadlineReminder';
 
 interface NotificationsModalProps {
   visible: boolean;
   role: UserRole;
   pendingActivities?: Activity[];
+  deadlineReminders?: DeadlineReminder[];
   gradedSubmissions?: Submission[];
   pendingReviews?: Submission[];
+  teacherClassRequests?: TeacherClassAccessRequest[];
   onClose: () => void;
   onSelectActivity: (activity: Activity) => void;
   onNavigateTab: (tabKey: string) => void;
+  onOpenCreateActivity?: () => void;
 }
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   visible,
   role,
   pendingActivities = [],
+  deadlineReminders,
   gradedSubmissions = [],
   pendingReviews = [],
+  teacherClassRequests = [],
   onClose,
   onSelectActivity,
   onNavigateTab,
+  onOpenCreateActivity,
 }) => {
   const { colors, isDark } = useTheme();
 
   const isStudent = role === 'student';
   const isTeacher = role === 'teacher';
 
+  const activeDeadlineReminders =
+    deadlineReminders ?? getStudentDeadlineReminders(pendingActivities);
+
+  const reminderActivityIds = new Set(
+    activeDeadlineReminders.map((rem) => rem.activity.id)
+  );
+  const regularPendingActivities = pendingActivities.filter(
+    (act) => !reminderActivityIds.has(act.id)
+  );
+
   const totalStudentNotifications =
-    pendingActivities.length + gradedSubmissions.length;
-  const totalTeacherNotifications = pendingReviews.length;
+    activeDeadlineReminders.length +
+    regularPendingActivities.length +
+    gradedSubmissions.length;
+  const totalTeacherNotifications =
+    pendingReviews.length + teacherClassRequests.length;
 
   return (
     <Modal
@@ -92,9 +121,9 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               </View>
               <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
                 {isStudent
-                  ? 'Your active assignments and grade announcements'
+                  ? 'Your deadline reminders, active assignments, and grade announcements'
                   : isTeacher
-                  ? 'Submissions and activities requiring instructor attention'
+                  ? 'Class access approvals and student submissions requiring instructor attention'
                   : 'Institutional updates and administrative alerts'}
               </Text>
             </View>
@@ -120,14 +149,14 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             {/* STUDENT VIEW */}
             {isStudent ? (
               <>
-                {/* Section 1: Pending Activities */}
-                {pendingActivities.length > 0 ? (
+                {/* Section 0: 2-3 Days Before Deadline Reminder Notifications */}
+                {activeDeadlineReminders.length > 0 ? (
                   <View style={styles.sectionContainer}>
                     <View style={styles.sectionHeader}>
                       <Feather
-                        name="clock"
+                        name="alert-circle"
                         size={15}
-                        color={colors.primary}
+                        color={colors.warning}
                         style={{ marginRight: 6 }}
                       />
                       <Text
@@ -136,18 +165,22 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                           { color: colors.textPrimary },
                         ]}
                       >
-                        Pending Activities to Complete ({pendingActivities.length})
+                        Upcoming Deadline Reminders ({activeDeadlineReminders.length})
                       </Text>
                     </View>
 
-                    {pendingActivities.map((act) => (
+                    {activeDeadlineReminders.map((rem) => (
                       <View
-                        key={act.id}
+                        key={`reminder-${rem.activity.id}`}
                         style={[
                           styles.card,
                           {
-                            backgroundColor: colors.surfaceSubtle,
-                            borderColor: colors.borderLight,
+                            backgroundColor: isDark
+                              ? 'rgba(217, 119, 6, 0.12)'
+                              : '#FFFBEB',
+                            borderColor: isDark
+                              ? 'rgba(217, 119, 6, 0.45)'
+                              : '#FCD34D',
                           },
                         ]}
                       >
@@ -159,7 +192,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                                 { color: colors.textPrimary },
                               ]}
                             >
-                              {act.title}
+                              {rem.activity.title}
                             </Text>
                             <Text
                               style={[
@@ -167,7 +200,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                                 { color: colors.textSecondary },
                               ]}
                             >
-                              {act.section}
+                              {rem.activity.section}
                             </Text>
                           </View>
 
@@ -175,41 +208,78 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                             style={[
                               styles.targetBadge,
                               {
-                                backgroundColor: colors.primarySoft,
-                                borderColor: colors.primaryBorder,
+                                backgroundColor: isDark
+                                  ? 'rgba(217, 119, 6, 0.25)'
+                                  : '#FEF3C7',
+                                borderColor: isDark
+                                  ? 'rgba(217, 119, 6, 0.5)'
+                                  : '#F59E0B',
                               },
                             ]}
                           >
                             <Text
                               style={[
                                 styles.targetBadgeText,
-                                { color: colors.primary },
+                                {
+                                  color: isDark ? '#FBBF24' : '#B45309',
+                                },
                               ]}
                             >
-                              {act.targetCount
-                                ? `${act.targetCount} ${
-                                    act.exerciseType === 'Plank' ? 'sec' : 'reps'
-                                  }`
-                                : act.targetDescription}
+                              {rem.shortLabel}
                             </Text>
                           </View>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.feedbackBox,
+                            {
+                              backgroundColor: colors.surface,
+                              borderColor: isDark
+                                ? 'rgba(217, 119, 6, 0.35)'
+                                : '#FDE68A',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.feedbackLabel,
+                              { color: isDark ? '#FBBF24' : '#B45309' },
+                            ]}
+                          >
+                            2–3 Day Deadline Reminder
+                          </Text>
+                          <Text
+                            style={[
+                              styles.feedbackText,
+                              {
+                                color: colors.textPrimary,
+                                fontStyle: 'normal',
+                              },
+                            ]}
+                          >
+                            {rem.reminderMessage}
+                          </Text>
                         </View>
 
                         <View style={styles.cardFooter}>
                           <View style={styles.dueRow}>
                             <Feather
-                              name="calendar"
+                              name="clock"
                               size={13}
-                              color={colors.textSecondary}
+                              color={isDark ? '#FBBF24' : '#B45309'}
                               style={{ marginRight: 4 }}
                             />
                             <Text
                               style={[
                                 styles.dueText,
-                                { color: colors.textSecondary },
+                                {
+                                  color: isDark ? '#FBBF24' : '#B45309',
+                                  fontWeight: '700',
+                                },
                               ]}
                             >
-                              Due: {act.dueDate}
+                              Due: {rem.dueDateDisplay}
                             </Text>
                           </View>
 
@@ -218,7 +288,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                               styles.actionBtn,
                               { backgroundColor: colors.primary },
                             ]}
-                            onPress={() => onSelectActivity(act)}
+                            onPress={() => onSelectActivity(rem.activity)}
                             activeOpacity={0.8}
                           >
                             <Feather
@@ -234,6 +304,140 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                         </View>
                       </View>
                     ))}
+                  </View>
+                ) : null}
+
+                {/* Section 1: Pending Activities */}
+                {regularPendingActivities.length > 0 ? (
+                  <View style={styles.sectionContainer}>
+                    <View style={styles.sectionHeader}>
+                      <Feather
+                        name="clock"
+                        size={15}
+                        color={colors.primary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.sectionTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        Pending Activities to Complete ({regularPendingActivities.length})
+                      </Text>
+                    </View>
+
+                    {regularPendingActivities.map((act) => {
+                      const rem = evaluateDeadlineReminder(act);
+                      return (
+                        <View
+                          key={act.id}
+                          style={[
+                            styles.card,
+                            {
+                              backgroundColor: colors.surfaceSubtle,
+                              borderColor: colors.borderLight,
+                            },
+                          ]}
+                        >
+                          <View style={styles.cardHeader}>
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                style={[
+                                  styles.cardTitle,
+                                  { color: colors.textPrimary },
+                                ]}
+                              >
+                                {act.title}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.cardSection,
+                                  { color: colors.textSecondary },
+                                ]}
+                              >
+                                {act.section}
+                              </Text>
+                            </View>
+
+                            <View
+                              style={[
+                                styles.targetBadge,
+                                {
+                                  backgroundColor: colors.primarySoft,
+                                  borderColor: colors.primaryBorder,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.targetBadgeText,
+                                  { color: colors.primary },
+                                ]}
+                              >
+                                {act.targetCount
+                                  ? `${act.targetCount} ${
+                                      act.exerciseType === 'Plank' ? 'sec' : 'reps'
+                                    }`
+                                  : act.targetDescription}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <View style={styles.cardFooter}>
+                            <View style={styles.dueRow}>
+                              <Feather
+                                name="calendar"
+                                size={13}
+                                color={
+                                  rem?.isWithinReminderWindow
+                                    ? colors.warning
+                                    : colors.textSecondary
+                                }
+                                style={{ marginRight: 4 }}
+                              />
+                              <Text
+                                style={[
+                                  styles.dueText,
+                                  {
+                                    color: rem?.isWithinReminderWindow
+                                      ? colors.warning
+                                      : colors.textSecondary,
+                                    fontWeight: rem?.isWithinReminderWindow
+                                      ? '700'
+                                      : '400',
+                                  },
+                                ]}
+                              >
+                                Due: {act.dueDate}
+                                {rem?.isWithinReminderWindow
+                                  ? ` (${rem.shortLabel})`
+                                  : ''}
+                              </Text>
+                            </View>
+
+                            <TouchableOpacity
+                              style={[
+                                styles.actionBtn,
+                                { backgroundColor: colors.primary },
+                              ]}
+                              onPress={() => onSelectActivity(act)}
+                              activeOpacity={0.8}
+                            >
+                              <Feather
+                                name="play"
+                                size={12}
+                                color="#FFFFFF"
+                                style={{ marginRight: 4 }}
+                              />
+                              <Text style={styles.actionBtnText}>
+                                Start Assessment
+                              </Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      );
+                    })}
                   </View>
                 ) : null}
 
@@ -427,6 +631,237 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             ) : isTeacher ? (
               /* TEACHER VIEW */
               <>
+                {/* Section 1: Teacher Class Section Access Requests */}
+                {teacherClassRequests.length > 0 ? (
+                  <View style={styles.sectionContainer}>
+                    <View style={styles.sectionHeader}>
+                      <Feather
+                        name="layers"
+                        size={15}
+                        color={colors.primary}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={[
+                          styles.sectionTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        Class Section Access Requests ({teacherClassRequests.length})
+                      </Text>
+                    </View>
+
+                    {teacherClassRequests.map((req) => {
+                      const isApproved = req.status === 'approved';
+                      const isRejected = req.status === 'rejected';
+                      return (
+                        <View
+                          key={`class-req-${req.id}`}
+                          style={[
+                            styles.card,
+                            {
+                              backgroundColor: isApproved
+                                ? isDark
+                                  ? 'rgba(16, 185, 129, 0.12)'
+                                  : '#ECFDF5'
+                                : isRejected
+                                ? isDark
+                                  ? 'rgba(239, 68, 68, 0.12)'
+                                  : '#FEF2F2'
+                                : isDark
+                                ? 'rgba(217, 119, 6, 0.12)'
+                                : '#FFFBEB',
+                              borderColor: isApproved
+                                ? isDark
+                                  ? 'rgba(16, 185, 129, 0.4)'
+                                  : '#A7F3D0'
+                                : isRejected
+                                ? isDark
+                                  ? 'rgba(239, 68, 68, 0.4)'
+                                  : '#FECACA'
+                                : isDark
+                                ? 'rgba(217, 119, 6, 0.4)'
+                                : '#FCD34D',
+                            },
+                          ]}
+                        >
+                          <View style={styles.cardHeader}>
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                style={[
+                                  styles.cardTitle,
+                                  { color: colors.textPrimary },
+                                ]}
+                              >
+                                {req.section}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.cardSection,
+                                  { color: colors.textSecondary },
+                                ]}
+                              >
+                                {req.department || 'Class Section Permission'}
+                              </Text>
+                            </View>
+
+                            <View
+                              style={[
+                                styles.gradeBadge,
+                                {
+                                  backgroundColor: isApproved
+                                    ? isDark
+                                      ? 'rgba(16, 185, 129, 0.22)'
+                                      : '#D1FAE5'
+                                    : isRejected
+                                    ? isDark
+                                      ? 'rgba(239, 68, 68, 0.22)'
+                                      : '#FEE2E2'
+                                    : isDark
+                                    ? 'rgba(217, 119, 6, 0.22)'
+                                    : '#FEF3C7',
+                                  borderColor: isApproved
+                                    ? isDark
+                                      ? 'rgba(16, 185, 129, 0.5)'
+                                      : '#34D399'
+                                    : isRejected
+                                    ? isDark
+                                      ? 'rgba(239, 68, 68, 0.5)'
+                                      : '#F87171'
+                                    : isDark
+                                    ? 'rgba(217, 119, 6, 0.5)'
+                                    : '#F59E0B',
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.gradeBadgeText,
+                                  {
+                                    color: isApproved
+                                      ? isDark
+                                        ? '#34D399'
+                                        : '#065F46'
+                                      : isRejected
+                                      ? isDark
+                                        ? '#F87171'
+                                        : '#991B1B'
+                                      : isDark
+                                      ? '#FBBF24'
+                                      : '#B45309',
+                                  },
+                                ]}
+                              >
+                                {isApproved
+                                  ? 'Approved'
+                                  : isRejected
+                                  ? 'Declined'
+                                  : 'Pending'}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.feedbackBox,
+                              {
+                                backgroundColor: colors.surface,
+                                borderColor: colors.borderLight,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.feedbackLabel,
+                                {
+                                  color: isApproved
+                                    ? isDark
+                                      ? '#34D399'
+                                      : '#065F46'
+                                    : isRejected
+                                    ? isDark
+                                      ? '#F87171'
+                                      : '#991B1B'
+                                    : isDark
+                                    ? '#FBBF24'
+                                    : '#B45309',
+                                },
+                              ]}
+                            >
+                              {isApproved
+                                ? 'Admin Approval Granted'
+                                : isRejected
+                                ? 'Class Application Status'
+                                : 'Awaiting Administrator Review'}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.feedbackText,
+                                {
+                                  color: colors.textPrimary,
+                                  fontStyle: 'normal',
+                                },
+                              ]}
+                            >
+                              {isApproved
+                                ? `Your request to apply for "${req.section}" was approved by the Administrator. You now have full access to assign and publish PE activities to this class.`
+                                : isRejected
+                                ? `Your request to apply for "${req.section}" was declined by the Administrator. You can submit a new request from the Create Activity modal if needed.`
+                                : `Your application for "${req.section}" has been sent to the Administrator and is currently pending approval.`}
+                            </Text>
+                          </View>
+
+                          <View style={styles.cardFooter}>
+                            <Text
+                              style={[
+                                styles.dueText,
+                                { color: colors.textSecondary },
+                              ]}
+                            >
+                              Updated:{' '}
+                              {new Date(
+                                req.reviewedAt || req.requestedAt
+                              ).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric',
+                              })}
+                            </Text>
+
+                            {isApproved && (
+                              <TouchableOpacity
+                                style={[
+                                  styles.actionBtn,
+                                  { backgroundColor: colors.primary },
+                                ]}
+                                onPress={() => {
+                                  if (onOpenCreateActivity) {
+                                    onOpenCreateActivity();
+                                  } else {
+                                    onNavigateTab('activities');
+                                  }
+                                }}
+                                activeOpacity={0.8}
+                              >
+                                <Feather
+                                  name="plus-circle"
+                                  size={12}
+                                  color="#FFFFFF"
+                                  style={{ marginRight: 4 }}
+                                />
+                                <Text style={styles.actionBtnText}>
+                                  Create Activity
+                                </Text>
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
+                {/* Section 2: Submissions Awaiting Grading */}
                 {pendingReviews.length > 0 ? (
                   <View style={styles.sectionContainer}>
                     <View style={styles.sectionHeader}>
@@ -535,7 +970,10 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                       </View>
                     ))}
                   </View>
-                ) : (
+                ) : null}
+
+                {pendingReviews.length === 0 &&
+                teacherClassRequests.length === 0 ? (
                   <View style={styles.emptyContainer}>
                     <View
                       style={[
@@ -566,10 +1004,10 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                         { color: colors.textSecondary },
                       ]}
                     >
-                      No student submissions are currently awaiting your review.
+                      No student submissions or class access updates are currently awaiting your attention.
                     </Text>
                   </View>
-                )}
+                ) : null}
               </>
             ) : (
               /* ADMIN VIEW */

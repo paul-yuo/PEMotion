@@ -9,6 +9,7 @@ import type {
   StudentProfile,
   Submission,
   SyncStatus,
+  TeacherClassAccessRequest,
   TeacherProfile,
   UserProfileRecord,
   UserRole,
@@ -882,8 +883,10 @@ export interface AdminClassModel {
   section: string;
   department: string;
   totalStudents: number;
+  teacherId?: string;
   createdBy?: string;
   createdAt?: string;
+  embeddedClassRequests?: TeacherClassAccessRequest[];
 }
 
 export interface AdminClassValidationResult {
@@ -996,6 +999,8 @@ export function mapClassRowToAdminClassModel(
     section?: string;
     department?: string;
     totalStudents?: number;
+    teacherId?: string;
+    classRequests?: TeacherClassAccessRequest[];
   } | null = null;
 
   if (typeof row.description === 'string') {
@@ -1042,6 +1047,13 @@ export function mapClassRowToAdminClassModel(
       ? row.total_students
       : parsedDesc?.totalStudents ?? 30;
 
+  const rawTeacherId =
+    row.teacher_id
+      ? String(row.teacher_id)
+      : parsedDesc?.teacherId
+      ? String(parsedDesc.teacherId)
+      : undefined;
+
   return {
     id: String(row.id),
     code: rawCode,
@@ -1049,9 +1061,183 @@ export function mapClassRowToAdminClassModel(
     section: rawSection,
     department: rawDepartment,
     totalStudents: rawStudents,
+    teacherId: rawTeacherId,
     createdBy: row.created_by ? String(row.created_by) : undefined,
     createdAt: row.created_at ? String(row.created_at) : undefined,
+    embeddedClassRequests: Array.isArray(parsedDesc?.classRequests)
+      ? parsedDesc!.classRequests
+      : undefined,
   };
+}
+
+/**
+ * Maps a raw `public.teacher_class_requests` row into a `TeacherClassAccessRequest`.
+ */
+export function mapRowToTeacherClassRequest(
+  row: Record<string, unknown>
+): TeacherClassAccessRequest {
+  const teacherName = String(row.teacher_name || row.teacherName || 'Instructor');
+  const rawStatus = String(row.status || 'pending').toLowerCase().trim();
+  const status: ApprovalStatus =
+    rawStatus === 'approved'
+      ? 'approved'
+      : rawStatus === 'rejected'
+      ? 'rejected'
+      : 'pending';
+
+  return {
+    id: String(row.id || generateClientUuid()),
+    teacherId: String(row.teacher_id || row.teacherId || ''),
+    teacherName,
+    teacherEmail: String(row.teacher_email || row.teacherEmail || '')
+      .trim()
+      .toLowerCase(),
+    teacherInitials: String(
+      row.teacher_initials || row.teacherInitials || computeInitials(teacherName)
+    ),
+    instructorId: row.instructor_id
+      ? String(row.instructor_id)
+      : row.instructorId
+      ? String(row.instructorId)
+      : 'FAC-2026-019',
+    department: row.department
+      ? String(row.department)
+      : 'Physical Education Department',
+    section: String(row.section || '').trim(),
+    classId: row.class_id
+      ? String(row.class_id)
+      : row.classId
+      ? String(row.classId)
+      : null,
+    status,
+    requestedAt: String(
+      row.requested_at || row.requestedAt || new Date().toISOString()
+    ),
+    reviewedAt: row.reviewed_at
+      ? String(row.reviewed_at)
+      : row.reviewedAt
+      ? String(row.reviewedAt)
+      : null,
+    reviewedBy: row.reviewed_by
+      ? String(row.reviewed_by)
+      : row.reviewedBy
+      ? String(row.reviewedBy)
+      : null,
+  };
+}
+
+/**
+ * Merges server and local teacher class access requests, deduplicating by
+ * `(teacherEmail || teacherId, section)` and preferring the most recently reviewed/updated record.
+ */
+export function mergeTeacherClassRequests(
+  serverRequests: TeacherClassAccessRequest[],
+  localRequests: TeacherClassAccessRequest[] = []
+): TeacherClassAccessRequest[] {
+  const map = new Map<string, TeacherClassAccessRequest>();
+
+  const makeKey = (req: TeacherClassAccessRequest) => {
+    const teacherKey =
+      (req.teacherEmail || '').trim().toLowerCase() ||
+      (req.teacherId || '').trim();
+    const secKey = (req.section || '').trim().toLowerCase();
+    return `${teacherKey}::${secKey}`;
+  };
+
+  for (const sReq of serverRequests) {
+    const k = makeKey(sReq);
+    if (!k) continue;
+    map.set(k, sReq);
+  }
+
+  for (const lReq of localRequests) {
+    const k = makeKey(lReq);
+    if (!k) continue;
+    const existing = map.get(k);
+    if (!existing) {
+      map.set(k, lReq);
+    } else {
+      const existingTime = new Date(
+        existing.reviewedAt || existing.requestedAt || 0
+      ).getTime();
+      const localTime = new Date(
+        lReq.reviewedAt || lReq.requestedAt || 0
+      ).getTime();
+      if (localTime >= existingTime) {
+        map.set(k, lReq);
+      }
+    }
+  }
+
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime()
+  );
+}
+
+export interface TeacherSectionAccessEvaluation {
+  canSelect: boolean;
+  status: 'assigned' | 'pending' | 'rejected' | 'unassigned';
+  request?: TeacherClassAccessRequest;
+}
+
+/**
+ * Evaluates whether a teacher has approved access to select and publish activities
+ * for a given class `section`.
+ * A teacher can only select `section` if:
+ *  1. An approved `TeacherClassAccessRequest` exists for `(teacher, section)`, OR
+ *  2. The `AdminClassModel` for `section` has `teacherId === teacherProfile.id`.
+ * Otherwise, the section is disabled (`canSelect: false`) and requires requesting admin approval.
+ */
+export function resolveTeacherSectionAccess(
+  section: string,
+  teacherProfile: Partial<UserProfileRecord> | null | undefined,
+  adminClasses: AdminClassModel[] = [],
+  classRequests: TeacherClassAccessRequest[] = []
+): TeacherSectionAccessEvaluation {
+  const normalizedSec = (section || '').trim().toLowerCase();
+  if (!normalizedSec || !teacherProfile) {
+    return { canSelect: false, status: 'unassigned' };
+  }
+
+  const teacherId = (teacherProfile.id || '').trim();
+  const teacherEmail = (teacherProfile.email || '').trim().toLowerCase();
+
+  const matchingReq = classRequests.find((req) => {
+    const reqSec = (req.section || '').trim().toLowerCase();
+    if (reqSec !== normalizedSec) return false;
+    const sameId = Boolean(teacherId && req.teacherId === teacherId);
+    const sameEmail = Boolean(
+      teacherEmail && req.teacherEmail.trim().toLowerCase() === teacherEmail
+    );
+    return sameId || sameEmail;
+  });
+
+  if (matchingReq) {
+    if (matchingReq.status === 'approved') {
+      return { canSelect: true, status: 'assigned', request: matchingReq };
+    }
+    if (matchingReq.status === 'pending') {
+      return { canSelect: false, status: 'pending', request: matchingReq };
+    }
+    if (matchingReq.status === 'rejected') {
+      return { canSelect: false, status: 'rejected', request: matchingReq };
+    }
+  }
+
+  const matchingClass = adminClasses.find(
+    (c) => c.section.trim().toLowerCase() === normalizedSec
+  );
+  if (
+    matchingClass &&
+    matchingClass.teacherId &&
+    teacherId &&
+    matchingClass.teacherId === teacherId
+  ) {
+    return { canSelect: true, status: 'assigned' };
+  }
+
+  return { canSelect: false, status: 'unassigned' };
 }
 
 /**
@@ -1217,4 +1403,89 @@ export function filterStudentSectionActivityRows<
 export function getUserCacheKey(userId: string): string {
   return `@pemotion/phase3/user_cache_v1:${userId}`;
 }
+
+export interface DeduplicatedActivityRowsResult<
+  T extends Record<string, unknown>
+> {
+  uniqueRows: T[];
+  duplicateIds: string[];
+}
+
+/**
+ * Deduplicates raw `public.activities` rows (assumed ordered by `created_at` descending)
+ * by `(lower(trim(section)), lower(trim(exercise_type)), lower(trim(title)))` and filters
+ * out any locally deleted activity IDs.
+ * Keeps the row that has student submissions (if any) or the newest row, and returns
+ * `duplicateIds` so duplicate rows can also be removed from Supabase `public.activities`.
+ */
+export function deduplicateActivityRows<T extends Record<string, unknown>>(
+  rows: T[],
+  activityIdsWithSubmissions: Set<string> = new Set(),
+  deletedActivityIds: Set<string> = new Set()
+): DeduplicatedActivityRowsResult<T> {
+  const seenByKey = new Map<string, { index: number; row: T }>();
+  const uniqueRows: T[] = [];
+  const duplicateIds: string[] = [];
+
+  for (const row of rows) {
+    const rowId = String(row.id || '').trim();
+    if (rowId && deletedActivityIds.has(rowId)) {
+      continue;
+    }
+
+    const sectionKey = String(row.section || 'BSIT 1A - PE 1')
+      .trim()
+      .toLowerCase();
+    const exerciseKey = String(row.exercise_type || row.title || '')
+      .trim()
+      .toLowerCase();
+    const titleKey = String(row.title || exerciseKey)
+      .trim()
+      .toLowerCase();
+    const compositeKey = `${sectionKey}::${exerciseKey}::${titleKey}`;
+
+    const existing = seenByKey.get(compositeKey);
+    if (!existing) {
+      seenByKey.set(compositeKey, { index: uniqueRows.length, row });
+      uniqueRows.push(row);
+    } else {
+      const existingId = String(existing.row.id || '').trim();
+      const existingHasSubs = Boolean(
+        existingId && activityIdsWithSubmissions.has(existingId)
+      );
+      const currentHasSubs = Boolean(
+        rowId && activityIdsWithSubmissions.has(rowId)
+      );
+
+      if (currentHasSubs && !existingHasSubs) {
+        // Prefer the row that has student submissions and mark the unsubmitted duplicate for cleanup
+        if (existingId) {
+          duplicateIds.push(existingId);
+        }
+        uniqueRows[existing.index] = row;
+        seenByKey.set(compositeKey, { index: existing.index, row });
+      } else {
+        if (rowId) {
+          duplicateIds.push(rowId);
+        }
+      }
+    }
+  }
+
+  return { uniqueRows, duplicateIds };
+}
+
+/**
+ * Computes the accurate student notification count without double-counting
+ * pending activities that also fall within the 2–3 day deadline reminder window.
+ */
+export function computeStudentNotificationCount(
+  pendingActivities: Pick<Activity, 'id'>[],
+  gradedSubmissions: Pick<Submission, 'id'>[] = []
+): number {
+  const uniquePendingIds = new Set(pendingActivities.map((a) => a.id));
+  const uniqueGradedIds = new Set(gradedSubmissions.map((s) => s.id));
+  return uniquePendingIds.size + uniqueGradedIds.size;
+}
+
 

@@ -10,6 +10,7 @@ import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Activity } from '../../types';
+import { evaluateDeadlineReminder } from '../../utils/deadlineReminder';
 import { Input } from '../../components/common/Input';
 import { FilterTabs } from '../../components/common/FilterTabs';
 import { Card } from '../../components/common/Card';
@@ -26,7 +27,7 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
   onSelectActivity,
   onRefresh,
 }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
 
@@ -95,32 +96,50 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
             </Text>
           </View>
         ) : (
-          filteredActivities.map((activity) => (
-            <Card key={activity.id} style={styles.activityCard}>
-              <View style={styles.cardHeader}>
-                <View>
-                  <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>
-                  <Text style={[styles.activityTarget, { color: colors.textSecondary }]}>{activity.targetDescription}</Text>
-                  <Text style={[styles.activityDeadline, { color: colors.textMuted }]}>Due {activity.dueDate}</Text>
+          filteredActivities.map((activity) => {
+            const rem = evaluateDeadlineReminder(activity);
+            return (
+              <Card key={activity.id} style={styles.activityCard}>
+                <View style={styles.cardHeader}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>
+                    <Text style={[styles.activityTarget, { color: colors.textSecondary }]}>{activity.targetDescription}</Text>
+                    <Text
+                      style={[
+                        styles.activityDeadline,
+                        {
+                          color: rem?.isWithinReminderWindow
+                            ? isDark
+                              ? '#FBBF24'
+                              : '#B45309'
+                            : colors.textMuted,
+                          fontWeight: rem?.isWithinReminderWindow ? '700' : '400',
+                        },
+                      ]}
+                    >
+                      Due {activity.dueDate}
+                      {rem?.isWithinReminderWindow ? ` • ${rem.shortLabel}` : ''}
+                    </Text>
+                  </View>
+                  <Badge status={activity.isCompletedByStudent ? 'Completed' : activity.status} />
                 </View>
-                <Badge status={activity.isCompletedByStudent ? 'Completed' : activity.status} />
-              </View>
 
-              <TouchableOpacity
-                style={[
-                  styles.detailButton,
-                  {
-                    borderColor: colors.border,
-                    backgroundColor: colors.surfaceSubtle,
-                  },
-                ]}
-                onPress={() => onSelectActivity(activity)}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.detailButtonText, { color: colors.primary }]}>View Details</Text>
-              </TouchableOpacity>
-            </Card>
-          ))
+                <TouchableOpacity
+                  style={[
+                    styles.detailButton,
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.surfaceSubtle,
+                    },
+                  ]}
+                  onPress={() => onSelectActivity(activity)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.detailButtonText, { color: colors.primary }]}>View Details</Text>
+                </TouchableOpacity>
+              </Card>
+            );
+          })
         )}
       </ScrollView>
     </View>

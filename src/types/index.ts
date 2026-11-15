@@ -163,3 +163,20 @@ export interface UserProfileRecord {
   avatarUrl?: string | null;
   createdAt?: string;
 }
+
+export interface TeacherClassAccessRequest {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  teacherEmail: string;
+  teacherInitials: string;
+  instructorId?: string;
+  department?: string;
+  section: string;
+  classId?: string | null;
+  status: ApprovalStatus;
+  requestedAt: string;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+}
+

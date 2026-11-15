@@ -20,7 +20,8 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
   <script type="module">
     const VISION_BUNDLE_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
     const VISION_WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-    const POSE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task";
+    const POSE_MODEL_LITE_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+    const POSE_MODEL_FULL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task";
 
     let poseLandmarker = null;
     let isBusy = false;
@@ -37,6 +38,20 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
       } catch (e) {}
     }
 
+    async function createLandmarkerWithFallback(PoseLandmarker, vision, delegate, modelUrl) {
+      return await PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: modelUrl,
+          delegate: delegate
+        },
+        runningMode: "VIDEO",
+        numPoses: 1,
+        minPoseDetectionConfidence: 0.35,
+        minPosePresenceConfidence: 0.35,
+        minTrackingConfidence: 0.35
+      });
+    }
+
     async function initPoseLandmarker() {
       try {
         sendToRN({ type: "STATUS", status: "loading_model", message: "Loading MediaPipe Pose Landmarker model..." });
@@ -46,37 +61,25 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
         const vision = await FilesetResolver.forVisionTasks(VISION_WASM_URL);
 
         try {
-          poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: POSE_MODEL_URL,
-              delegate: "GPU"
-            },
-            runningMode: "VIDEO",
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.5,
-            minPosePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5
-          });
+          try {
+            poseLandmarker = await createLandmarkerWithFallback(PoseLandmarker, vision, "GPU", POSE_MODEL_LITE_URL);
+          } catch (liteGpuErr) {
+            poseLandmarker = await createLandmarkerWithFallback(PoseLandmarker, vision, "GPU", POSE_MODEL_FULL_URL);
+          }
           activeDelegate = "GPU";
         } catch (gpuError) {
           console.warn("MediaPipe GPU delegate unavailable, falling back to CPU", gpuError);
-          poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: POSE_MODEL_URL,
-              delegate: "CPU"
-            },
-            runningMode: "VIDEO",
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.5,
-            minPosePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5
-          });
+          try {
+            poseLandmarker = await createLandmarkerWithFallback(PoseLandmarker, vision, "CPU", POSE_MODEL_LITE_URL);
+          } catch (liteCpuErr) {
+            poseLandmarker = await createLandmarkerWithFallback(PoseLandmarker, vision, "CPU", POSE_MODEL_FULL_URL);
+          }
           activeDelegate = "CPU";
         }
 
         sendToRN({
           type: "MODEL_READY",
-          model: "pose_landmarker_full (33 body landmarks)",
+          model: "pose_landmarker (33 body landmarks)",
           delegate: activeDelegate
         });
       } catch (err) {
@@ -108,9 +111,12 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
         const tDecodeEnd = performance.now();
         const decodeDurationMs = Math.round(tDecodeEnd - tDecodeStart);
         try {
-          const targetWidth = 480;
-          const scale = targetWidth / (img.width || 480);
-          const targetHeight = Math.max(1, Math.round((img.height || 480) * scale));
+          const srcW = img.naturalWidth || img.width || 320;
+          const srcH = img.naturalHeight || img.height || 420;
+          const maxDim = 320;
+          const scale = maxDim / Math.max(srcW, srcH, 1);
+          const targetWidth = Math.max(1, Math.round(srcW * scale));
+          const targetHeight = Math.max(1, Math.round(srcH * scale));
           if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
             canvas.width = targetWidth;
             canvas.height = targetHeight;
@@ -125,7 +131,29 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
           lastVideoTimestamp = videoTimestamp;
 
           const tInferStart = performance.now();
-          const result = poseLandmarker.detectForVideo(canvas, videoTimestamp);
+          let result = poseLandmarker.detectForVideo(canvas, videoTimestamp);
+          let effectiveFrameW = srcW;
+          let effectiveFrameH = srcH;
+
+          // Fallback for Android devices where raw camera buffer is unrotated landscape (srcW > srcH)
+          if ((!result || !result.landmarks || result.landmarks.length === 0) && srcW > srcH) {
+            const rotW = targetHeight;
+            const rotH = targetWidth;
+            canvas.width = rotW;
+            canvas.height = rotH;
+            ctx.save();
+            ctx.translate(rotW / 2, rotH / 2);
+            ctx.rotate(-Math.PI / 2);
+            ctx.drawImage(img, -targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight);
+            ctx.restore();
+            lastVideoTimestamp = videoTimestamp + 1;
+            result = poseLandmarker.detectForVideo(canvas, lastVideoTimestamp);
+            if (result && result.landmarks && result.landmarks.length > 0) {
+              effectiveFrameW = srcH;
+              effectiveFrameH = srcW;
+            }
+          }
+
           const tInferEnd = performance.now();
           const inferDurationMs = Math.round(tInferEnd - tInferStart);
 
@@ -145,6 +173,8 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
             frameId: frameId || 0,
             inferDurationMs,
             decodeDurationMs,
+            frameWidth: effectiveFrameW,
+            frameHeight: effectiveFrameH,
             delegate: activeDelegate,
             landmarks: poseLandmarks
           });

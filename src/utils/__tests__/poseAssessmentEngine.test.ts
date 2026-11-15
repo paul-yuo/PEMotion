@@ -948,5 +948,39 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
   console.log('✓ Test 26 passed: buildSessionSummary and calculateRubricBreakdown harmonized when rubric is undefined');
 }
 
-console.log('ALL 26 POSE ENGINE HARDENING TESTS PASSED!');
+// 27. Indoor / Dark-Clothing Visibility Resilience & Low-FPS Mobile Camera Cadence (dtMs >= 320ms)
+{
+  const squatAnalyzer = new ExercisePoseAnalyzer('Squat', 20);
+  let t = 1000;
+
+  // Simulate standing in dark cargo pants & black socks indoors:
+  // Shoulders & hips have 0.88 visibility, while knees & ankles have 0.30 visibility (< 0.45)
+  const makeDarkPantsPose = (kneeAngle: number): PoseLandmark[] => {
+    const lm = buildLegPose(kneeAngle);
+    lm[25] = { ...lm[25], visibility: 0.30 };
+    lm[26] = { ...lm[26], visibility: 0.30 };
+    lm[27] = { ...lm[27], visibility: 0.28 };
+    lm[28] = { ...lm[28], visibility: 0.28 };
+    return lm;
+  };
+
+  // Frame 1 & 2: Standing ready at real mobile capture interval (dtMs = 500ms)
+  const s1 = squatAnalyzer.processFrame(makeDarkPantsPose(175), (t += 500));
+  const s2 = squatAnalyzer.processFrame(makeDarkPantsPose(175), (t += 500));
+  assertEqual(s1.isBodyVisible, true, 'Dark pants/socks pose with visible torso and 0.28-0.30 leg visibility must remain visible');
+  assertEqual(s2.phase, 'ready', 'Standing frame must enter ready phase');
+
+  // Frame 3 & 4: Squat bottom at 500ms mobile capture interval
+  squatAnalyzer.processFrame(makeDarkPantsPose(92), (t += 500));
+  const sBottom = squatAnalyzer.processFrame(makeDarkPantsPose(92), (t += 500));
+  assertEqual(sBottom.phase, 'bottom', 'Mobile cadence squat bottom must confirm bottom phase');
+
+  // Frame 5 & 6: Stand back up to 175°
+  squatAnalyzer.processFrame(makeDarkPantsPose(175), (t += 500));
+  const sUp = squatAnalyzer.processFrame(makeDarkPantsPose(175), (t += 500));
+  assertEqual(sUp.repCount, 1, 'Full squat cycle in indoor lighting with dark clothing at 2 FPS must count 1 rep');
+  console.log('✓ Test 27 passed: Indoor dark-clothing visibility resilience and low-FPS mobile rep counting verified');
+}
+
+console.log('ALL 27 POSE ENGINE HARDENING TESTS PASSED!');
 
