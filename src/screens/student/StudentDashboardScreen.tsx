@@ -18,6 +18,7 @@ import {
 import { Header } from '../../components/common/Header';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
+import { PressableScale } from '../../components/common/ScreenTransition';
 
 interface StudentDashboardScreenProps {
   profile: StudentProfile;
@@ -122,7 +123,8 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
 
         {/* 2-3 Days Before Deadline Student Reminder Banner */}
         {deadlineReminders.length > 0 ? (
-          <TouchableOpacity
+          <PressableScale
+            scaleTo={0.98}
             style={[
               styles.errorBanner,
               {
@@ -135,7 +137,6 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
               },
             ]}
             onPress={() => onSelectActivity(deadlineReminders[0].activity)}
-            activeOpacity={0.85}
           >
             <Feather
               name="bell"
@@ -176,7 +177,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
                 Start
               </Text>
             </View>
-          </TouchableOpacity>
+          </PressableScale>
         ) : null}
 
         {/* Your Progress Section */}
@@ -207,7 +208,9 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
         </View>
 
         <View style={styles.progressRow}>
-          <View
+          <PressableScale
+            scaleTo={0.98}
+            onPress={() => onNavigateTab('activities')}
             style={[
               styles.progressCard,
               {
@@ -218,8 +221,10 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
           >
             <Text style={[styles.progressNumber, { color: colors.textPrimary }]}>{assignedCount}</Text>
             <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>Assigned</Text>
-          </View>
-          <View
+          </PressableScale>
+          <PressableScale
+            scaleTo={0.98}
+            onPress={() => onNavigateTab('results')}
             style={[
               styles.progressCard,
               {
@@ -230,8 +235,10 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
           >
             <Text style={[styles.progressNumber, { color: colors.textPrimary }]}>{completedCount}</Text>
             <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>Completed</Text>
-          </View>
-          <View
+          </PressableScale>
+          <PressableScale
+            scaleTo={0.98}
+            onPress={() => onNavigateTab('activities')}
             style={[
               styles.progressCard,
               {
@@ -242,7 +249,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
           >
             <Text style={[styles.progressNumber, { color: colors.textPrimary }]}>{pendingCount}</Text>
             <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>Pending</Text>
-          </View>
+          </PressableScale>
         </View>
 
         {/* Your Activities Section */}
@@ -265,7 +272,11 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
           activities.map((activity) => {
             const rem = evaluateDeadlineReminder(activity);
             return (
-              <Card key={activity.id} style={styles.activityCard}>
+              <Card
+                key={activity.id}
+                style={styles.activityCard}
+                onPress={() => onSelectActivity(activity)}
+              >
                 <View style={styles.activityMain}>
                   <View style={styles.activityLeft}>
                     <View style={styles.titleRow}>

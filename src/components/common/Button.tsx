@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   TouchableOpacity,
   Text,
   StyleSheet,
   ActivityIndicator,
+  Animated,
   ViewStyle,
   TextStyle,
 } from 'react-native';
@@ -34,6 +35,27 @@ export const Button: React.FC<ButtonProps> = ({
   icon,
 }) => {
   const { colors } = useTheme();
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const isDisabled = disabled || loading;
+
+  const handlePressIn = () => {
+    if (isDisabled) return;
+    Animated.timing(scaleAnim, {
+      toValue: 0.96,
+      duration: 80,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const handlePressOut = () => {
+    if (isDisabled) return;
+    Animated.spring(scaleAnim, {
+      toValue: 1,
+      bounciness: 6,
+      speed: 16,
+      useNativeDriver: true,
+    }).start();
+  };
 
   const getContainerStyle = (): ViewStyle => {
     switch (variant) {
@@ -105,30 +127,41 @@ export const Button: React.FC<ButtonProps> = ({
         style,
       ]}
       onPress={onPress}
-      disabled={disabled || loading}
-      activeOpacity={0.8}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      disabled={isDisabled}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
     >
-      {loading ? (
-        <ActivityIndicator
-          size="small"
-          color={variant === 'outline' ? colors.primary : colors.textInverse}
-        />
-      ) : (
-        <>
-          {icon}
-          <Text
-            style={[
-              styles.baseText,
-              getTextStyle(),
-              disabled && { color: colors.textMuted },
-              icon ? { marginLeft: SPACING.xs } : null,
-              textStyle,
-            ]}
-          >
-            {title}
-          </Text>
-        </>
-      )}
+      <Animated.View
+        style={[
+          styles.contentWrapper,
+          { transform: [{ scale: scaleAnim }] },
+        ]}
+      >
+        {loading ? (
+          <ActivityIndicator
+            size="small"
+            color={variant === 'outline' ? colors.primary : colors.textInverse}
+          />
+        ) : (
+          <>
+            {icon}
+            <Text
+              style={[
+                styles.baseText,
+                getTextStyle(),
+                disabled && { color: colors.textMuted },
+                icon ? { marginLeft: SPACING.xs } : null,
+                textStyle,
+              ]}
+            >
+              {title}
+            </Text>
+          </>
+        )}
+      </Animated.View>
     </TouchableOpacity>
   );
 };
@@ -139,6 +172,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: RADIUS.md,
+  },
+  contentWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   disabledContainer: {
     opacity: 0.5,

@@ -1,5 +1,13 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  Platform,
+  Animated,
+  Easing,
+} from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
@@ -17,6 +25,116 @@ interface BottomTabBarProps {
   onSelectTab: (tabKey: string) => void;
   badgeCount?: number;
 }
+
+interface AnimatedTabButtonProps {
+  tab: TabItem;
+  isActive: boolean;
+  showBadge: boolean;
+  badgeCount: number;
+  activeColor: string;
+  inactiveColor: string;
+  onPress: () => void;
+}
+
+const AnimatedTabButton: React.FC<AnimatedTabButtonProps> = ({
+  tab,
+  isActive,
+  showBadge,
+  badgeCount,
+  activeColor,
+  inactiveColor,
+  onPress,
+}) => {
+  const iconScaleAnim = useRef(new Animated.Value(1)).current;
+  const dotScaleAnim = useRef(new Animated.Value(isActive ? 1 : 0)).current;
+  const wasActiveRef = useRef(isActive);
+
+  useEffect(() => {
+    if (isActive && !wasActiveRef.current) {
+      iconScaleAnim.stopAnimation();
+      iconScaleAnim.setValue(1.15);
+      Animated.spring(iconScaleAnim, {
+        toValue: 1,
+        bounciness: 8,
+        speed: 20,
+        useNativeDriver: true,
+      }).start();
+    }
+    wasActiveRef.current = isActive;
+
+    Animated.timing(dotScaleAnim, {
+      toValue: isActive ? 1 : 0,
+      duration: 150,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [isActive, iconScaleAnim, dotScaleAnim]);
+
+  const handlePress = () => {
+    if (isActive) {
+      iconScaleAnim.stopAnimation();
+      iconScaleAnim.setValue(1.12);
+      Animated.spring(iconScaleAnim, {
+        toValue: 1,
+        bounciness: 7,
+        speed: 20,
+        useNativeDriver: true,
+      }).start();
+    }
+    onPress();
+  };
+
+  return (
+    <TouchableOpacity
+      style={styles.tabButton}
+      onPress={handlePress}
+      activeOpacity={0.75}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: isActive }}
+    >
+      <Animated.View
+        style={[
+          styles.iconContainer,
+          { transform: [{ scale: iconScaleAnim }] },
+        ]}
+      >
+        <Feather
+          name={tab.icon}
+          size={22}
+          color={isActive ? activeColor : inactiveColor}
+        />
+        {showBadge ? (
+          <View style={styles.tabBadge}>
+            <Text style={styles.tabBadgeText}>
+              {badgeCount > 99 ? '99+' : badgeCount}
+            </Text>
+          </View>
+        ) : null}
+      </Animated.View>
+      <Text
+        style={[
+          styles.tabLabel,
+          { color: inactiveColor },
+          isActive ? { color: activeColor, fontWeight: '700' } : null,
+        ]}
+      >
+        {tab.label}
+      </Text>
+      <View style={styles.indicatorSlot}>
+        <Animated.View
+          style={[
+            styles.activeDot,
+            {
+              backgroundColor: activeColor,
+              opacity: dotScaleAnim,
+              transform: [{ scale: dotScaleAnim }],
+            },
+          ]}
+        />
+      </View>
+    </TouchableOpacity>
+  );
+};
 
 export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   role,
@@ -70,36 +188,16 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
         const showBadge = tab.key === 'approvals' && badgeCount > 0;
 
         return (
-          <TouchableOpacity
+          <AnimatedTabButton
             key={tab.key}
-            style={styles.tabButton}
+            tab={tab}
+            isActive={isActive}
+            showBadge={showBadge}
+            badgeCount={badgeCount}
+            activeColor={colors.primary}
+            inactiveColor={colors.textMuted}
             onPress={() => onSelectTab(tab.key)}
-            activeOpacity={0.7}
-          >
-            <View style={styles.iconContainer}>
-              <Feather
-                name={tab.icon}
-                size={22}
-                color={isActive ? colors.primary : colors.textMuted}
-              />
-              {showBadge ? (
-                <View style={styles.tabBadge}>
-                  <Text style={styles.tabBadgeText}>
-                    {badgeCount > 99 ? '99+' : badgeCount}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-            <Text
-              style={[
-                styles.tabLabel,
-                { color: colors.textMuted },
-                isActive ? { color: colors.primary, fontWeight: '700' } : null,
-              ]}
-            >
-              {tab.label}
-            </Text>
-          </TouchableOpacity>
+          />
         );
       })}
     </View>
@@ -147,5 +245,16 @@ const styles = StyleSheet.create({
     fontSize: 10,
     marginTop: 3,
     fontWeight: '500',
+  },
+  indicatorSlot: {
+    height: 6,
+    marginTop: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
   },
 });

@@ -25,6 +25,7 @@ export interface CameraCoordinatorConfig {
 export class CameraLifecycleCoordinator {
   private state: CameraCaptureState = 'idle';
   private cameraLifecycleGen: number = 1;
+  private captureSequence: number = 0;
   private activeCaptureId: number = 0;
   private activeCaptureGen: number = 0;
   private isNativeCapturePending: boolean = false;
@@ -86,7 +87,8 @@ export class CameraLifecycleCoordinator {
     if (!this.canStartCapture()) {
       return null;
     }
-    this.activeCaptureId += 1;
+    this.captureSequence += 1;
+    this.activeCaptureId = this.captureSequence;
     this.activeCaptureGen = this.cameraLifecycleGen;
     this.isNativeCapturePending = true;
     this.state = 'capturing';

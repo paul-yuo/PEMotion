@@ -109,6 +109,7 @@ export const CameraAssessmentPreviewModal: React.FC<
   const overlayExpirationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const captureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedInModalRef = useRef(false);
+  const activeSessionKeyRef = useRef<string | null>(null);
 
   // Telemetry accumulation refs
   const droppedFramesCountRef = useRef(0);
@@ -128,6 +129,59 @@ export const CameraAssessmentPreviewModal: React.FC<
       parseTargetValue(activity.exerciseType, activity.targetDescription)
     : 15;
   const isPlank = activity?.exerciseType === 'Plank';
+
+  const updateTelemetryHud = useCallback(
+    (
+      now: number,
+      latestFrameId: number = lastProcessedFrameIdRef.current,
+      latestLatencyMs: number = 0,
+      delegateName?: string
+    ) => {
+      if (now - lastTelemetryUpdateRef.current < 400) return;
+      lastTelemetryUpdateRef.current = now;
+      const oneSecAgo = now - 1000;
+      processedFrameTimestampsRef.current =
+        processedFrameTimestampsRef.current.filter((t) => t >= oneSecAgo);
+      capturedFrameTimestampsRef.current =
+        capturedFrameTimestampsRef.current.filter((t) => t >= oneSecAgo);
+
+      const currentFps = processedFrameTimestampsRef.current.length;
+      const currentCamFps = capturedFrameTimestampsRef.current.length;
+
+      const avg = (arr: number[]) =>
+        arr.length > 0 ? arr.reduce((acc, v) => acc + v, 0) / arr.length : 0;
+
+      const maxInfer =
+        inferDurationAccumulatorRef.current.length > 0
+          ? Math.max(...inferDurationAccumulatorRef.current)
+          : 0;
+
+      let memoryMB: number | undefined;
+      try {
+        const heap = (globalThis as any).performance?.memory?.usedJSHeapSize;
+        if (typeof heap === 'number' && heap > 0) {
+          memoryMB = Math.round(heap / (1024 * 1024));
+        }
+      } catch {}
+
+      setTelemetry((prev) => ({
+        effectiveFps: currentFps,
+        cameraFps: currentCamFps,
+        averageLatencyMs: avg(latencyAccumulatorRef.current),
+        landmarkAgeMs: latestLatencyMs,
+        averageInferMs: avg(inferDurationAccumulatorRef.current),
+        maxInferMs: maxInfer,
+        averageDecodeMs: avg(decodeDurationAccumulatorRef.current),
+        averageCaptureMs: avg(captureDurationAccumulatorRef.current),
+        droppedFrames: droppedFramesCountRef.current,
+        processingErrors: processingErrorsCountRef.current,
+        totalProcessedFrames: latestFrameId,
+        delegate: delegateName || prev.delegate || modelDelegate,
+        memoryUsageMB: memoryMB ?? prev.memoryUsageMB,
+      }));
+    },
+    [modelDelegate]
+  );
 
   const stopCaptureLoop = useCallback((fullStop: boolean = false) => {
     isLoopActiveRef.current = false;
@@ -155,6 +209,9 @@ export const CameraAssessmentPreviewModal: React.FC<
       clearTimeout(overlayExpirationTimerRef.current);
       overlayExpirationTimerRef.current = null;
     }
+    webViewRef.current?.injectJavaScript(
+      'window.resetFrameProcessing && window.resetFrameProcessing(); true;'
+    );
   }, []);
 
   // Pause capture loop when mobile app enters background or is inactive
@@ -168,55 +225,106 @@ export const CameraAssessmentPreviewModal: React.FC<
     return () => sub.remove();
   }, [stopCaptureLoop]);
 
-  // Initialize or reset analyzer when modal opens or activity changes
+  // Request camera permission when modal opens if not yet granted
+  useEffect(() => {
+    if (visible && !permission?.granted && permission?.canAskAgain !== false) {
+      requestPermission();
+    }
+  }, [visible, permission?.granted, permission?.canAskAgain, requestPermission]);
+
+  // Initialize or reset analyzer ONLY when modal opens or activity changes
+  // (never wipe isCameraReady when permission or callback references update while open)
   useEffect(() => {
     isMountedInModalRef.current = visible;
     if (visible && activity) {
-      const target =
-        activity.targetValue ??
-        parseTargetValue(activity.exerciseType, activity.targetDescription);
-      analyzerRef.current = new ExercisePoseAnalyzer(activity.exerciseType, target);
-      coordinatorRef.current.pauseCaptureLoop();
-      setLandmarks([]);
-      setSnapshot(null);
-      setCameraMountError(null);
-      setIsCameraReady(false);
-      setIsSwitchingCamera(false);
-      setCameraRecoveryState('ready');
-      setIsAssessmentActive(false);
-      setElapsedSessionSeconds(0);
-      frameSequenceRef.current = 0;
-      lastProcessedFrameIdRef.current = 0;
-      droppedFramesCountRef.current = 0;
-      processingErrorsCountRef.current = 0;
-      lastLandmarkTimestampRef.current = 0;
-      capturedFrameTimestampsRef.current = [];
-      processedFrameTimestampsRef.current = [];
-      latencyAccumulatorRef.current = [];
-      inferDurationAccumulatorRef.current = [];
-      decodeDurationAccumulatorRef.current = [];
-      captureDurationAccumulatorRef.current = [];
-
-      if (!permission?.granted && permission?.canAskAgain !== false) {
-        requestPermission();
+      const sessionKey = `${activity.id}:${activity.exerciseType}`;
+      if (activeSessionKeyRef.current !== sessionKey) {
+        activeSessionKeyRef.current = sessionKey;
+        const target =
+          activity.targetValue ??
+          parseTargetValue(activity.exerciseType, activity.targetDescription);
+        analyzerRef.current = new ExercisePoseAnalyzer(activity.exerciseType, target);
+        const nextGen = coordinatorRef.current.triggerManualRecovery();
+        setCameraKey(nextGen);
+        setLandmarks([]);
+        setSnapshot(null);
+        setCameraMountError(null);
+        setIsCameraReady(false);
+        setIsSwitchingCamera(false);
+        setCameraRecoveryState('ready');
+        setIsAssessmentActive(false);
+        setElapsedSessionSeconds(0);
+        frameSequenceRef.current = 0;
+        lastProcessedFrameIdRef.current = 0;
+        droppedFramesCountRef.current = 0;
+        processingErrorsCountRef.current = 0;
+        lastLandmarkTimestampRef.current = 0;
+        capturedFrameTimestampsRef.current = [];
+        processedFrameTimestampsRef.current = [];
+        latencyAccumulatorRef.current = [];
+        inferDurationAccumulatorRef.current = [];
+        decodeDurationAccumulatorRef.current = [];
+        captureDurationAccumulatorRef.current = [];
       }
-    } else {
+    } else if (!visible) {
+      activeSessionKeyRef.current = null;
       stopCaptureLoop(true);
       setIsAssessmentActive(false);
       setIsCameraReady(false);
       setLandmarks([]);
     }
+  }, [visible, activity, stopCaptureLoop]);
 
+  // Ensure cleanup on component unmount
+  useEffect(() => {
     return () => {
-      stopCaptureLoop(false);
+      isMountedInModalRef.current = false;
+      stopCaptureLoop(true);
     };
-  }, [visible, activity, permission?.granted, permission?.canAskAgain, requestPermission, stopCaptureLoop]);
+  }, [stopCaptureLoop]);
+
+  const handleCameraReady = useCallback(() => {
+    coordinatorRef.current.onCameraReady(coordinatorRef.current.getLifecycleGen());
+    setIsCameraReady(true);
+    setIsSwitchingCamera(false);
+    setCameraMountError(null);
+    setCameraRecoveryState('ready');
+  }, []);
+
+  // Fallback readiness guard: if CameraView is mounted with granted permission and onCameraReady
+  // fired before listener attachment or was coalesced by Android CameraX, mark ready after 900ms
+  useEffect(() => {
+    if (
+      !visible ||
+      !permission?.granted ||
+      cameraMountError ||
+      isCameraReady ||
+      cameraRecoveryState === 'camera_unavailable'
+    ) {
+      return;
+    }
+    const fallbackTimer = setTimeout(() => {
+      if (isMountedInModalRef.current && cameraRef.current) {
+        handleCameraReady();
+      }
+    }, 900);
+    return () => clearTimeout(fallbackTimer);
+  }, [
+    visible,
+    permission?.granted,
+    cameraMountError,
+    isCameraReady,
+    cameraKey,
+    cameraRecoveryState,
+    handleCameraReady,
+  ]);
 
   // Session elapsed wall-clock timer (only tracks active tracking time; NEVER increments repetitions)
   useEffect(() => {
     if (
       !visible ||
       !isAssessmentActive ||
+      !isCameraReady ||
       modelStatus !== 'ready' ||
       cameraRecoveryState !== 'ready' ||
       isSwitchingCamera
@@ -227,7 +335,14 @@ export const CameraAssessmentPreviewModal: React.FC<
       setElapsedSessionSeconds((prev) => prev + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [visible, isAssessmentActive, modelStatus, cameraRecoveryState, isSwitchingCamera]);
+  }, [
+    visible,
+    isAssessmentActive,
+    isCameraReady,
+    modelStatus,
+    cameraRecoveryState,
+    isSwitchingCamera,
+  ]);
 
   const handleRestartCamera = useCallback(() => {
     const nextKey = coordinatorRef.current.triggerManualRecovery();
@@ -240,169 +355,189 @@ export const CameraAssessmentPreviewModal: React.FC<
     setSnapshot(null);
   }, []);
 
-  const scheduleNextFrameCapture = useCallback((delayMs: number = 0) => {
-    if (!isLoopActiveRef.current || !isMountedInModalRef.current) return;
-    if (captureTimerRef.current) {
-      clearTimeout(captureTimerRef.current);
-      captureTimerRef.current = null;
-    }
-
-    const executeCapture = async () => {
-      if (
-        !isLoopActiveRef.current ||
-        !isMountedInModalRef.current ||
-        !cameraRef.current ||
-        !coordinatorRef.current.canStartCapture()
-      ) {
-        return;
+  const scheduleNextFrameCapture = useCallback(
+    (delayMs: number = 0) => {
+      if (!isLoopActiveRef.current || !isMountedInModalRef.current) return;
+      if (captureTimerRef.current) {
+        clearTimeout(captureTimerRef.current);
+        captureTimerRef.current = null;
       }
 
-      const ticket = coordinatorRef.current.beginCapture();
-      if (!ticket) {
-        return;
-      }
-      const { captureId, lifecycleGen } = ticket;
-      isFrameInFlightRef.current = true;
-      isTakingPictureRef.current = true;
-      const tCapStart = Date.now();
-
-      // Dedicated pre-capture watchdog (3500ms): bound to this exact captureId and camera generation
-      if (preCaptureWatchdogTimerRef.current) {
-        clearTimeout(preCaptureWatchdogTimerRef.current);
-      }
-      preCaptureWatchdogTimerRef.current = setTimeout(() => {
-        isTakingPictureRef.current = false;
-        isFrameInFlightRef.current = false;
-        droppedFramesCountRef.current += 1;
-        processingErrorsCountRef.current += 1;
-
-        const timeoutResult = coordinatorRef.current.onCaptureTimeout(captureId, lifecycleGen);
-        if (timeoutResult.shouldCircuitBreak) {
-          // Bounded recovery circuit breaker: hardware permanently stalled
-          stopCaptureLoop(false);
-          setCameraRecoveryState('camera_unavailable');
-        } else {
-          // Bounded recovery: Remount native CameraView instance to release locked driver
-          // without resetting consecutiveTimeouts so the circuit breaker trips after 3 consecutive failures
-          const nextKey = coordinatorRef.current.beginAutomaticRecovery();
-          setCameraKey(nextKey);
-          setIsCameraReady(false);
-          setCameraRecoveryState('recovering');
+      const executeCapture = async () => {
+        if (!isLoopActiveRef.current || !isMountedInModalRef.current) {
+          return;
         }
-      }, 3500);
-
-      try {
-        const photo = await cameraRef.current.takePictureAsync({
-          quality: 0.25, // Compact JPEG compression for fast Base64 transfer and 320p landmark detection
-          base64: true,
-          skipProcessing: true,
-          shutterSound: false,
-        });
-
-        // Cancel pre-capture watchdog immediately upon resolution
-        if (preCaptureWatchdogTimerRef.current) {
-          clearTimeout(preCaptureWatchdogTimerRef.current);
-          preCaptureWatchdogTimerRef.current = null;
-        }
-
-        // Strict immutable token validation:
-        // If capture timed out, camera switched, or unmounted, reject stale photo and schedule next capture if active
-        const isValid = coordinatorRef.current.onCaptureSuccess(captureId, lifecycleGen);
-        if (!isValid || !photo?.base64) {
-          isTakingPictureRef.current = false;
-          isFrameInFlightRef.current = false;
-          droppedFramesCountRef.current += 1;
-          if (
-            isLoopActiveRef.current &&
-            isMountedInModalRef.current &&
-            coordinatorRef.current.canStartCapture()
-          ) {
-            scheduleNextFrameCapture(80);
-          }
+        // Never allow a transient ref attachment or in-flight capture to silently kill the loop:
+        // always reschedule if the loop is still active.
+        if (!cameraRef.current || !coordinatorRef.current.canStartCapture()) {
+          scheduleNextFrameCapture(80);
           return;
         }
 
-        // Capture actual dimensions from photo payload (normalized to portrait when viewfinder is portrait)
-        if (
-          typeof photo.width === 'number' &&
-          typeof photo.height === 'number' &&
-          photo.width > 0 &&
-          photo.height > 0
-        ) {
-          capturedImageSizeRef.current = {
-            width: Math.min(photo.width, photo.height),
-            height: Math.max(photo.width, photo.height),
-          };
+        const ticket = coordinatorRef.current.beginCapture();
+        if (!ticket) {
+          scheduleNextFrameCapture(80);
+          return;
         }
+        const { captureId, lifecycleGen } = ticket;
+        isFrameInFlightRef.current = true;
+        isTakingPictureRef.current = true;
+        const tCapStart = Date.now();
 
-        const capDuration = Date.now() - tCapStart;
-        lastCaptureDurationRef.current = capDuration;
-        capturedFrameTimestampsRef.current.push(Date.now());
-        isTakingPictureRef.current = false;
-
-        if (
-          photo.base64 &&
-          isLoopActiveRef.current &&
-          isMountedInModalRef.current &&
-          webViewRef.current
-        ) {
-          const ts = Date.now();
-          const frameId = ++frameSequenceRef.current;
-
-          // Dedicated WebView inference watchdog (5000ms):
-          // Never advances lastProcessedFrameIdRef prematurely so late-finishing valid frames are still accepted
-          if (watchdogTimerRef.current) {
-            clearTimeout(watchdogTimerRef.current);
+        // Dedicated pre-capture watchdog (3500ms): bound to this exact captureId and camera generation
+        if (preCaptureWatchdogTimerRef.current) {
+          clearTimeout(preCaptureWatchdogTimerRef.current);
+        }
+        const localPreCaptureTimer = setTimeout(() => {
+          if (preCaptureWatchdogTimerRef.current === localPreCaptureTimer) {
+            preCaptureWatchdogTimerRef.current = null;
           }
-          watchdogTimerRef.current = setTimeout(() => {
-            isFrameInFlightRef.current = false;
+          isTakingPictureRef.current = false;
+          isFrameInFlightRef.current = false;
+          droppedFramesCountRef.current += 1;
+          processingErrorsCountRef.current += 1;
+          updateTelemetryHud(Date.now());
+
+          const timeoutResult = coordinatorRef.current.onCaptureTimeout(
+            captureId,
+            lifecycleGen
+          );
+          if (timeoutResult.shouldCircuitBreak) {
+            // Bounded recovery circuit breaker: hardware permanently stalled
+            stopCaptureLoop(false);
+            setCameraRecoveryState('camera_unavailable');
+          } else {
+            // Bounded recovery: Remount native CameraView instance to release locked driver
+            // without resetting consecutiveTimeouts so the circuit breaker trips after 3 consecutive failures
+            const nextKey = coordinatorRef.current.beginAutomaticRecovery();
+            setCameraKey(nextKey);
+            setIsCameraReady(false);
+            setCameraRecoveryState('recovering');
+          }
+        }, 3500);
+        preCaptureWatchdogTimerRef.current = localPreCaptureTimer;
+
+        try {
+          // Use skipProcessing: false with 640x480 pictureSize and 0.22 JPEG quality:
+          // On Android (ResolveTakenPicture.kt), skipProcessing: true ignores quality and dumps
+          // a multi-megabyte unrotated raw sensor JPEG. With skipProcessing: false at 640x480,
+          // native code rotates the bitmap upright using EXIF orientation and compresses to ~10KB.
+          const photo = await cameraRef.current.takePictureAsync({
+            quality: 0.22,
+            base64: true,
+            skipProcessing: false,
+            shutterSound: false,
+          });
+
+          // Cancel only THIS capture's pre-capture watchdog upon resolution
+          clearTimeout(localPreCaptureTimer);
+          if (preCaptureWatchdogTimerRef.current === localPreCaptureTimer) {
+            preCaptureWatchdogTimerRef.current = null;
+          }
+
+          // Strict immutable token validation:
+          // If capture timed out, camera switched, or unmounted, reject stale photo and schedule next capture if active
+          const isValid = coordinatorRef.current.onCaptureSuccess(captureId, lifecycleGen);
+          if (!isValid || !photo?.base64) {
+            if (captureId === coordinatorRef.current.getActiveCaptureId()) {
+              isTakingPictureRef.current = false;
+              isFrameInFlightRef.current = false;
+            }
             droppedFramesCountRef.current += 1;
-            webViewRef.current?.injectJavaScript(
-              'window.resetFrameProcessing && window.resetFrameProcessing(); true;'
-            );
+            updateTelemetryHud(Date.now());
             if (isLoopActiveRef.current && isMountedInModalRef.current) {
               scheduleNextFrameCapture(60);
             }
-          }, 5000);
+            return;
+          }
 
-          webViewRef.current.injectJavaScript(
-            `window.processBase64Frame && window.processBase64Frame(${JSON.stringify(
-              photo.base64
-            )}, ${ts}, ${frameId}); true;`
-          );
-        } else {
-          isFrameInFlightRef.current = false;
+          // Capture actual dimensions from photo payload (normalized to portrait when viewfinder is portrait)
+          if (
+            typeof photo.width === 'number' &&
+            typeof photo.height === 'number' &&
+            photo.width > 0 &&
+            photo.height > 0
+          ) {
+            capturedImageSizeRef.current = {
+              width: Math.min(photo.width, photo.height),
+              height: Math.max(photo.width, photo.height),
+            };
+          }
+
+          const capDuration = Date.now() - tCapStart;
+          lastCaptureDurationRef.current = capDuration;
+          capturedFrameTimestampsRef.current.push(Date.now());
+          isTakingPictureRef.current = false;
+
+          if (
+            photo.base64 &&
+            isLoopActiveRef.current &&
+            isMountedInModalRef.current &&
+            webViewRef.current
+          ) {
+            const ts = Date.now();
+            const frameId = ++frameSequenceRef.current;
+
+            // Dedicated WebView inference watchdog (3500ms):
+            // Never advances lastProcessedFrameIdRef prematurely so late-finishing valid frames are still accepted
+            if (watchdogTimerRef.current) {
+              clearTimeout(watchdogTimerRef.current);
+            }
+            watchdogTimerRef.current = setTimeout(() => {
+              isFrameInFlightRef.current = false;
+              droppedFramesCountRef.current += 1;
+              updateTelemetryHud(Date.now());
+              webViewRef.current?.injectJavaScript(
+                'window.resetFrameProcessing && window.resetFrameProcessing(); true;'
+              );
+              if (isLoopActiveRef.current && isMountedInModalRef.current) {
+                scheduleNextFrameCapture(40);
+              }
+            }, 3500);
+
+            webViewRef.current.injectJavaScript(
+              `window.processBase64Frame && window.processBase64Frame(${JSON.stringify(
+                photo.base64
+              )}, ${ts}, ${frameId}); true;`
+            );
+          } else {
+            isFrameInFlightRef.current = false;
+            droppedFramesCountRef.current += 1;
+            updateTelemetryHud(Date.now());
+            scheduleNextFrameCapture(40);
+          }
+        } catch {
+          clearTimeout(localPreCaptureTimer);
+          if (preCaptureWatchdogTimerRef.current === localPreCaptureTimer) {
+            preCaptureWatchdogTimerRef.current = null;
+          }
+          // Only clear coordinator pending state if this failed capture is still the active capture
+          if (
+            captureId === coordinatorRef.current.getActiveCaptureId() &&
+            lifecycleGen === coordinatorRef.current.getLifecycleGen()
+          ) {
+            coordinatorRef.current.pauseCaptureLoop();
+            isTakingPictureRef.current = false;
+            isFrameInFlightRef.current = false;
+          }
           droppedFramesCountRef.current += 1;
-          scheduleNextFrameCapture(60);
-        }
-      } catch {
-        if (preCaptureWatchdogTimerRef.current) {
-          clearTimeout(preCaptureWatchdogTimerRef.current);
-          preCaptureWatchdogTimerRef.current = null;
-        }
-        // Reset capture pending lock without tripping circuit breaker on transient CameraX surface busyness
-        coordinatorRef.current.pauseCaptureLoop();
-        isTakingPictureRef.current = false;
-        isFrameInFlightRef.current = false;
-        droppedFramesCountRef.current += 1;
-        processingErrorsCountRef.current += 1;
+          processingErrorsCountRef.current += 1;
+          updateTelemetryHud(Date.now());
 
-        if (
-          coordinatorRef.current.getState() === 'ready' &&
-          isLoopActiveRef.current &&
-          isMountedInModalRef.current
-        ) {
-          scheduleNextFrameCapture(180);
+          if (isLoopActiveRef.current && isMountedInModalRef.current) {
+            scheduleNextFrameCapture(140);
+          }
         }
+      };
+
+      if (delayMs <= 0) {
+        executeCapture();
+      } else {
+        captureTimerRef.current = setTimeout(executeCapture, delayMs);
       }
-    };
-
-    if (delayMs <= 0) {
-      executeCapture();
-    } else {
-      captureTimerRef.current = setTimeout(executeCapture, delayMs);
-    }
-  }, [stopCaptureLoop]);
+    },
+    [stopCaptureLoop, updateTelemetryHud]
+  );
 
   // Manage frame capture loop lifecycle
   useEffect(() => {
@@ -418,6 +553,9 @@ export const CameraAssessmentPreviewModal: React.FC<
     ) {
       if (!isLoopActiveRef.current) {
         isLoopActiveRef.current = true;
+        webViewRef.current?.injectJavaScript(
+          'window.resetFrameProcessing && window.resetFrameProcessing(); true;'
+        );
         scheduleNextFrameCapture(0);
       }
     } else {
@@ -460,6 +598,7 @@ export const CameraAssessmentPreviewModal: React.FC<
             payload.error || 'Unable to load MediaPipe Pose Landmarker model.'
           );
           processingErrorsCountRef.current += 1;
+          updateTelemetryHud(Date.now());
           stopCaptureLoop(false);
         } else if (payload.type === 'POSE_RESULT') {
           const incomingFrameId = Number(payload.frameId || 0);
@@ -470,8 +609,9 @@ export const CameraAssessmentPreviewModal: React.FC<
           // Reject stale frames that completed after a newer frame was already processed
           if (incomingFrameId > 0 && incomingFrameId < lastProcessedFrameIdRef.current) {
             droppedFramesCountRef.current += 1;
+            updateTelemetryHud(now, lastProcessedFrameIdRef.current, latencyMs, payload.delegate);
             if (isLoopActiveRef.current) {
-              scheduleNextFrameCapture(30);
+              scheduleNextFrameCapture(10);
             }
             return;
           }
@@ -508,53 +648,7 @@ export const CameraAssessmentPreviewModal: React.FC<
             captureDurationAccumulatorRef.current.shift();
           }
 
-          // Throttle UI telemetry state updates to at most once every 500ms
-          if (now - lastTelemetryUpdateRef.current >= 500) {
-            lastTelemetryUpdateRef.current = now;
-            const oneSecAgo = now - 1000;
-            // Prune timestamps older than 1s
-            processedFrameTimestampsRef.current =
-              processedFrameTimestampsRef.current.filter((t) => t >= oneSecAgo);
-            capturedFrameTimestampsRef.current =
-              capturedFrameTimestampsRef.current.filter((t) => t >= oneSecAgo);
-
-            const currentFps = processedFrameTimestampsRef.current.length;
-            const currentCamFps = capturedFrameTimestampsRef.current.length;
-
-            const avg = (arr: number[]) =>
-              arr.length > 0
-                ? arr.reduce((acc, v) => acc + v, 0) / arr.length
-                : 0;
-
-            const maxInfer =
-              inferDurationAccumulatorRef.current.length > 0
-                ? Math.max(...inferDurationAccumulatorRef.current)
-                : 0;
-
-            let memoryMB: number | undefined;
-            try {
-              const heap = (globalThis as any).performance?.memory?.usedJSHeapSize;
-              if (typeof heap === 'number' && heap > 0) {
-                memoryMB = Math.round(heap / (1024 * 1024));
-              }
-            } catch {}
-
-            setTelemetry({
-              effectiveFps: currentFps,
-              cameraFps: currentCamFps,
-              averageLatencyMs: avg(latencyAccumulatorRef.current),
-              landmarkAgeMs: latencyMs,
-              averageInferMs: avg(inferDurationAccumulatorRef.current),
-              maxInferMs: maxInfer,
-              averageDecodeMs: avg(decodeDurationAccumulatorRef.current),
-              averageCaptureMs: avg(captureDurationAccumulatorRef.current),
-              droppedFrames: droppedFramesCountRef.current,
-              processingErrors: processingErrorsCountRef.current,
-              totalProcessedFrames: incomingFrameId,
-              delegate: payload.delegate || modelDelegate,
-              memoryUsageMB: memoryMB,
-            });
-          }
+          updateTelemetryHud(now, incomingFrameId, latencyMs, payload.delegate);
 
           const detected: PoseLandmark[] = Array.isArray(payload.landmarks)
             ? payload.landmarks
@@ -596,7 +690,7 @@ export const CameraAssessmentPreviewModal: React.FC<
           }
 
           if (isLoopActiveRef.current) {
-            scheduleNextFrameCapture(30);
+            scheduleNextFrameCapture(10);
           }
         } else if (
           payload.type === 'FRAME_SKIPPED' ||
@@ -606,18 +700,20 @@ export const CameraAssessmentPreviewModal: React.FC<
           if (payload.type === 'DETECT_ERROR') {
             processingErrorsCountRef.current += 1;
           }
+          updateTelemetryHud(Date.now());
           if (isLoopActiveRef.current) {
-            scheduleNextFrameCapture(60);
+            scheduleNextFrameCapture(40);
           }
         }
       } catch {
         processingErrorsCountRef.current += 1;
+        updateTelemetryHud(Date.now());
         if (isLoopActiveRef.current) {
-          scheduleNextFrameCapture(60);
+          scheduleNextFrameCapture(40);
         }
       }
     },
-    [modelDelegate, scheduleNextFrameCapture, stopCaptureLoop]
+    [scheduleNextFrameCapture, stopCaptureLoop, updateTelemetryHud]
   );
 
   const handleToggleFacing = () => {
@@ -648,17 +744,12 @@ export const CameraAssessmentPreviewModal: React.FC<
       clearTimeout(overlayExpirationTimerRef.current);
       overlayExpirationTimerRef.current = null;
     }
+    webViewRef.current?.injectJavaScript(
+      'window.resetFrameProcessing && window.resetFrameProcessing(); true;'
+    );
 
     setCameraKey(newLifecycleGen);
     setFacing((prev) => (prev === 'front' ? 'back' : 'front'));
-  };
-
-  const handleCameraReady = () => {
-    coordinatorRef.current.onCameraReady(coordinatorRef.current.getLifecycleGen());
-    setIsCameraReady(true);
-    setIsSwitchingCamera(false);
-    setCameraMountError(null);
-    setCameraRecoveryState('ready');
   };
 
   const handleRetryModelInit = () => {
@@ -680,6 +771,16 @@ export const CameraAssessmentPreviewModal: React.FC<
         'Please wait for MediaPipe Pose Landmarker to finish initializing. An active internet connection is required for initial model download.'
       );
       return;
+    }
+    if (
+      !isAssessmentActive &&
+      !isCameraReady &&
+      cameraRef.current &&
+      !cameraMountError &&
+      !isSwitchingCamera &&
+      cameraRecoveryState !== 'camera_unavailable'
+    ) {
+      handleCameraReady();
     }
     setIsAssessmentActive((prev) => !prev);
   };
@@ -976,6 +1077,7 @@ export const CameraAssessmentPreviewModal: React.FC<
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
                 facing={facing}
+                pictureSize="640x480"
                 animateShutter={false}
                 onCameraReady={handleCameraReady}
                 onMountError={(err) =>

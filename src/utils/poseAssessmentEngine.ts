@@ -330,7 +330,7 @@ export class ExercisePoseAnalyzer {
   ): boolean {
     if (!lm) return false;
     const v = lm.visibility ?? 0;
-    const inBounds = lm.x >= -0.15 && lm.x <= 1.15 && lm.y >= -0.15 && lm.y <= 1.15;
+    const inBounds = lm.x >= -0.25 && lm.x <= 1.25 && lm.y >= -0.25 && lm.y <= 1.25;
     return v >= minVis && inBounds;
   }
 
@@ -526,7 +526,7 @@ export class ExercisePoseAnalyzer {
         if (this.isLandmarkVisibleAndInBounds(lm)) {
           visibleCount += 1;
         }
-        if (this.isLandmarkVisibleAndInBounds(lm, 0.22)) {
+        if (this.isLandmarkVisibleAndInBounds(lm, 0.15)) {
           lowLightVisibleCount += 1;
         }
       }
@@ -538,13 +538,13 @@ export class ExercisePoseAnalyzer {
       : { passed: false };
     const torsoCoreVisible =
       hasValidLandmarks &&
-      (this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.LEFT_SHOULDER], 0.28) ||
-        this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.RIGHT_SHOULDER], 0.28)) &&
-      (this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.LEFT_HIP], 0.28) ||
-        this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.RIGHT_HIP], 0.28));
+      (this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.LEFT_SHOULDER], 0.20) ||
+        this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.RIGHT_SHOULDER], 0.20)) &&
+      (this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.LEFT_HIP], 0.20) ||
+        this.isLandmarkVisibleAndInBounds(landmarks[POSE_LANDMARK_INDEX.RIGHT_HIP], 0.20));
     const hasLowLightFullBody =
       torsoCoreVisible &&
-      lowLightVisibleCount >= Math.ceil(requiredIndices.length * 0.75);
+      lowLightVisibleCount >= Math.ceil(requiredIndices.length * 0.625);
 
     const hasEnoughVisible =
       hasValidLandmarks &&
@@ -598,6 +598,14 @@ export class ExercisePoseAnalyzer {
     this.landmarkLossGraceFrames = 0;
     this.validPoseFrames += 1;
     this.visibilityAccumulator += avgVisibility;
+
+    // Fast-track initial body acquisition: immediately exit 'calibrating' or 'out_of_frame'
+    // on the very first frame with visible body landmarks so the user never gets stuck in STANDBY.
+    if (this.phase === 'calibrating' || this.phase === 'out_of_frame') {
+      this.phase = 'ready';
+      this.candidatePhase = null;
+      this.candidateFrameCount = 0;
+    }
 
     const dtMs =
       this.lastFrameTimestampMs !== null && timestampMs > this.lastFrameTimestampMs

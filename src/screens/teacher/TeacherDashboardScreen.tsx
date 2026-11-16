@@ -14,6 +14,7 @@ import { Activity, Submission, TeacherProfile } from '../../types';
 import { Header } from '../../components/common/Header';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
+import { PressableScale } from '../../components/common/ScreenTransition';
 
 interface TeacherDashboardScreenProps {
   profile: TeacherProfile;
@@ -129,20 +130,32 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
         </View>
 
         <View style={styles.overviewRow}>
-          <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <PressableScale
+            scaleTo={0.98}
+            onPress={() => onNavigateTab('activities')}
+            style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          >
             <Text style={[styles.overviewNumber, { color: colors.textPrimary }]}>{activities.length}</Text>
             <Text style={[styles.overviewLabel, { color: colors.textSecondary }]}>Activities</Text>
-          </View>
-          <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          </PressableScale>
+          <PressableScale
+            scaleTo={0.98}
+            onPress={() => onNavigateTab('submissions')}
+            style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          >
             <Text style={[styles.overviewNumber, { color: colors.textPrimary }]}>{pendingSubmissions.length}</Text>
             <Text style={[styles.overviewLabel, { color: colors.textSecondary }]}>Reviews</Text>
-          </View>
-          <View style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          </PressableScale>
+          <PressableScale
+            scaleTo={0.98}
+            onPress={() => onNavigateTab('activities')}
+            style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          >
             <Text style={[styles.overviewNumber, { color: colors.textPrimary }]}>
               {Math.max(1, new Set(activities.map((a) => a.section)).size || 2)}
             </Text>
             <Text style={[styles.overviewLabel, { color: colors.textSecondary }]}>Classes</Text>
-          </View>
+          </PressableScale>
         </View>
 
         {/* Create Activity Button */}
@@ -170,7 +183,11 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
           </Card>
         ) : (
           activities.slice(0, 2).map((activity) => (
-            <Card key={activity.id} style={styles.activityCard}>
+            <Card
+              key={activity.id}
+              style={styles.activityCard}
+              onPress={() => onNavigateTab('activities')}
+            >
               <View style={styles.activityTop}>
                 <View>
                   <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>
@@ -207,11 +224,11 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
           </Card>
         ) : (
           pendingSubmissions.slice(0, 3).map((sub) => (
-            <TouchableOpacity
+            <PressableScale
               key={sub.id}
+              scaleTo={0.98}
               style={[styles.reviewItem, { backgroundColor: colors.surface, borderColor: colors.border }]}
               onPress={() => onReviewSubmission(sub)}
-              activeOpacity={0.7}
             >
               <View style={styles.reviewLeft}>
                 <View style={[styles.studentAvatar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
@@ -230,7 +247,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
                 <Text style={[styles.reviewText, { color: colors.textSecondary }]}>Review</Text>
                 <Feather name="chevron-right" size={16} color={colors.textSecondary} />
               </View>
-            </TouchableOpacity>
+            </PressableScale>
           ))
         )}
       </ScrollView>

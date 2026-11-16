@@ -982,5 +982,32 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
   console.log('✓ Test 27 passed: Indoor dark-clothing visibility resilience and low-FPS mobile rep counting verified');
 }
 
-console.log('ALL 27 POSE ENGINE HARDENING TESTS PASSED!');
+// 28. Fast-Track First-Frame Body Landmark Acquisition (Never Stuck in STANDBY / calibrating / out_of_frame)
+{
+  // Squat starting at relaxed 150° knee angle on Frame 1
+  const squatAnalyzer = new ExercisePoseAnalyzer('Squat', 15);
+  const firstSquatSnap = squatAnalyzer.processFrame(buildLegPose(150), 1000);
+  assertEqual(firstSquatSnap.isBodyVisible, true, 'First Squat frame must mark isBodyVisible = true');
+  assertEqual(firstSquatSnap.phase, 'ready', 'First Squat frame at 150° must immediately transition from calibrating to ready');
+
+  // Jumping Jack starting at intermediate shoulder-width stance (ratio ~1.05x) on Frame 1
+  const jjAnalyzer = new ExercisePoseAnalyzer('Jumping Jack', 20);
+  const midStanceJJ = buildJumpingJackPose(false);
+  // Set ankle width = 0.21 (shoulder width = 0.20 -> ratio 1.05x, between 0.98 and 1.15)
+  midStanceJJ[27] = { x: 0.395, y: 0.88, z: 0, visibility: 0.90 };
+  midStanceJJ[28] = { x: 0.605, y: 0.88, z: 0, visibility: 0.90 };
+  const firstJJSnap = jjAnalyzer.processFrame(midStanceJJ, 1000);
+  assertEqual(firstJJSnap.isBodyVisible, true, 'First Jumping Jack frame must mark isBodyVisible = true');
+  assertEqual(firstJJSnap.phase, 'ready', 'First Jumping Jack frame in mid stance must immediately enter ready phase');
+
+  // Recovery from out_of_frame on the very first frame back in view
+  jjAnalyzer.processFrame([], 1500);
+  const recoveredJJSnap = jjAnalyzer.processFrame(midStanceJJ, 2000);
+  assertEqual(recoveredJJSnap.isBodyVisible, true, 'First frame after out_of_frame must mark isBodyVisible = true');
+  assertEqual(recoveredJJSnap.phase, 'ready', 'First frame after out_of_frame must immediately exit out_of_frame to ready');
+
+  console.log('✓ Test 28 passed: Fast-track first-frame body landmark acquisition verified across intermediate stances');
+}
+
+console.log('ALL 28 POSE ENGINE HARDENING TESTS PASSED!');
 

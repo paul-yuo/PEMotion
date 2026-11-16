@@ -11,6 +11,7 @@ import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { AdminProfile } from '../../types';
 import { UserAvatar } from '../../components/common/UserAvatar';
+import { PressableScale } from '../../components/common/ScreenTransition';
 
 interface AdminDashboardScreenProps {
   adminProfile: AdminProfile;
@@ -96,7 +97,8 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 
       {/* Actionable Approvals Alert Banner */}
       {pendingApprovalsCount > 0 ? (
-        <TouchableOpacity
+        <PressableScale
+          scaleTo={0.98}
           style={[
             styles.pendingAlert,
             {
@@ -105,7 +107,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             },
           ]}
           onPress={() => onNavigateTab('approvals')}
-          activeOpacity={0.8}
         >
           <View style={styles.pendingAlertLeft}>
             <View
@@ -138,7 +139,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             </View>
           </View>
           <Feather name="chevron-right" size={20} color={isDark ? '#FBBF24' : '#D97706'} />
-        </TouchableOpacity>
+        </PressableScale>
       ) : null}
 
       {/* Institutional System Metrics Grid */}
@@ -147,7 +148,8 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       </Text>
       <View style={styles.metricsGrid}>
         {/* Metric 1: Students Enrolled -> Classes Roster */}
-        <TouchableOpacity
+        <PressableScale
+          scaleTo={0.98}
           style={[
             styles.metricCard,
             {
@@ -156,7 +158,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             },
           ]}
           onPress={() => onNavigateTab('classes')}
-          activeOpacity={0.75}
         >
           <View style={styles.metricCardTopRow}>
             <View
@@ -175,10 +176,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
             Students Enrolled
           </Text>
-        </TouchableOpacity>
+        </PressableScale>
 
         {/* Metric 2: Faculty Instructors -> Faculty Module */}
-        <TouchableOpacity
+        <PressableScale
+          scaleTo={0.98}
           style={[
             styles.metricCard,
             {
@@ -187,7 +189,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             },
           ]}
           onPress={() => onNavigateTab('faculty')}
-          activeOpacity={0.75}
         >
           <View style={styles.metricCardTopRow}>
             <View
@@ -206,10 +207,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
             Active Faculty
           </Text>
-        </TouchableOpacity>
+        </PressableScale>
 
         {/* Metric 3: Academic Classes -> Classes Module */}
-        <TouchableOpacity
+        <PressableScale
+          scaleTo={0.98}
           style={[
             styles.metricCard,
             {
@@ -218,7 +220,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             },
           ]}
           onPress={() => onNavigateTab('classes')}
-          activeOpacity={0.75}
         >
           <View style={styles.metricCardTopRow}>
             <View
@@ -237,10 +238,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
             Academic Classes
           </Text>
-        </TouchableOpacity>
+        </PressableScale>
 
         {/* Metric 4: Pending Approvals -> Approvals Module */}
-        <TouchableOpacity
+        <PressableScale
+          scaleTo={0.98}
           style={[
             styles.metricCard,
             {
@@ -249,7 +251,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             },
           ]}
           onPress={() => onNavigateTab('approvals')}
-          activeOpacity={0.75}
         >
           <View style={styles.metricCardTopRow}>
             <View
@@ -273,7 +274,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
             Pending Approvals
           </Text>
-        </TouchableOpacity>
+        </PressableScale>
 
         {/* Metric 5: Total Submissions */}
         <View
@@ -334,7 +335,8 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       </Text>
 
       {/* Portal 1: Approvals */}
-      <TouchableOpacity
+      <PressableScale
+        scaleTo={0.98}
         style={[
           styles.actionCard,
           {
@@ -343,7 +345,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           },
         ]}
         onPress={() => onNavigateTab('approvals')}
-        activeOpacity={0.7}
       >
         <View style={styles.actionCardLeft}>
           <View
@@ -372,10 +373,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         ) : (
           <Feather name="chevron-right" size={20} color={colors.textSecondary} />
         )}
-      </TouchableOpacity>
+      </PressableScale>
 
       {/* Portal 2: Faculty Management */}
-      <TouchableOpacity
+      <PressableScale
+        scaleTo={0.98}
         style={[
           styles.actionCard,
           {
@@ -384,7 +386,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           },
         ]}
         onPress={() => onNavigateTab('faculty')}
-        activeOpacity={0.7}
       >
         <View style={styles.actionCardLeft}>
           <View
@@ -407,10 +408,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           </View>
         </View>
         <Feather name="chevron-right" size={20} color={colors.textSecondary} />
-      </TouchableOpacity>
+      </PressableScale>
 
       {/* Portal 3: Class Sections */}
-      <TouchableOpacity
+      <PressableScale
+        scaleTo={0.98}
         style={[
           styles.actionCard,
           {
@@ -419,7 +421,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           },
         ]}
         onPress={() => onNavigateTab('classes')}
-        activeOpacity={0.7}
       >
         <View style={styles.actionCardLeft}>
           <View
@@ -442,10 +443,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           </View>
         </View>
         <Feather name="chevron-right" size={20} color={colors.textSecondary} />
-      </TouchableOpacity>
+      </PressableScale>
 
       {/* Portal 4: Profile & Settings */}
-      <TouchableOpacity
+      <PressableScale
+        scaleTo={0.98}
         style={[
           styles.actionCard,
           {
@@ -454,7 +456,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           },
         ]}
         onPress={() => onNavigateTab('profile')}
-        activeOpacity={0.7}
       >
         <View style={styles.actionCardLeft}>
           <View
@@ -477,7 +478,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           </View>
         </View>
         <Feather name="chevron-right" size={20} color={colors.textSecondary} />
-      </TouchableOpacity>
+      </PressableScale>
     </ScrollView>
   );
 };

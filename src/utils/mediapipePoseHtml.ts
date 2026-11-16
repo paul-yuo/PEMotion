@@ -27,6 +27,8 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
     let isBusy = false;
     let lastVideoTimestamp = -1;
     let activeDelegate = "GPU";
+    let activeRunningMode = "IMAGE";
+    let preferredRotationDeg = 0;
     const canvas = document.getElementById("frameCanvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
@@ -38,18 +40,26 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
       } catch (e) {}
     }
 
-    async function createLandmarkerWithFallback(PoseLandmarker, vision, delegate, modelUrl) {
+    async function createLandmarkerWithFallback(PoseLandmarker, vision, delegate, modelUrl, runningMode) {
       return await PoseLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: modelUrl,
           delegate: delegate
         },
-        runningMode: "VIDEO",
+        runningMode: runningMode,
         numPoses: 1,
-        minPoseDetectionConfidence: 0.35,
-        minPosePresenceConfidence: 0.35,
-        minTrackingConfidence: 0.35
+        minPoseDetectionConfidence: 0.28,
+        minPosePresenceConfidence: 0.28,
+        minTrackingConfidence: 0.28
       });
+    }
+
+    async function initWithModeAndDelegate(PoseLandmarker, vision, delegate, runningMode) {
+      try {
+        return await createLandmarkerWithFallback(PoseLandmarker, vision, delegate, POSE_MODEL_LITE_URL, runningMode);
+      } catch (liteErr) {
+        return await createLandmarkerWithFallback(PoseLandmarker, vision, delegate, POSE_MODEL_FULL_URL, runningMode);
+      }
     }
 
     async function initPoseLandmarker() {
@@ -60,27 +70,35 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
 
         const vision = await FilesetResolver.forVisionTasks(VISION_WASM_URL);
 
+        // Prefer IMAGE runningMode for still-capture frames so full-frame BlazePose person detection
+        // runs on every frame without getting stuck on stale temporal ROI crops or canvas dimension changes.
         try {
-          try {
-            poseLandmarker = await createLandmarkerWithFallback(PoseLandmarker, vision, "GPU", POSE_MODEL_LITE_URL);
-          } catch (liteGpuErr) {
-            poseLandmarker = await createLandmarkerWithFallback(PoseLandmarker, vision, "GPU", POSE_MODEL_FULL_URL);
-          }
+          poseLandmarker = await initWithModeAndDelegate(PoseLandmarker, vision, "GPU", "IMAGE");
           activeDelegate = "GPU";
-        } catch (gpuError) {
-          console.warn("MediaPipe GPU delegate unavailable, falling back to CPU", gpuError);
+          activeRunningMode = "IMAGE";
+        } catch (gpuImgErr) {
           try {
-            poseLandmarker = await createLandmarkerWithFallback(PoseLandmarker, vision, "CPU", POSE_MODEL_LITE_URL);
-          } catch (liteCpuErr) {
-            poseLandmarker = await createLandmarkerWithFallback(PoseLandmarker, vision, "CPU", POSE_MODEL_FULL_URL);
+            poseLandmarker = await initWithModeAndDelegate(PoseLandmarker, vision, "CPU", "IMAGE");
+            activeDelegate = "CPU";
+            activeRunningMode = "IMAGE";
+          } catch (cpuImgErr) {
+            try {
+              poseLandmarker = await initWithModeAndDelegate(PoseLandmarker, vision, "GPU", "VIDEO");
+              activeDelegate = "GPU";
+              activeRunningMode = "VIDEO";
+            } catch (gpuVidErr) {
+              poseLandmarker = await initWithModeAndDelegate(PoseLandmarker, vision, "CPU", "VIDEO");
+              activeDelegate = "CPU";
+              activeRunningMode = "VIDEO";
+            }
           }
-          activeDelegate = "CPU";
         }
 
         sendToRN({
           type: "MODEL_READY",
           model: "pose_landmarker (33 body landmarks)",
-          delegate: activeDelegate
+          delegate: activeDelegate,
+          runningMode: activeRunningMode
         });
       } catch (err) {
         sendToRN({
@@ -92,7 +110,56 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
 
     window.resetFrameProcessing = function() {
       isBusy = false;
+      preferredRotationDeg = 0;
     };
+
+    function drawOrientedFrame(img, srcW, srcH, targetW, targetH, rotationDeg) {
+      const normalizedRot = ((rotationDeg % 360) + 360) % 360;
+      if (normalizedRot === 90 || normalizedRot === 270) {
+        const rotW = targetH;
+        const rotH = targetW;
+        if (canvas.width !== rotW || canvas.height !== rotH) {
+          canvas.width = rotW;
+          canvas.height = rotH;
+        }
+        ctx.save();
+        ctx.translate(rotW / 2, rotH / 2);
+        ctx.rotate(normalizedRot === 90 ? Math.PI / 2 : -Math.PI / 2);
+        ctx.drawImage(img, -targetW / 2, -targetH / 2, targetW, targetH);
+        ctx.restore();
+        return { width: srcH, height: srcW };
+      } else if (normalizedRot === 180) {
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx.save();
+        ctx.translate(targetW / 2, targetH / 2);
+        ctx.rotate(Math.PI);
+        ctx.drawImage(img, -targetW / 2, -targetH / 2, targetW, targetH);
+        ctx.restore();
+        return { width: srcW, height: srcH };
+      } else {
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        return { width: srcW, height: srcH };
+      }
+    }
+
+    function runLandmarkerOnCanvas(baseTimestampMs) {
+      if (activeRunningMode === "IMAGE" && typeof poseLandmarker.detect === "function") {
+        return poseLandmarker.detect(canvas);
+      }
+      let videoTimestamp = Number(baseTimestampMs);
+      if (!Number.isFinite(videoTimestamp) || videoTimestamp <= lastVideoTimestamp) {
+        videoTimestamp = lastVideoTimestamp + 1;
+      }
+      lastVideoTimestamp = videoTimestamp;
+      return poseLandmarker.detectForVideo(canvas, videoTimestamp);
+    }
 
     window.processBase64Frame = function(base64Data, timestampMs, frameId) {
       if (!poseLandmarker || isBusy) {
@@ -113,44 +180,48 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
         try {
           const srcW = img.naturalWidth || img.width || 320;
           const srcH = img.naturalHeight || img.height || 420;
-          const maxDim = 320;
+          // Match BlazePose native 256x256 input tensor scale for fast WebGL/CPU inference
+          const maxDim = 256;
           const scale = maxDim / Math.max(srcW, srcH, 1);
           const targetWidth = Math.max(1, Math.round(srcW * scale));
           const targetHeight = Math.max(1, Math.round(srcH * scale));
-          if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
-            canvas.width = targetWidth;
-            canvas.height = targetHeight;
-          }
-          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-          // Guarantee strictly monotonically increasing timestamp required by detectForVideo()
-          let videoTimestamp = Number(timestampMs);
-          if (!Number.isFinite(videoTimestamp) || videoTimestamp <= lastVideoTimestamp) {
-            videoTimestamp = lastVideoTimestamp + 1;
-          }
-          lastVideoTimestamp = videoTimestamp;
 
           const tInferStart = performance.now();
-          let result = poseLandmarker.detectForVideo(canvas, videoTimestamp);
+
+          // Build ordered orientation candidates:
+          // 1. Always try the sticky preferredRotationDeg first (single-pass fast path once calibrated).
+          // 2. If uncalibrated (preferredRotationDeg === 0) and raw image is landscape (srcW > srcH),
+          //    probe -90 (270° CCW, typical front sensor) and +90 (90° CW, typical rear sensor) if 0° yields no pose.
+          const candidateRotations = [preferredRotationDeg];
+          if (srcW > srcH) {
+            for (const deg of [-90, 90, 0]) {
+              if (!candidateRotations.includes(deg)) {
+                candidateRotations.push(deg);
+              }
+            }
+          } else if (preferredRotationDeg !== 0) {
+            candidateRotations.push(0);
+          }
+
+          let result = null;
           let effectiveFrameW = srcW;
           let effectiveFrameH = srcH;
 
-          // Fallback for Android devices where raw camera buffer is unrotated landscape (srcW > srcH)
-          if ((!result || !result.landmarks || result.landmarks.length === 0) && srcW > srcH) {
-            const rotW = targetHeight;
-            const rotH = targetWidth;
-            canvas.width = rotW;
-            canvas.height = rotH;
-            ctx.save();
-            ctx.translate(rotW / 2, rotH / 2);
-            ctx.rotate(-Math.PI / 2);
-            ctx.drawImage(img, -targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight);
-            ctx.restore();
-            lastVideoTimestamp = videoTimestamp + 1;
-            result = poseLandmarker.detectForVideo(canvas, lastVideoTimestamp);
-            if (result && result.landmarks && result.landmarks.length > 0) {
-              effectiveFrameW = srcH;
-              effectiveFrameH = srcW;
+          for (let i = 0; i < candidateRotations.length; i++) {
+            const rotDeg = candidateRotations[i];
+            const dims = drawOrientedFrame(img, srcW, srcH, targetWidth, targetHeight, rotDeg);
+            const candidateResult = runLandmarkerOnCanvas((Number(timestampMs) || Date.now()) + i);
+            if (i === 0) {
+              result = candidateResult;
+              effectiveFrameW = dims.width;
+              effectiveFrameH = dims.height;
+            }
+            if (candidateResult && candidateResult.landmarks && candidateResult.landmarks.length > 0) {
+              result = candidateResult;
+              effectiveFrameW = dims.width;
+              effectiveFrameH = dims.height;
+              preferredRotationDeg = rotDeg;
+              break;
             }
           }
 
@@ -212,6 +283,7 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
         }
         poseLandmarker = null;
         lastVideoTimestamp = -1;
+        preferredRotationDeg = 0;
         isBusy = false;
       } catch (e) {}
     };

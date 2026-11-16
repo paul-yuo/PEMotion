@@ -56,6 +56,7 @@ import { AdminFacultyScreen } from '../screens/admin/AdminFacultyScreen';
 import { AdminClassesScreen } from '../screens/admin/AdminClassesScreen';
 import { AdminProfileScreen } from '../screens/admin/AdminProfileScreen';
 import { BottomTabBar } from '../components/common/BottomTabBar';
+import { ScreenTransition } from '../components/common/ScreenTransition';
 import { ActivityDetailModal } from '../components/modals/ActivityDetailModal';
 import { CreateActivityModal } from '../components/modals/CreateActivityModal';
 import { ReviewSubmissionModal } from '../components/modals/ReviewSubmissionModal';
@@ -1005,53 +1006,45 @@ export const AppNavigator: React.FC = () => {
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
-        <ResetPasswordScreen
-          onUpdatePassword={handleUpdateRecoveryPassword}
-          onCancel={handleCancelRecovery}
-        />
+        <ScreenTransition transitionKey="reset_password">
+          <ResetPasswordScreen
+            onUpdatePassword={handleUpdateRecoveryPassword}
+            onCancel={handleCancelRecovery}
+          />
+        </ScreenTransition>
       </SafeAreaView>
     );
   }
 
   if (!authenticatedProfile) {
-    if (authScreen === 'register') {
-      return (
-        <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-          <StatusBar style={isDark ? 'light' : 'dark'} />
-          <RegisterScreen
-            isSupabaseConfigured={supabaseConfig.isConfigured}
-            availableClasses={availableClasses}
-            onRegister={handleRegisterSubmit}
-            onNavigateLogin={() => setAuthScreen('login')}
-          />
-        </SafeAreaView>
-      );
-    }
-
-    if (authScreen === 'forgot_password') {
-      return (
-        <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-          <StatusBar style={isDark ? 'light' : 'dark'} />
-          <ForgotPasswordScreen
-            isSupabaseConfigured={supabaseConfig.isConfigured}
-            onRequestPasswordReset={handleForgotPasswordSubmit}
-            onBackToLogin={() => setAuthScreen('login')}
-          />
-        </SafeAreaView>
-      );
-    }
-
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
-        <LoginScreen
-          initialRole={loginRolePreference}
-          isSupabaseConfigured={supabaseConfig.isConfigured}
-          configErrorMessage={supabaseConfig.errorMessage}
-          onLogin={handleLoginSubmit}
-          onNavigateRegister={() => setAuthScreen('register')}
-          onNavigateForgotPassword={() => setAuthScreen('forgot_password')}
-        />
+        <ScreenTransition transitionKey={authScreen}>
+          {authScreen === 'register' ? (
+            <RegisterScreen
+              isSupabaseConfigured={supabaseConfig.isConfigured}
+              availableClasses={availableClasses}
+              onRegister={handleRegisterSubmit}
+              onNavigateLogin={() => setAuthScreen('login')}
+            />
+          ) : authScreen === 'forgot_password' ? (
+            <ForgotPasswordScreen
+              isSupabaseConfigured={supabaseConfig.isConfigured}
+              onRequestPasswordReset={handleForgotPasswordSubmit}
+              onBackToLogin={() => setAuthScreen('login')}
+            />
+          ) : (
+            <LoginScreen
+              initialRole={loginRolePreference}
+              isSupabaseConfigured={supabaseConfig.isConfigured}
+              configErrorMessage={supabaseConfig.errorMessage}
+              onLogin={handleLoginSubmit}
+              onNavigateRegister={() => setAuthScreen('register')}
+              onNavigateForgotPassword={() => setAuthScreen('forgot_password')}
+            />
+          )}
+        </ScreenTransition>
       </SafeAreaView>
     );
   }
@@ -1322,13 +1315,22 @@ export const AppNavigator: React.FC = () => {
       <StatusBar style={isDark ? 'light' : 'dark'} />
 
       {/* Screen Body (Strictly Enforced by Authenticated Database Role) */}
-      <View style={styles.screenContainer}>
+      <ScreenTransition
+        transitionKey={
+          activeRole === 'student'
+            ? `student:${studentTab}`
+            : activeRole === 'teacher'
+            ? `teacher:${teacherTab}`
+            : `admin:${adminTab}`
+        }
+        style={styles.screenContainer}
+      >
         {activeRole === 'student'
           ? renderStudentScreen()
           : activeRole === 'teacher'
           ? renderTeacherScreen()
           : renderAdminScreen()}
-      </View>
+      </ScreenTransition>
 
       {/* Persistent Bottom Tab Navigation */}
       <BottomTabBar
