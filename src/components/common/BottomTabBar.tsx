@@ -52,11 +52,25 @@ const AnimatedTabButton: React.FC<AnimatedTabButtonProps> = ({
   useEffect(() => {
     if (isActive && !wasActiveRef.current) {
       iconScaleAnim.stopAnimation();
-      iconScaleAnim.setValue(1.15);
-      Animated.spring(iconScaleAnim, {
+      Animated.sequence([
+        Animated.timing(iconScaleAnim, {
+          toValue: 1.08,
+          duration: 70,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.spring(iconScaleAnim, {
+          toValue: 1,
+          friction: 7,
+          tension: 120,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    } else if (!isActive && wasActiveRef.current) {
+      iconScaleAnim.stopAnimation();
+      Animated.timing(iconScaleAnim, {
         toValue: 1,
-        bounciness: 8,
-        speed: 20,
+        duration: 100,
         useNativeDriver: true,
       }).start();
     }
@@ -64,22 +78,15 @@ const AnimatedTabButton: React.FC<AnimatedTabButtonProps> = ({
 
     Animated.timing(dotScaleAnim, {
       toValue: isActive ? 1 : 0,
-      duration: 150,
-      easing: Easing.out(Easing.cubic),
+      duration: 140,
+      easing: Easing.out(Easing.quad),
       useNativeDriver: true,
     }).start();
   }, [isActive, iconScaleAnim, dotScaleAnim]);
 
   const handlePress = () => {
     if (isActive) {
-      iconScaleAnim.stopAnimation();
-      iconScaleAnim.setValue(1.12);
-      Animated.spring(iconScaleAnim, {
-        toValue: 1,
-        bounciness: 7,
-        speed: 20,
-        useNativeDriver: true,
-      }).start();
+      return;
     }
     onPress();
   };
@@ -88,7 +95,7 @@ const AnimatedTabButton: React.FC<AnimatedTabButtonProps> = ({
     <TouchableOpacity
       style={styles.tabButton}
       onPress={handlePress}
-      activeOpacity={0.75}
+      activeOpacity={0.9}
       accessibilityRole="tab"
       accessibilityState={{ selected: isActive }}
     >

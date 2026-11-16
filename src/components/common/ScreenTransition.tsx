@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Animated,
   Easing,
@@ -16,53 +16,39 @@ export interface ScreenTransitionProps {
 
 /**
  * Lightweight native-driver screen transition container.
- * Smoothly animates opacity (0.3 -> 1.0) and translateY (8 -> 0) over 180ms
- * whenever `transitionKey` changes, running 100% on the native UI thread.
+ * Mounts each `transitionKey` directly at opacity 0.7 and smoothly fades to 1.0
+ * over 140ms using Easing.out(Easing.quad) with zero vertical shift or paint flash.
  */
 export const ScreenTransition: React.FC<ScreenTransitionProps> = ({
   children,
   transitionKey,
   style,
 }) => {
-  const opacityAnim = useRef(new Animated.Value(0.3)).current;
-  const translateYAnim = useRef(new Animated.Value(8)).current;
+  const fadeAnim = useMemo(() => new Animated.Value(0.7), [transitionKey]);
 
   useEffect(() => {
-    opacityAnim.stopAnimation();
-    translateYAnim.stopAnimation();
-    opacityAnim.setValue(0.3);
-    translateYAnim.setValue(8);
-
-    const anim = Animated.parallel([
-      Animated.timing(opacityAnim, {
-        toValue: 1,
-        duration: 180,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(translateYAnim, {
-        toValue: 0,
-        duration: 180,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]);
+    const anim = Animated.timing(fadeAnim, {
+      toValue: 1,
+      duration: 140,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
 
     anim.start();
 
     return () => {
       anim.stop();
     };
-  }, [transitionKey, opacityAnim, translateYAnim]);
+  }, [fadeAnim]);
 
   return (
     <Animated.View
+      key={transitionKey}
       style={[
         styles.container,
         style,
         {
-          opacity: opacityAnim,
-          transform: [{ translateY: translateYAnim }],
+          opacity: fadeAnim,
         },
       ]}
     >
@@ -88,7 +74,7 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
   children,
   onPress,
   disabled = false,
-  scaleTo = 0.98,
+  scaleTo = 0.985,
   style,
   accessibilityLabel,
 }) => {
@@ -98,7 +84,7 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
     if (disabled || !onPress) return;
     Animated.timing(scaleAnim, {
       toValue: scaleTo,
-      duration: 80,
+      duration: 70,
       easing: Easing.out(Easing.quad),
       useNativeDriver: true,
     }).start();
@@ -108,14 +94,14 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
     if (disabled || !onPress) return;
     Animated.spring(scaleAnim, {
       toValue: 1,
-      bounciness: 6,
-      speed: 18,
+      friction: 8,
+      tension: 140,
       useNativeDriver: true,
     }).start();
   };
 
   if (!onPress) {
-    return <Animated.View style={style}>{children}</Animated.View>;
+    return <Animated.View style={[styles.pressableContainer, style]}>{children}</Animated.View>;
   }
 
   return (
@@ -127,7 +113,13 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
     >
-      <Animated.View style={[style, { transform: [{ scale: scaleAnim }] }]}>
+      <Animated.View
+        style={[
+          styles.pressableContainer,
+          style,
+          { transform: [{ scale: scaleAnim }] },
+        ]}
+      >
         {children}
       </Animated.View>
     </TouchableWithoutFeedback>
@@ -137,5 +129,8 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  pressableContainer: {
+    overflow: 'visible',
   },
 });

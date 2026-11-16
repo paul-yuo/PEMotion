@@ -24,7 +24,7 @@ export const Card: React.FC<CardProps> = ({ children, style, onPress }) => {
 
   if (onPress) {
     return (
-      <PressableScale onPress={onPress} scaleTo={0.98} style={cardStyle}>
+      <PressableScale onPress={onPress} scaleTo={0.985} style={cardStyle}>
         {children}
       </PressableScale>
     );

@@ -5,6 +5,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   Animated,
+  Easing,
   ViewStyle,
   TextStyle,
 } from 'react-native';
@@ -41,8 +42,9 @@ export const Button: React.FC<ButtonProps> = ({
   const handlePressIn = () => {
     if (isDisabled) return;
     Animated.timing(scaleAnim, {
-      toValue: 0.96,
-      duration: 80,
+      toValue: 0.97,
+      duration: 70,
+      easing: Easing.out(Easing.quad),
       useNativeDriver: true,
     }).start();
   };
@@ -51,8 +53,8 @@ export const Button: React.FC<ButtonProps> = ({
     if (isDisabled) return;
     Animated.spring(scaleAnim, {
       toValue: 1,
-      bounciness: 6,
-      speed: 16,
+      friction: 8,
+      tension: 140,
       useNativeDriver: true,
     }).start();
   };
@@ -130,7 +132,7 @@ export const Button: React.FC<ButtonProps> = ({
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       disabled={isDisabled}
-      activeOpacity={0.85}
+      activeOpacity={1}
       accessibilityRole="button"
       accessibilityState={{ disabled: isDisabled, busy: loading }}
     >

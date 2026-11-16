@@ -131,7 +131,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
 
         <View style={styles.overviewRow}>
           <PressableScale
-            scaleTo={0.98}
+            scaleTo={0.985}
             onPress={() => onNavigateTab('activities')}
             style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
           >
@@ -139,7 +139,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
             <Text style={[styles.overviewLabel, { color: colors.textSecondary }]}>Activities</Text>
           </PressableScale>
           <PressableScale
-            scaleTo={0.98}
+            scaleTo={0.985}
             onPress={() => onNavigateTab('submissions')}
             style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
           >
@@ -147,7 +147,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
             <Text style={[styles.overviewLabel, { color: colors.textSecondary }]}>Reviews</Text>
           </PressableScale>
           <PressableScale
-            scaleTo={0.98}
+            scaleTo={0.985}
             onPress={() => onNavigateTab('activities')}
             style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
           >
@@ -226,7 +226,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
           pendingSubmissions.slice(0, 3).map((sub) => (
             <PressableScale
               key={sub.id}
-              scaleTo={0.98}
+              scaleTo={0.985}
               style={[styles.reviewItem, { backgroundColor: colors.surface, borderColor: colors.border }]}
               onPress={() => onReviewSubmission(sub)}
             >

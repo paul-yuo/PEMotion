@@ -98,7 +98,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       {/* Actionable Approvals Alert Banner */}
       {pendingApprovalsCount > 0 ? (
         <PressableScale
-          scaleTo={0.98}
+          scaleTo={0.985}
           style={[
             styles.pendingAlert,
             {
@@ -149,7 +149,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       <View style={styles.metricsGrid}>
         {/* Metric 1: Students Enrolled -> Classes Roster */}
         <PressableScale
-          scaleTo={0.98}
+          scaleTo={0.985}
           style={[
             styles.metricCard,
             {
@@ -180,7 +180,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 
         {/* Metric 2: Faculty Instructors -> Faculty Module */}
         <PressableScale
-          scaleTo={0.98}
+          scaleTo={0.985}
           style={[
             styles.metricCard,
             {
@@ -211,7 +211,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 
         {/* Metric 3: Academic Classes -> Classes Module */}
         <PressableScale
-          scaleTo={0.98}
+          scaleTo={0.985}
           style={[
             styles.metricCard,
             {
@@ -242,7 +242,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 
         {/* Metric 4: Pending Approvals -> Approvals Module */}
         <PressableScale
-          scaleTo={0.98}
+          scaleTo={0.985}
           style={[
             styles.metricCard,
             {

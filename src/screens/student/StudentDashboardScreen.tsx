@@ -124,7 +124,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
         {/* 2-3 Days Before Deadline Student Reminder Banner */}
         {deadlineReminders.length > 0 ? (
           <PressableScale
-            scaleTo={0.98}
+            scaleTo={0.985}
             style={[
               styles.errorBanner,
               {
@@ -209,7 +209,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
 
         <View style={styles.progressRow}>
           <PressableScale
-            scaleTo={0.98}
+            scaleTo={0.985}
             onPress={() => onNavigateTab('activities')}
             style={[
               styles.progressCard,
@@ -223,7 +223,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
             <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>Assigned</Text>
           </PressableScale>
           <PressableScale
-            scaleTo={0.98}
+            scaleTo={0.985}
             onPress={() => onNavigateTab('results')}
             style={[
               styles.progressCard,
@@ -237,7 +237,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
             <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>Completed</Text>
           </PressableScale>
           <PressableScale
-            scaleTo={0.98}
+            scaleTo={0.985}
             onPress={() => onNavigateTab('activities')}
             style={[
               styles.progressCard,
