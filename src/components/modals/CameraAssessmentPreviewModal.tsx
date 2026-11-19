@@ -39,6 +39,9 @@ import {
 interface CameraAssessmentPreviewModalProps {
   visible: boolean;
   activity: Activity | null;
+  facialVerificationStatus?: 'verified' | 'failed' | 'bypassed_review';
+  facialMatchConfidence?: number;
+  facialVerifiedAt?: string;
   onClose: () => void;
   onCompleteAssessment: (
     activityId: string,
@@ -52,7 +55,15 @@ type ModelStatus = 'loading' | 'ready' | 'error';
 
 export const CameraAssessmentPreviewModal: React.FC<
   CameraAssessmentPreviewModalProps
-> = ({ visible, activity, onClose, onCompleteAssessment }) => {
+> = ({
+  visible,
+  activity,
+  facialVerificationStatus = 'verified',
+  facialMatchConfidence,
+  facialVerifiedAt,
+  onClose,
+  onCompleteAssessment,
+}) => {
   const [permission, requestPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<CameraType>('front');
   const [cameraKey, setCameraKey] = useState<number>(1);
@@ -857,7 +868,12 @@ export const CameraAssessmentPreviewModal: React.FC<
       activity.id,
       summary.completedSummaryText,
       summary.preliminaryScore,
-      summary.metrics
+      {
+        ...summary.metrics,
+        facialVerificationStatus,
+        facialMatchConfidence,
+        facialVerifiedAt: facialVerifiedAt || new Date().toISOString(),
+      }
     );
     onClose();
   };

@@ -61,6 +61,8 @@ import { ActivityDetailModal } from '../components/modals/ActivityDetailModal';
 import { CreateActivityModal } from '../components/modals/CreateActivityModal';
 import { ReviewSubmissionModal } from '../components/modals/ReviewSubmissionModal';
 import { CameraAssessmentPreviewModal } from '../components/modals/CameraAssessmentPreviewModal';
+import { FacialVerificationModal } from '../components/modals/FacialVerificationModal';
+import { FacialEnrollmentModal } from '../components/modals/FacialEnrollmentModal';
 import { NotificationsModal } from '../components/modals/NotificationsModal';
 import { getStudentDeadlineReminders } from '../utils/deadlineReminder';
 
@@ -124,6 +126,15 @@ export const AppNavigator: React.FC = () => {
   const [assessmentActivity, setAssessmentActivity] = useState<Activity | null>(
     null
   );
+  const [verifyingActivity, setVerifyingActivity] = useState<Activity | null>(
+    null
+  );
+  const [isEnrollmentGateOpen, setIsEnrollmentGateOpen] = useState(false);
+  const [activeVerificationMetrics, setActiveVerificationMetrics] = useState<{
+    status: 'verified' | 'failed' | 'bypassed_review';
+    confidence?: number;
+    verifiedAt?: string;
+  }>({ status: 'verified' });
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
   // Track processed deep link URLs & codes to prevent duplicate callback executions
@@ -837,10 +848,67 @@ export const AppNavigator: React.FC = () => {
     }
   };
 
-  // Student Assessment Handlers
+  // Student Assessment Handlers & Biometric Gate
+  const handleUpdateFaceBiometrics = (embedding: number[]) => {
+    if (!authenticatedProfile) return;
+    const updated: UserProfileRecord = {
+      ...authenticatedProfile,
+      faceEmbedding: embedding,
+      faceEnrolledAt: new Date().toISOString(),
+      isFaceEnrolled: true,
+    };
+    setAuthenticatedProfile(updated);
+  };
+
   const handleStartAssessment = (activity: Activity) => {
     setSelectedActivity(null);
-    setAssessmentActivity(activity);
+    const isEnrolled = Boolean(
+      authenticatedProfile?.isFaceEnrolled ||
+        (authenticatedProfile?.faceEmbedding &&
+          authenticatedProfile.faceEmbedding.length > 0)
+    );
+
+    if (!isEnrolled) {
+      Alert.alert(
+        'Facial Biometric Enrollment Required',
+        'To ensure verified institutional grading and prevent academic dishonesty, PEMotion requires 1:1 facial biometric enrollment before accessing exercise assessments.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Enroll Now',
+            onPress: () => {
+              setIsEnrollmentGateOpen(true);
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    // Enrolled student: open pre-assessment verification gate
+    setVerifyingActivity(activity);
+  };
+
+  const handleVerificationSuccess = (confidencePercent: number) => {
+    setActiveVerificationMetrics({
+      status: 'verified',
+      confidence: confidencePercent,
+      verifiedAt: new Date().toISOString(),
+    });
+    const target = verifyingActivity;
+    setVerifyingActivity(null);
+    setAssessmentActivity(target);
+  };
+
+  const handleBypassVerification = () => {
+    setActiveVerificationMetrics({
+      status: 'bypassed_review',
+      confidence: 0,
+      verifiedAt: new Date().toISOString(),
+    });
+    const target = verifyingActivity;
+    setVerifyingActivity(null);
+    setAssessmentActivity(target);
   };
 
   const handleCompleteAssessment = async (
@@ -1139,6 +1207,7 @@ export const AppNavigator: React.FC = () => {
             onLogout={handleLogout}
             onChangePassword={(newPass) => AuthService.updatePassword(newPass)}
             onUpdateAvatar={handleUpdateAvatar}
+            onUpdateFaceBiometrics={handleUpdateFaceBiometrics}
           />
         );
       case 'home':
@@ -1404,8 +1473,36 @@ export const AppNavigator: React.FC = () => {
       <CameraAssessmentPreviewModal
         visible={!!assessmentActivity}
         activity={assessmentActivity}
+        facialVerificationStatus={activeVerificationMetrics.status}
+        facialMatchConfidence={activeVerificationMetrics.confidence}
+        facialVerifiedAt={activeVerificationMetrics.verifiedAt}
         onClose={() => setAssessmentActivity(null)}
         onCompleteAssessment={handleCompleteAssessment}
+      />
+
+      <FacialVerificationModal
+        visible={!!verifyingActivity}
+        activity={verifyingActivity}
+        userId={authenticatedProfile?.id || ''}
+        userName={authenticatedProfile?.fullName || 'Student'}
+        enrolledEmbedding={authenticatedProfile?.faceEmbedding}
+        onClose={() => setVerifyingActivity(null)}
+        onVerificationSuccess={handleVerificationSuccess}
+        onBypassVerification={handleBypassVerification}
+      />
+
+      <FacialEnrollmentModal
+        visible={isEnrollmentGateOpen}
+        userId={authenticatedProfile?.id || ''}
+        userName={authenticatedProfile?.fullName || 'Student'}
+        onClose={() => setIsEnrollmentGateOpen(false)}
+        onEnrollmentSuccess={(embedding) => {
+          handleUpdateFaceBiometrics(embedding);
+          Alert.alert(
+            'Biometrics Enrolled',
+            'Your facial biometric baseline has been enrolled. You can now start your exercise assessment.'
+          );
+        }}
       />
 
       <NotificationsModal

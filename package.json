@@ -6,15 +6,15 @@
     "@expo/vector-icons": "^15.0.2",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@supabase/supabase-js": "^2.118.0",
-    "expo": "~58.0.21",
+    "expo": "~58.0.26",
     "expo-camera": "~58.0.14",
-    "expo-font": "~58.0.11",
+    "expo-font": "~58.0.12",
     "expo-image-picker": "^58.0.10",
-    "expo-status-bar": "~58.0.4",
-    "expo-updates": "~58.0.21",
+    "expo-status-bar": "~58.0.5",
+    "expo-updates": "~58.0.22",
     "react": "19.3.0",
     "react-native": "0.88.1",
-    "react-native-safe-area-context": "~5.10.1",
+    "react-native-safe-area-context": "~5.11.1",
     "react-native-svg": "15.16.0",
     "react-native-webview": "14.0.1"
   },
@@ -36,7 +36,8 @@
     "test:password": "node src/utils/__tests__/passwordStrength.test.ts",
     "test:avatar": "node src/services/__tests__/avatarService.test.ts",
     "test:deadline": "node src/utils/__tests__/deadlineReminder.test.ts",
-    "test": "node src/utils/__tests__/poseAssessmentEngine.test.ts && node src/utils/__tests__/coordinateTransform.test.ts && node src/utils/__tests__/cameraLifecycle.test.ts && node src/services/__tests__/phase3Backend.test.ts && node src/constants/__tests__/greenTheme.test.ts && node src/context/__tests__/themeContext.test.ts && node src/utils/__tests__/passwordStrength.test.ts && node src/services/__tests__/avatarService.test.ts && node src/utils/__tests__/deadlineReminder.test.ts"
+    "test:face": "node src/utils/__tests__/facialVerification.test.ts",
+    "test": "node src/utils/__tests__/poseAssessmentEngine.test.ts && node src/utils/__tests__/coordinateTransform.test.ts && node src/utils/__tests__/cameraLifecycle.test.ts && node src/services/__tests__/phase3Backend.test.ts && node src/constants/__tests__/greenTheme.test.ts && node src/context/__tests__/themeContext.test.ts && node src/utils/__tests__/passwordStrength.test.ts && node src/services/__tests__/avatarService.test.ts && node src/utils/__tests__/deadlineReminder.test.ts && node src/utils/__tests__/facialVerification.test.ts"
   },
   "private": true
 }

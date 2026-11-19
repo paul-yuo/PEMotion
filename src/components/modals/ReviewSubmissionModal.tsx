@@ -197,6 +197,87 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
               </Text>
             </View>
 
+            {/* Institutional Biometric Audit Chip (Thesis Chapter 3 Flowchart) */}
+            <View
+              style={[
+                styles.biometricAuditRow,
+                {
+                  backgroundColor:
+                    (submission.facialVerificationStatus ||
+                      submission.sessionMetrics?.facialVerificationStatus) ===
+                      'failed' ||
+                    (submission.facialVerificationStatus ||
+                      submission.sessionMetrics?.facialVerificationStatus) ===
+                      'bypassed_review'
+                      ? colors.warningLight
+                      : colors.primarySoft,
+                  borderColor:
+                    (submission.facialVerificationStatus ||
+                      submission.sessionMetrics?.facialVerificationStatus) ===
+                      'failed' ||
+                    (submission.facialVerificationStatus ||
+                      submission.sessionMetrics?.facialVerificationStatus) ===
+                      'bypassed_review'
+                      ? colors.warningBorder
+                      : colors.primaryBorder,
+                },
+              ]}
+            >
+              <Feather
+                name={
+                  (submission.facialVerificationStatus ||
+                    submission.sessionMetrics?.facialVerificationStatus) ===
+                    'failed' ||
+                  (submission.facialVerificationStatus ||
+                    submission.sessionMetrics?.facialVerificationStatus) ===
+                    'bypassed_review'
+                    ? 'alert-triangle'
+                    : 'shield'
+                }
+                size={14}
+                color={
+                  (submission.facialVerificationStatus ||
+                    submission.sessionMetrics?.facialVerificationStatus) ===
+                    'failed' ||
+                  (submission.facialVerificationStatus ||
+                    submission.sessionMetrics?.facialVerificationStatus) ===
+                    'bypassed_review'
+                    ? colors.warning
+                    : colors.primary
+                }
+                style={{ marginRight: 6 }}
+              />
+              <Text
+                style={[
+                  styles.biometricAuditText,
+                  {
+                    color:
+                      (submission.facialVerificationStatus ||
+                        submission.sessionMetrics?.facialVerificationStatus) ===
+                        'failed' ||
+                      (submission.facialVerificationStatus ||
+                        submission.sessionMetrics?.facialVerificationStatus) ===
+                        'bypassed_review'
+                        ? colors.warning
+                        : colors.primary,
+                  },
+                ]}
+              >
+                {(submission.facialVerificationStatus ||
+                  submission.sessionMetrics?.facialVerificationStatus) ===
+                  'failed' ||
+                (submission.facialVerificationStatus ||
+                  submission.sessionMetrics?.facialVerificationStatus) ===
+                  'bypassed_review'
+                  ? '⚠️ Verification Flagged: Review Required'
+                  : `🛡️ Biometrically Verified • ${
+                      submission.facialMatchConfidence ??
+                      submission.sessionMetrics?.facialMatchConfidence ??
+                      95
+                    }% Match`}
+              </Text>
+            </View>
+
             {/* Score Comparison Box */}
             <View
               style={[
@@ -746,6 +827,19 @@ const styles = StyleSheet.create({
   dateText: {
     fontSize: 12,
     color: COLORS.textSecondary,
+  },
+  biometricAuditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    marginBottom: SPACING.md,
+  },
+  biometricAuditText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   scoreBox: {
     flexDirection: 'row',

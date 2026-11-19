@@ -52,7 +52,8 @@
           "photosPermission": "Allow PEMotion to access your photos to select a profile picture.",
           "cameraPermission": "Allow PEMotion to access your camera to take a profile photo."
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "extra": {
       "eas": {

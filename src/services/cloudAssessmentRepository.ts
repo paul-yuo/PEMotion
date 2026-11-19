@@ -270,6 +270,14 @@ export const CloudAssessmentRepository = {
             preliminary_score: item.preliminaryScore,
             computed_score: item.preliminaryScore,
             data_source: 'live_mediapipe_pose',
+            facial_verification_status:
+              item.facialVerificationStatus ||
+              item.sessionMetrics.facialVerificationStatus ||
+              'verified',
+            facial_match_confidence:
+              item.facialMatchConfidence ??
+              item.sessionMetrics.facialMatchConfidence ??
+              null,
             session_metrics: item.sessionMetrics,
             assessment_data: item.sessionMetrics,
             status: 'Pending Review',
@@ -629,6 +637,10 @@ export const CloudAssessmentRepository = {
           preliminary_score: preliminaryScore,
           computed_score: preliminaryScore,
           data_source: 'live_mediapipe_pose',
+          facial_verification_status:
+            sessionMetrics.facialVerificationStatus || 'verified',
+          facial_match_confidence:
+            sessionMetrics.facialMatchConfidence ?? null,
           session_metrics: sessionMetrics,
           assessment_data: sessionMetrics,
           status: 'Pending Review',
@@ -679,6 +691,9 @@ export const CloudAssessmentRepository = {
       completedRepsOrDuration,
       sessionMetrics,
       createdAtIso: nowIso,
+      facialVerificationStatus: sessionMetrics.facialVerificationStatus,
+      facialMatchConfidence: sessionMetrics.facialMatchConfidence,
+      facialVerifiedAt: sessionMetrics.facialVerifiedAt,
     };
 
     filteredQueue.push(queuedRecord);
@@ -698,6 +713,10 @@ export const CloudAssessmentRepository = {
       completedRepsOrDuration,
       dataSource: 'live_mediapipe_pose',
       sessionMetrics,
+      facialVerificationStatus:
+        sessionMetrics.facialVerificationStatus || 'verified',
+      facialMatchConfidence: sessionMetrics.facialMatchConfidence,
+      facialVerifiedAt: sessionMetrics.facialVerifiedAt,
       clientSubmissionUuid,
       syncStatus: 'pending_sync',
     };

@@ -20,6 +20,7 @@ import { Input } from '../../components/common/Input';
 import { ThemeToggle } from '../../components/common/ThemeToggle';
 import { UserAvatar } from '../../components/common/UserAvatar';
 import { AvatarActionModal } from '../../components/modals/AvatarActionModal';
+import { FacialEnrollmentModal } from '../../components/modals/FacialEnrollmentModal';
 import { AvatarService } from '../../services/avatarService';
 
 interface StudentProfileScreenProps {
@@ -27,6 +28,7 @@ interface StudentProfileScreenProps {
   onLogout: () => void;
   onChangePassword?: (newPassword: string) => Promise<void>;
   onUpdateAvatar?: (avatarUrl: string | null) => void;
+  onUpdateFaceBiometrics?: (embedding: number[]) => void;
 }
 
 export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
@@ -34,9 +36,11 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
   onLogout,
   onChangePassword,
   onUpdateAvatar,
+  onUpdateFaceBiometrics,
 }) => {
   const { colors } = useTheme();
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
+  const [isBiometricModalOpen, setIsBiometricModalOpen] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [isPassModalOpen, setIsPassModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
@@ -198,6 +202,39 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
           </View>
         </Card>
 
+        {/* Biometric Security (Chapter 1 Objective 1b & Chapter 3 Figure 2) */}
+        <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>Biometric Identity</Text>
+        <Card style={styles.infoCard}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <View style={{ flex: 1, paddingRight: SPACING.sm }}>
+              <Text style={[styles.infoFieldValue, { color: colors.textPrimary }]}>
+                {profile.isFaceEnrolled || (profile.faceEmbedding && profile.faceEmbedding.length > 0)
+                  ? 'Biometrics: Enrolled ✓'
+                  : 'Facial Biometrics: Not Enrolled'}
+              </Text>
+              <Text style={[styles.infoFieldLabel, { color: colors.textSecondary, marginTop: 4, lineHeight: 16 }]}>
+                {profile.isFaceEnrolled || (profile.faceEmbedding && profile.faceEmbedding.length > 0)
+                  ? 'Your 1:1 facial biometric feature vector is enrolled for verified exercise submissions.'
+                  : 'Enroll your facial biometrics to unlock and verify exercise camera assessments.'}
+              </Text>
+            </View>
+            <Button
+              title={
+                profile.isFaceEnrolled || (profile.faceEmbedding && profile.faceEmbedding.length > 0)
+                  ? 'Re-enroll'
+                  : 'Enroll'
+              }
+              variant={
+                profile.isFaceEnrolled || (profile.faceEmbedding && profile.faceEmbedding.length > 0)
+                  ? 'outline'
+                  : 'primary'
+              }
+              onPress={() => setIsBiometricModalOpen(true)}
+              style={{ minWidth: 90 }}
+            />
+          </View>
+        </Card>
+
         {/* Appearance Settings */}
         <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>Appearance</Text>
         <Card style={styles.appearanceCard}>
@@ -307,6 +344,16 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
         onRemovePhoto={handleRemovePhoto}
         hasExistingAvatar={Boolean(profile.avatarUrl)}
         loading={isUploadingAvatar}
+      />
+
+      <FacialEnrollmentModal
+        visible={isBiometricModalOpen}
+        userId={profile.id || ''}
+        userName={profile.name}
+        onClose={() => setIsBiometricModalOpen(false)}
+        onEnrollmentSuccess={(embedding) => {
+          onUpdateFaceBiometrics?.(embedding);
+        }}
       />
     </View>
   );

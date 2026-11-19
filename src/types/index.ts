@@ -32,6 +32,9 @@ export interface ExerciseSessionMetrics {
   leftLungeReps?: number;
   rightLungeReps?: number;
   cadenceScore?: number; // 0 to 100%
+  facialVerificationStatus?: 'verified' | 'failed' | 'bypassed_review';
+  facialMatchConfidence?: number; // 0 to 100%
+  facialVerifiedAt?: string;
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
@@ -96,6 +99,9 @@ export interface Submission {
   dataSource?: SubmissionSource;
   syncStatus?: SyncStatus;
   sessionMetrics?: ExerciseSessionMetrics;
+  facialVerificationStatus?: 'verified' | 'failed' | 'bypassed_review';
+  facialMatchConfidence?: number;
+  facialVerifiedAt?: string;
 }
 
 export interface QueuedOfflineSubmission {
@@ -110,6 +116,9 @@ export interface QueuedOfflineSubmission {
   completedRepsOrDuration: string;
   sessionMetrics: ExerciseSessionMetrics;
   createdAtIso: string;
+  facialVerificationStatus?: 'verified' | 'failed' | 'bypassed_review';
+  facialMatchConfidence?: number;
+  facialVerifiedAt?: string;
 }
 
 export interface StudentProfile {
@@ -122,6 +131,9 @@ export interface StudentProfile {
   email: string;
   campus: string;
   avatarUrl?: string | null;
+  faceEmbedding?: number[] | null;
+  faceEnrolledAt?: string | null;
+  isFaceEnrolled?: boolean;
 }
 
 export interface TeacherProfile {
@@ -162,6 +174,9 @@ export interface UserProfileRecord {
   campus: string;
   avatarUrl?: string | null;
   createdAt?: string;
+  faceEmbedding?: number[] | null;
+  faceEnrolledAt?: string | null;
+  isFaceEnrolled?: boolean;
 }
 
 export interface TeacherClassAccessRequest {

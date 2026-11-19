@@ -527,6 +527,39 @@ export const AuthService = {
   },
 
   /**
+   * Saves enrolled facial biometric embedding vector to the user profile in Supabase.
+   * Thesis reference: Chapter 1 (Objective 1b), Chapter 2 (FaceNet / MobileFaceNets).
+   * Embeddings are stored as numerical float arrays (JSONB), never raw biometric images.
+   */
+  async updateFaceBiometrics(
+    userId: string,
+    faceEmbedding: number[]
+  ): Promise<UserProfileRecord> {
+    assertSupabaseConfigured();
+    const nowIso = new Date().toISOString();
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({
+        face_embedding: faceEmbedding,
+        face_enrolled_at: nowIso,
+      })
+      .eq('id', userId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Failed to update biometric enrollment: ${sanitizeAuthErrorMessage(
+          error?.message || 'Database update error.'
+        )}`
+      );
+    }
+
+    return mapRowToProfileRecord(data as Record<string, unknown>);
+  },
+
+  /**
    * Admin Action: Authorizes a new faculty/teacher email so they receive 'teacher' role upon registration.
    */
   async authorizeTeacherEmail(

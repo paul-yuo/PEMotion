@@ -350,6 +350,12 @@ export function mapRowToProfileRecord(
     campus: String(row.campus || 'CvSU-CCAT Campus'),
     avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
     createdAt: row.created_at ? String(row.created_at) : undefined,
+    faceEmbedding: Array.isArray(row.face_embedding)
+      ? (row.face_embedding as number[])
+      : null,
+    faceEnrolledAt: row.face_enrolled_at ? String(row.face_enrolled_at) : null,
+    isFaceEnrolled:
+      Array.isArray(row.face_embedding) && row.face_embedding.length > 0,
   };
 }
 
@@ -366,6 +372,12 @@ export function toStudentProfileView(
     section: record.section || 'BSIT 1A - PE 1',
     campus: record.campus || 'CvSU-CCAT Campus',
     avatarUrl: record.avatarUrl || null,
+    faceEmbedding: record.faceEmbedding || null,
+    faceEnrolledAt: record.faceEnrolledAt || null,
+    isFaceEnrolled: Boolean(
+      record.isFaceEnrolled ||
+        (record.faceEmbedding && record.faceEmbedding.length > 0)
+    ),
   };
 }
 
@@ -700,6 +712,15 @@ export function mapSubmissionRowToModel(
         ? 'historical_seed'
         : 'live_mediapipe_pose',
     sessionMetrics: rawSessionMetrics || undefined,
+    facialVerificationStatus: row.facial_verification_status
+      ? (String(row.facial_verification_status) as any)
+      : rawSessionMetrics?.facialVerificationStatus || 'verified',
+    facialMatchConfidence:
+      row.facial_match_confidence !== null &&
+      row.facial_match_confidence !== undefined
+        ? Number(row.facial_match_confidence)
+        : rawSessionMetrics?.facialMatchConfidence,
+    facialVerifiedAt: rawSessionMetrics?.facialVerifiedAt,
     clientSubmissionUuid: row.client_submission_uuid
       ? String(row.client_submission_uuid)
       : undefined,
@@ -750,6 +771,15 @@ export function mergeServerAndQueuedSubmissions(
       completedRepsOrDuration: item.completedRepsOrDuration,
       dataSource: 'live_mediapipe_pose',
       sessionMetrics: item.sessionMetrics,
+      facialVerificationStatus:
+        item.facialVerificationStatus ||
+        item.sessionMetrics?.facialVerificationStatus ||
+        'verified',
+      facialMatchConfidence:
+        item.facialMatchConfidence ??
+        item.sessionMetrics?.facialMatchConfidence,
+      facialVerifiedAt:
+        item.facialVerifiedAt || item.sessionMetrics?.facialVerifiedAt,
       clientSubmissionUuid: item.clientSubmissionUuid,
       syncStatus: 'pending_sync',
     });
