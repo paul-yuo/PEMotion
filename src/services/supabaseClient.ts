@@ -3,22 +3,37 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
   evaluateSupabaseEnv,
+  resolveSupabaseCredentials,
+  DEFAULT_SUPABASE_URL,
+  DEFAULT_SUPABASE_ANON_KEY,
   SupabaseConfigStatus,
 } from './backendMappers';
 
 export type { SupabaseConfigStatus };
-export { evaluateSupabaseEnv };
+export {
+  evaluateSupabaseEnv,
+  resolveSupabaseCredentials,
+  DEFAULT_SUPABASE_URL,
+  DEFAULT_SUPABASE_ANON_KEY,
+};
 
 /**
  * Validates that the required public Supabase environment variables are present
  * and are not unedited placeholder values.
  */
 export function checkSupabaseConfig(
-  rawUrl = process.env.EXPO_PUBLIC_SUPABASE_URL,
-  rawAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+  rawUrl?: string,
+  rawAnonKey?: string
 ): SupabaseConfigStatus {
-  return evaluateSupabaseEnv(rawUrl, rawAnonKey);
+  const resolved = resolveSupabaseCredentials(
+    rawUrl !== undefined ? rawUrl : process.env.EXPO_PUBLIC_SUPABASE_URL,
+    rawAnonKey !== undefined
+      ? rawAnonKey
+      : process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
+        process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+  );
+
+  return evaluateSupabaseEnv(resolved.url, resolved.anonKey);
 }
 
 const configStatus = checkSupabaseConfig();

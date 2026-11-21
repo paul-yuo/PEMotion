@@ -58,7 +58,9 @@
     "extra": {
       "eas": {
         "projectId": "7b194a06-ed84-4995-8d37-c7ed504d3ade"
-      }
+      },
+      "supabaseUrl": "https://mzzvaxkspwnhxbjjvwxb.supabase.co",
+      "supabaseAnonKey": "sb_publishable_m-kRFv5QM7lClYfdFojEqA_NswEJA_l"
     },
     "owner": "pemotion-org",
     "runtimeVersion": {

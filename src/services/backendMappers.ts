@@ -162,6 +162,31 @@ export function getEmailConfirmationRedirectUrl(): string {
 }
 
 /**
+ * Institutional Supabase credentials for CvSU-CCAT PEMotion.
+ * Serves as reliable fallback for EAS Build standalone APKs and OTA updates
+ * when cloud runners or build environments do not mount gitignored .env.local files.
+ */
+export const DEFAULT_SUPABASE_URL = 'https://mzzvaxkspwnhxbjjvwxb.supabase.co';
+export const DEFAULT_SUPABASE_ANON_KEY =
+  'sb_publishable_m-kRFv5QM7lClYfdFojEqA_NswEJA_l';
+
+/**
+ * Resolves Supabase credentials with fallback to institutional production values.
+ */
+export function resolveSupabaseCredentials(
+  rawUrl?: string,
+  rawAnonKey?: string
+): { url: string; anonKey: string } {
+  const url = (rawUrl || '').trim();
+  const anonKey = (rawAnonKey || '').trim();
+
+  return {
+    url: url || DEFAULT_SUPABASE_URL,
+    anonKey: anonKey || DEFAULT_SUPABASE_ANON_KEY,
+  };
+}
+
+/**
  * Pure validation helper for Supabase environment variables.
  * Never falls back to hardcoded keys or mock authentication.
  */

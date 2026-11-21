@@ -40,6 +40,9 @@ import {
   resolveTeacherSectionAccess,
   deduplicateActivityRows,
   computeStudentNotificationCount,
+  resolveSupabaseCredentials,
+  DEFAULT_SUPABASE_URL,
+  DEFAULT_SUPABASE_ANON_KEY,
 } from '../backendMappers.ts';
 import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
 
@@ -121,8 +124,27 @@ console.log(
     null,
     'Valid sb_publishable_ config has no error'
   );
+
+  const fallbackCreds = resolveSupabaseCredentials(undefined, undefined);
+  const fallbackConfig = evaluateSupabaseEnv(fallbackCreds.url, fallbackCreds.anonKey);
+  assertEqual(
+    fallbackConfig.isConfigured,
+    true,
+    'Default resolveSupabaseCredentials must resolve institutional fallback for EAS preview builds'
+  );
+  assertEqual(
+    fallbackConfig.url,
+    DEFAULT_SUPABASE_URL,
+    'Fallback URL must match institutional Supabase URL'
+  );
+  assertEqual(
+    fallbackConfig.anonKey,
+    DEFAULT_SUPABASE_ANON_KEY,
+    'Fallback Anon Key must match institutional publishable key'
+  );
+
   console.log(
-    '✓ Test 1 passed: Supabase environment configuration & placeholder detection'
+    '✓ Test 1 passed: Supabase environment configuration, fallback, & placeholder detection'
   );
 }
 
