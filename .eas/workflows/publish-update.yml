@@ -1,0 +1,39 @@
+name: Publish EAS Updates
+
+on:
+  push:
+    branches: ['main']
+
+concurrency:
+  group: ${{ workflow.filename }}-${{ github.ref }}
+
+jobs:
+  update_preview:
+    name: Update Preview Channel
+    type: update
+    environment: preview
+    env:
+      EXPO_PUBLIC_SUPABASE_URL: https://mzzvaxkspwnhxbjjvwxb.supabase.co
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_m-kRFv5QM7lClYfdFojEqA_NswEJA_l
+    params:
+      channel: preview
+
+  update_production:
+    name: Update Production Channel
+    type: update
+    environment: production
+    env:
+      EXPO_PUBLIC_SUPABASE_URL: https://mzzvaxkspwnhxbjjvwxb.supabase.co
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_m-kRFv5QM7lClYfdFojEqA_NswEJA_l
+    params:
+      channel: production
+
+  update_development:
+    name: Update Development Channel
+    type: update
+    environment: development
+    env:
+      EXPO_PUBLIC_SUPABASE_URL: https://mzzvaxkspwnhxbjjvwxb.supabase.co
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_m-kRFv5QM7lClYfdFojEqA_NswEJA_l
+    params:
+      channel: development
