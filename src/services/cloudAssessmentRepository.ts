@@ -3,25 +3,35 @@ import { supabase, assertSupabaseConfigured } from './supabaseClient';
 import {
   AdminClassInput,
   AdminClassModel,
+  buildSubmissionUpsertPayloads,
   computeInitials,
   computeStudentNotificationCount,
   deduplicateActivityRows,
+  executeActivityInsertWithFallback,
+  executeSubmissionUpsertWithFallback,
   filterStudentSectionActivityRows,
+  formatActivityCreateError,
   formatDisplayDate,
+  formatSubmissionUpsertError,
   generateClientUuid,
   getUserCacheKey,
+  isExerciseTypeCheckConstraintError,
+  isLegacySchemaColumnError,
   isRlsPolicyViolationError,
   mapActivityRowToModel,
   mapClassRowToAdminClassModel,
   mapRowToProfileRecord,
   mapRowToTeacherClassRequest,
   mapSubmissionRowToModel,
+  MASTER_SCHEMA_MIGRATION_PATH,
+  mergeCachedActivityRubrics,
   mergeServerAndLocalAdminClasses,
   mergeServerAndQueuedSubmissions,
   mergeTeacherClassRequests,
   normalizeStudentNumber,
   parseTargetValue,
   resolveTeacherSectionAccess,
+  SubmissionUpsertInput,
   unifyFacultyRoster,
   validateAndBuildAdminClassPayload,
 } from './backendMappers';
@@ -33,24 +43,32 @@ import {
   isTimedHoldExercise,
   QueuedOfflineSubmission,
   Submission,
-  SyncStatus,
   TeacherClassAccessRequest,
   UserProfileRecord,
 } from '../types';
 
 export {
+  buildSubmissionUpsertPayloads,
   computeInitials,
   computeStudentNotificationCount,
   deduplicateActivityRows,
+  executeActivityInsertWithFallback,
+  executeSubmissionUpsertWithFallback,
   filterStudentSectionActivityRows,
+  formatActivityCreateError,
   formatDisplayDate,
+  formatSubmissionUpsertError,
   generateClientUuid,
   getUserCacheKey,
+  isExerciseTypeCheckConstraintError,
+  isLegacySchemaColumnError,
   isRlsPolicyViolationError,
   mapActivityRowToModel,
   mapClassRowToAdminClassModel,
   mapRowToTeacherClassRequest,
   mapSubmissionRowToModel,
+  MASTER_SCHEMA_MIGRATION_PATH,
+  mergeCachedActivityRubrics,
   mergeServerAndLocalAdminClasses,
   mergeServerAndQueuedSubmissions,
   mergeTeacherClassRequests,
@@ -65,6 +83,7 @@ const CACHE_PREFIX = '@pemotion/phase3/user_cache_v1:';
 export const ADMIN_CUSTOM_CLASSES_KEY = '@pemotion/admin_custom_classes_v1';
 export const TEACHER_CLASS_REQUESTS_KEY = '@pemotion/teacher_class_requests_v1';
 export const DELETED_ACTIVITY_IDS_KEY = '@pemotion/deleted_activity_ids_v1';
+export const ACTIVITY_RUBRICS_STORAGE_KEY = '@pemotion/activity_rubrics_v1';
 
 export interface CloudWorkspaceSnapshot {
   studentActivities: Activity[];
@@ -83,6 +102,66 @@ export interface UserLocalCachePayload {
 
 export const CloudAssessmentRepository = {
   generateClientUuid,
+
+  async getCachedActivityRubrics(): Promise<Record<string, ActivityRubric>> {
+    try {
+      const raw = await AsyncStorage.getItem(ACTIVITY_RUBRICS_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, ActivityRubric>)
+        : {};
+    } catch {
+      return {};
+    }
+  },
+
+  async saveCachedActivityRubric(
+    activityId: string,
+    rubric: ActivityRubric
+  ): Promise<void> {
+    if (!activityId) return;
+    try {
+      const existing = await this.getCachedActivityRubrics();
+      existing[activityId] = rubric;
+      await AsyncStorage.setItem(
+        ACTIVITY_RUBRICS_STORAGE_KEY,
+        JSON.stringify(existing)
+      );
+    } catch {
+      // Ignore storage write errors
+    }
+  },
+
+  /**
+   * Shared helper for upserting a student submission to `public.submissions`.
+   * Tries the full payload first; if PostgREST reports a missing column or stale schema cache,
+   * automatically falls back to guaranteed baseline Phase 3 columns while preserving biometric
+   * verification fields and completion summary inside `session_metrics` JSONB.
+   */
+  async upsertSubmissionRow(
+    input: SubmissionUpsertInput,
+    selectRow = false
+  ) {
+    return executeSubmissionUpsertWithFallback(input, async (payload) => {
+      if (selectRow) {
+        const { data, error } = await supabase
+          .from('submissions')
+          .upsert(payload, { onConflict: 'activity_id,student_id' })
+          .select('*')
+          .single();
+        return {
+          data: (data as Record<string, unknown> | null) ?? null,
+          error,
+        };
+      }
+
+      const { error } = await supabase
+        .from('submissions')
+        .upsert(payload, { onConflict: 'activity_id,student_id' });
+      return { data: null, error };
+    });
+  },
 
   async getDeletedActivityIds(): Promise<Set<string>> {
     try {
@@ -245,49 +324,26 @@ export const CloudAssessmentRepository = {
           continue;
         }
 
-        const { error } = await supabase.from('submissions').upsert(
+        const upsertResult = await this.upsertSubmissionRow(
           {
-            client_submission_uuid: item.clientSubmissionUuid,
-            activity_id: item.activityId,
-            student_id: item.studentId,
-            student_name: item.studentName,
-            student_initials: item.studentInitials,
+            clientSubmissionUuid: item.clientSubmissionUuid,
+            activityId: item.activityId,
+            studentId: item.studentId,
+            studentName: item.studentName,
+            studentInitials: item.studentInitials,
             section: item.section,
-            exercise_type: item.exercise,
-            reps_completed: item.sessionMetrics.completedReps,
-            hold_duration_seconds: item.sessionMetrics.validHoldSeconds,
-            completed_reps_or_duration: item.completedRepsOrDuration,
-            target_completion_percentage: Math.min(
-              100,
-              Math.round(
-                (isTimedHoldExercise(item.sessionMetrics.exerciseType)
-                  ? item.sessionMetrics.validHoldSeconds /
-                    Math.max(1, item.sessionMetrics.targetCount)
-                  : item.sessionMetrics.completedReps /
-                    Math.max(1, item.sessionMetrics.targetCount)) * 100
-              )
-            ),
-            form_accuracy_percentage: item.sessionMetrics.formAccuracyPercent,
-            preliminary_score: item.preliminaryScore,
-            computed_score: item.preliminaryScore,
-            data_source: 'live_mediapipe_pose',
-            facial_verification_status:
-              item.facialVerificationStatus ||
-              item.sessionMetrics.facialVerificationStatus ||
-              'verified',
-            facial_match_confidence:
-              item.facialMatchConfidence ??
-              item.sessionMetrics.facialMatchConfidence ??
-              null,
-            session_metrics: item.sessionMetrics,
-            assessment_data: item.sessionMetrics,
-            status: 'Pending Review',
-            submitted_at: item.createdAtIso,
+            exerciseType: item.exercise,
+            completedRepsOrDuration: item.completedRepsOrDuration,
+            preliminaryScore: item.preliminaryScore,
+            sessionMetrics: item.sessionMetrics,
+            submittedAtIso: item.createdAtIso,
+            facialVerificationStatus: item.facialVerificationStatus,
+            facialMatchConfidence: item.facialMatchConfidence,
           },
-          { onConflict: 'activity_id,student_id' }
+          false
         );
 
-        if (error) {
+        if (upsertResult.error) {
           remainingUserItems.push(item);
         } else {
           syncedCount += 1;
@@ -307,6 +363,7 @@ export const CloudAssessmentRepository = {
   /**
    * Fetches activities and submissions from Supabase for the authenticated user.
    * Also flushes any pending offline outbox items first, deduplicates duplicate activity rows,
+   * merges locally cached custom rubrics when the remote `rubric` column is absent,
    * and cleans up stale duplicate rows in Supabase.
    */
   async fetchWorkspaceData(
@@ -370,7 +427,11 @@ export const CloudAssessmentRepository = {
     }
 
     const deletedActivityIds = await this.getDeletedActivityIds();
-    const rawActivityRows = (activityRows || []) as Record<string, unknown>[];
+    const cachedActivityRubrics = await this.getCachedActivityRubrics();
+    const rawActivityRows = mergeCachedActivityRubrics(
+      (activityRows || []) as Record<string, unknown>[],
+      cachedActivityRubrics
+    );
 
     // Deduplicate activities per (section, exercise_type, title) and filter out locally deleted IDs
     const { uniqueRows: deduplicatedRows, duplicateIds } =
@@ -430,6 +491,8 @@ export const CloudAssessmentRepository = {
 
   /**
    * Teacher action: Creates a new PE activity in Supabase.
+   * Falls back cleanly when legacy columns (such as `rubric`) are missing from the remote schema
+   * cache while preserving custom rubrics locally and never masking fallback database errors.
    */
   async createActivity(
     profile: UserProfileRecord,
@@ -465,76 +528,59 @@ export const CloudAssessmentRepository = {
       presetName: 'Balanced (70/30)',
     };
 
-    const { data, error } = await supabase
-      .from('activities')
-      .insert({
-        title: input.title.trim(),
-        exercise_type: input.exerciseType,
-        section: input.section.trim(),
-        target_description: targetDesc,
-        target_reps: targetReps,
-        target_duration_seconds: targetDurationSeconds,
-        due_date: input.dueDate.trim(),
-        status: 'Ongoing',
-        total_students: input.totalStudents || 30,
-        instructions: input.instructions.trim(),
-        created_by: profile.id,
-        rubric: rubricToSave,
-      })
-      .select('*')
-      .single();
-
-    if (!error && data) {
-      return mapActivityRowToModel(
-        data as Record<string, unknown>,
-        'teacher',
-        new Set(),
-        new Map()
-      );
-    }
-
-    const errorMsg = (error?.message || '').toLowerCase();
-    const isLegacyColumnError =
-      errorMsg.includes('column') ||
-      errorMsg.includes('schema cache') ||
-      error?.code === 'PGRST204' ||
-      error?.code === '42703';
-
-    if (isLegacyColumnError) {
-      const fallbackInsert = await supabase
-        .from('activities')
-        .insert({
-          title: input.title.trim(),
-          exercise_type: input.exerciseType,
-          section: input.section.trim(),
-          target_description: targetDesc,
-          due_date: input.dueDate.trim(),
-          status: 'Ongoing',
-          total_students: input.totalStudents || 30,
-          instructions: input.instructions.trim(),
-          created_by: profile.id,
-        })
-        .select('*')
-        .single();
-
-      if (!fallbackInsert.error && fallbackInsert.data) {
-        return mapActivityRowToModel(
-          {
-            ...(fallbackInsert.data as Record<string, unknown>),
-            rubric: rubricToSave,
+    return executeActivityInsertWithFallback({
+      rubricToSave,
+      targetReps,
+      targetDurationSeconds,
+      primaryInsert: async () => {
+        const { data, error } = await supabase
+          .from('activities')
+          .insert({
+            title: input.title.trim(),
+            exercise_type: input.exerciseType,
+            section: input.section.trim(),
+            target_description: targetDesc,
             target_reps: targetReps,
             target_duration_seconds: targetDurationSeconds,
-          },
-          'teacher',
-          new Set(),
-          new Map()
-        );
-      }
-    }
-
-    throw new Error(
-      `Could not create activity: ${error?.message || 'Unknown database error'}`
-    );
+            due_date: input.dueDate.trim(),
+            status: 'Ongoing',
+            total_students: input.totalStudents || 30,
+            instructions: input.instructions.trim(),
+            created_by: profile.id,
+            rubric: rubricToSave,
+          })
+          .select('*')
+          .single();
+        return {
+          data: (data as Record<string, unknown> | null) ?? null,
+          error,
+        };
+      },
+      fallbackInsert: async () => {
+        const { data, error } = await supabase
+          .from('activities')
+          .insert({
+            title: input.title.trim(),
+            exercise_type: input.exerciseType,
+            section: input.section.trim(),
+            target_description: targetDesc,
+            due_date: input.dueDate.trim(),
+            status: 'Ongoing',
+            total_students: input.totalStudents || 30,
+            instructions: input.instructions.trim(),
+            created_by: profile.id,
+          })
+          .select('*')
+          .single();
+        return {
+          data: (data as Record<string, unknown> | null) ?? null,
+          error,
+        };
+      },
+      onFallbackSuccess: async (activityId, rubric) => {
+        await this.saveCachedActivityRubric(activityId, rubric);
+      },
+    });
   },
 
   /**
@@ -611,53 +657,35 @@ export const CloudAssessmentRepository = {
 
     const nowIso = new Date().toISOString();
 
-    const { data, error } = await supabase
-      .from('submissions')
-      .upsert(
-        {
-          client_submission_uuid: clientSubmissionUuid,
-          activity_id: activity.id,
-          student_id: profile.id,
-          student_name: profile.fullName,
-          student_initials: profile.initials,
-          section: profile.section || activity.section,
-          exercise_type: activity.exerciseType,
-          reps_completed: sessionMetrics.completedReps,
-          hold_duration_seconds: sessionMetrics.validHoldSeconds,
-          completed_reps_or_duration: completedRepsOrDuration,
-          target_completion_percentage: Math.min(
-            100,
-            Math.round(
-              (isTimedHoldExercise(sessionMetrics.exerciseType)
-                ? sessionMetrics.validHoldSeconds /
-                  Math.max(1, sessionMetrics.targetCount)
-                : sessionMetrics.completedReps /
-                  Math.max(1, sessionMetrics.targetCount)) * 100
-            )
-          ),
-          form_accuracy_percentage: sessionMetrics.formAccuracyPercent,
-          preliminary_score: preliminaryScore,
-          computed_score: preliminaryScore,
-          data_source: 'live_mediapipe_pose',
-          facial_verification_status:
-            sessionMetrics.facialVerificationStatus || 'verified',
-          facial_match_confidence:
-            sessionMetrics.facialMatchConfidence ?? null,
-          session_metrics: sessionMetrics,
-          assessment_data: sessionMetrics,
-          status: 'Pending Review',
-          submitted_at: nowIso,
-        },
-        { onConflict: 'activity_id,student_id' }
-      )
-      .select('*')
-      .single();
+    const result = await this.upsertSubmissionRow(
+      {
+        clientSubmissionUuid,
+        activityId: activity.id,
+        studentId: profile.id,
+        studentName: profile.fullName,
+        studentInitials: profile.initials,
+        section: profile.section || activity.section,
+        exerciseType: activity.exerciseType,
+        completedRepsOrDuration,
+        preliminaryScore,
+        sessionMetrics,
+        submittedAtIso: nowIso,
+        facialVerificationStatus: sessionMetrics.facialVerificationStatus,
+        facialMatchConfidence: sessionMetrics.facialMatchConfidence,
+      },
+      true
+    );
 
-    if (error || !data) {
-      throw new Error(error?.message || 'Failed to save submission to cloud.');
+    if (result.error || !result.data) {
+      throw (
+        result.formattedError ||
+        new Error(
+          result.error?.message || 'Failed to save submission to cloud.'
+        )
+      );
     }
 
-    return mapSubmissionRowToModel(data as Record<string, unknown>, 'synced');
+    return mapSubmissionRowToModel(result.data, 'synced');
   },
 
   /**
