@@ -6,19 +6,20 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
+import Svg, { Circle } from 'react-native-svg';
 import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { RADIUS, SPACING } from '../../constants/theme';
 import { Button } from '../common/Button';
 import {
+  BiometricEnrollmentSession,
+  ENROLLMENT_STEPS,
+  EnrollmentStepSnapshot,
   FacialVerificationEngine,
-  FaceAlignment,
-  FACIAL_VERIFICATION_CONSTANTS,
 } from '../../utils/facialVerificationEngine';
 import { FACIAL_BIOMETRIC_WORKER_HTML } from '../../utils/facialWorkerHtml';
 import { AuthService } from '../../services/authService';
@@ -31,7 +32,21 @@ interface FacialEnrollmentModalProps {
   onEnrollmentSuccess: (embedding: number[]) => void;
 }
 
-export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
+type FaceCaptureMode = 'live_webview' | 'native_capture';
+
+const RING_SIZE = 246;
+const RING_STROKE = 6;
+const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = (
+  props
+) => {
+  if (!props.visible) return null;
+  return <FacialEnrollmentModalContent {...props} />;
+};
+
+const FacialEnrollmentModalContent: React.FC<FacialEnrollmentModalProps> = ({
   visible,
   userId,
   userName = 'Student',
@@ -40,217 +55,446 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
 }) => {
   const { colors } = useTheme();
   const [permission, requestPermission] = useCameraPermissions();
+
+  const sessionRef = useRef<BiometricEnrollmentSession>(
+    new BiometricEnrollmentSession()
+  );
+  const [captureMode, setCaptureMode] = useState<FaceCaptureMode>('live_webview');
+  const [isWebViewReady, setIsWebViewReady] = useState(false);
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [isWorkerReady, setIsWorkerReady] = useState(false);
-  const [alignment, setAlignment] = useState<FaceAlignment>({
-    yaw: 0,
-    pitch: 0,
-    roll: 0,
-    isAligned: false,
-    guidanceMessage: 'Position your face inside the green oval',
-  });
-  const [capturedSamples, setCapturedSamples] = useState<number[][]>([]);
+  const [modelError, setModelError] = useState<string | null>(null);
+  const [webViewKey, setWebViewKey] = useState(0);
+
+  const [snapshot, setSnapshot] = useState<EnrollmentStepSnapshot>(() => ({
+    currentStepIndex: 0,
+    currentStep: ENROLLMENT_STEPS[0],
+    completedSteps: [],
+    stepProgress: 0,
+    overallProgress: 0,
+    isStepConditionMet: false,
+    guidanceMessage: 'Position your face inside the circle',
+    isComplete: false,
+  }));
+  const [liveYaw, setLiveYaw] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const cameraRef = useRef<CameraView | null>(null);
-  const webViewRef = useRef<WebView<{}> | null>(null);
+  const webViewRef = useRef<WebView<object> | null>(null);
+  const captureModeRef = useRef<FaceCaptureMode>('live_webview');
   const frameLoopRef = useRef<boolean>(false);
   const isCapturingRef = useRef<boolean>(false);
-  const capturedSamplesRef = useRef<number[][]>([]);
+  const liveStartedRef = useRef<boolean>(false);
+  const liveFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isFinalizingRef = useRef<boolean>(false);
+  const completionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearFallbackTimer = useCallback(() => {
+    if (liveFallbackTimerRef.current) {
+      clearTimeout(liveFallbackTimerRef.current);
+      liveFallbackTimerRef.current = null;
+    }
+  }, []);
+
+  const activateNativeFallback = useCallback(() => {
+    if (captureModeRef.current === 'native_capture') return;
+    clearFallbackTimer();
+    captureModeRef.current = 'native_capture';
+    setCaptureMode('native_capture');
+    setIsCameraReady(false);
+    webViewRef.current?.injectJavaScript(
+      'window.stopLiveFaceCamera && window.stopLiveFaceCamera(); true;'
+    );
+  }, [clearFallbackTimer]);
+
+  const stopCameraAndWorker = useCallback(() => {
+    clearFallbackTimer();
+    if (completionTimerRef.current) {
+      clearTimeout(completionTimerRef.current);
+      completionTimerRef.current = null;
+    }
+    frameLoopRef.current = false;
+    isCapturingRef.current = false;
+    liveStartedRef.current = false;
+    webViewRef.current?.injectJavaScript(
+      'window.cleanupFaceLandmarker && window.cleanupFaceLandmarker(); true;'
+    );
+  }, [clearFallbackTimer]);
 
   const resetEnrollment = useCallback(() => {
-    capturedSamplesRef.current = [];
-    setCapturedSamples([]);
+    sessionRef.current.reset();
+    isFinalizingRef.current = false;
     setIsSaving(false);
     setIsComplete(false);
     setErrorMessage(null);
-    setAlignment({
-      yaw: 0,
-      pitch: 0,
-      roll: 0,
-      isAligned: false,
-      guidanceMessage: 'Position your face inside the green oval',
-    });
+    setLiveYaw(0);
+    setSnapshot(
+      sessionRef.current.getSnapshot('Position your face inside the circle')
+    );
+    frameLoopRef.current = true;
+    webViewRef.current?.injectJavaScript(
+      'window.setFaceTrackingActive && window.setFaceTrackingActive(true); true;'
+    );
   }, []);
 
+  const handleClose = useCallback(() => {
+    stopCameraAndWorker();
+    onClose();
+  }, [stopCameraAndWorker, onClose]);
+
+  const handleRetryModel = useCallback(() => {
+    clearFallbackTimer();
+    liveStartedRef.current = false;
+    captureModeRef.current = 'live_webview';
+    setCaptureMode('live_webview');
+    setModelError(null);
+    setIsWebViewReady(false);
+    setIsWorkerReady(false);
+    setIsCameraReady(false);
+    setWebViewKey((k) => k + 1);
+  }, [clearFallbackTimer]);
+
+  // Reset session when modal closes/unmounts
   useEffect(() => {
     if (visible) {
-      resetEnrollment();
+      sessionRef.current.reset();
+      isFinalizingRef.current = false;
       frameLoopRef.current = true;
+      liveStartedRef.current = false;
+      captureModeRef.current = 'live_webview';
     } else {
-      frameLoopRef.current = false;
-      isCapturingRef.current = false;
+      stopCameraAndWorker();
     }
     return () => {
-      frameLoopRef.current = false;
-      isCapturingRef.current = false;
+      stopCameraAndWorker();
     };
-  }, [visible, resetEnrollment]);
+  }, [visible, stopCameraAndWorker]);
 
-  // Frame Capture Loop
-  const captureFrame = useCallback(async () => {
+  // Primary Mode (live_webview): start getUserMedia front camera once permission & WebView ready
+  useEffect(() => {
     if (
+      !visible ||
+      !permission?.granted ||
+      !isWebViewReady ||
+      captureMode !== 'live_webview' ||
+      liveStartedRef.current
+    ) {
+      return;
+    }
+    liveStartedRef.current = true;
+    clearFallbackTimer();
+    liveFallbackTimerRef.current = setTimeout(() => {
+      if (captureModeRef.current === 'live_webview') {
+        activateNativeFallback();
+      }
+    }, 5000);
+
+    webViewRef.current?.injectJavaScript(
+      'window.startLiveFaceCamera && window.startLiveFaceCamera(); true;'
+    );
+  }, [
+    visible,
+    permission?.granted,
+    isWebViewReady,
+    captureMode,
+    clearFallbackTimer,
+    activateNativeFallback,
+  ]);
+
+  // Pause/resume live face inference when saving or complete
+  useEffect(() => {
+    if (captureMode !== 'live_webview' || !isWebViewReady) return;
+    const active = visible && isCameraReady && isWorkerReady && !isSaving && !isComplete;
+    webViewRef.current?.injectJavaScript(
+      `window.setFaceTrackingActive && window.setFaceTrackingActive(${active ? 'true' : 'false'}); true;`
+    );
+  }, [visible, captureMode, isWebViewReady, isCameraReady, isWorkerReady, isSaving, isComplete]);
+
+  // Fallback Native Capture Loop (only when getUserMedia is unavailable)
+  const captureNativeFrame = useCallback(async () => {
+    if (
+      captureModeRef.current !== 'native_capture' ||
       !frameLoopRef.current ||
       isCapturingRef.current ||
       !isCameraReady ||
       !isWorkerReady ||
       !cameraRef.current ||
       isSaving ||
-      isComplete
+      isComplete ||
+      isFinalizingRef.current
     ) {
       return;
     }
 
     try {
       isCapturingRef.current = true;
+      // skipProcessing: false ensures Android EXIF rotates the selfie upright
       const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.35,
+        quality: 0.3,
         base64: true,
-        skipProcessing: true,
+        skipProcessing: false,
         shutterSound: false,
       });
 
-      if (photo && photo.base64 && webViewRef.current && frameLoopRef.current) {
-        const escapedBase64 = photo.base64.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        const js = `window.processBase64Frame && window.processBase64Frame('data:image/jpeg;base64,${escapedBase64}', ${Date.now()}, ${capturedSamplesRef.current.length + 1}); true;`;
+      if (photo?.base64 && webViewRef.current && frameLoopRef.current) {
+        const js = `window.processBase64Frame && window.processBase64Frame(${JSON.stringify(
+          photo.base64
+        )}, ${Date.now()}, 1); true;`;
         webViewRef.current.injectJavaScript(js);
       }
     } catch {
-      // transient capture failure
+      // Transient capture failure
     } finally {
       isCapturingRef.current = false;
     }
   }, [isCameraReady, isWorkerReady, isSaving, isComplete]);
 
-  // Handle messages from the hidden Facial Biometric WebView worker
-  const handleWorkerMessage = useCallback(
-    async (event: WebViewMessageEvent) => {
-      try {
-        const data = JSON.parse(event.nativeEvent.data);
-
-        if (data.type === 'MODEL_READY') {
-          setIsWorkerReady(true);
-        } else if (data.type === 'NO_FACE') {
-          setAlignment({
-            yaw: 0,
-            pitch: 0,
-            roll: 0,
-            isAligned: false,
-            guidanceMessage: 'Looking for face... Center your face in the oval.',
-          });
-        } else if (data.type === 'FACE_ERROR') {
-          setAlignment({
-            yaw: 0,
-            pitch: 0,
-            roll: 0,
-            isAligned: false,
-            guidanceMessage: data.message || 'Please look directly at the camera.',
-          });
-        } else if (data.type === 'FACE_EMBEDDING') {
-          const faceAlign: FaceAlignment = data.alignment || {
-            yaw: 0,
-            pitch: 0,
-            roll: 0,
-            isAligned: true,
-            guidanceMessage: 'Face aligned. Hold still.',
-          };
-          setAlignment(faceAlign);
-
-          if (faceAlign.isAligned && data.embedding && Array.isArray(data.embedding)) {
-            const currentSamples = [...capturedSamplesRef.current, data.embedding];
-            capturedSamplesRef.current = currentSamples;
-            setCapturedSamples(currentSamples);
-
-            if (
-              currentSamples.length >=
-              FACIAL_VERIFICATION_CONSTANTS.REQUIRED_ENROLLMENT_SAMPLES
-            ) {
-              // Target sample count reached: compute normalized mean embedding
-              frameLoopRef.current = false;
-              setIsSaving(true);
-
-              const enrollment =
-                FacialVerificationEngine.computeEnrollmentEmbedding(currentSamples);
-
-              if (!enrollment.success || !enrollment.normalizedMeanEmbedding) {
-                setErrorMessage(
-                  enrollment.error ||
-                    'Biometric samples were inconsistent. Please hold still and try again.'
-                );
-                capturedSamplesRef.current = [];
-                setCapturedSamples([]);
-                setIsSaving(false);
-                frameLoopRef.current = true;
-                return;
-              }
-
-              const meanEmbedding = enrollment.normalizedMeanEmbedding;
-
-              // Save locally (offline-first)
-              await FacialVerificationEngine.saveEnrolledEmbeddingLocally(
-                userId,
-                meanEmbedding
-              );
-
-              // Save to Supabase profile
-              try {
-                await AuthService.updateFaceBiometrics(userId, meanEmbedding);
-              } catch (cloudErr) {
-                console.warn(
-                  'Cloud face embedding sync postponed; local biometric cached.',
-                  cloudErr
-                );
-              }
-
-              setIsComplete(true);
-              setIsSaving(false);
-
-              setTimeout(() => {
-                onEnrollmentSuccess(meanEmbedding);
-                onClose();
-              }, 1200);
-            }
-          }
-        }
-      } catch {
-        // message parse error
-      }
-    },
-    [userId, onEnrollmentSuccess, onClose]
-  );
-
-  // Periodic capture cadence (every 350ms)
   useEffect(() => {
-    if (!visible || !isCameraReady || !isWorkerReady || isComplete || isSaving) {
+    if (
+      captureMode !== 'native_capture' ||
+      !visible ||
+      !isCameraReady ||
+      !isWorkerReady ||
+      isComplete ||
+      isSaving
+    ) {
       return;
     }
     const interval = setInterval(() => {
-      captureFrame();
-    }, 350);
+      captureNativeFrame();
+    }, 220);
     return () => clearInterval(interval);
-  }, [visible, isCameraReady, isWorkerReady, isComplete, isSaving, captureFrame]);
+  }, [captureMode, visible, isCameraReady, isWorkerReady, isComplete, isSaving, captureNativeFrame]);
+
+  const persistCompletedEnrollment = useCallback(
+    async (completedSnap: EnrollmentStepSnapshot) => {
+      if (isFinalizingRef.current) return;
+      if (!completedSnap.template || !completedSnap.finalResult?.normalizedMeanEmbedding) {
+        return;
+      }
+
+      isFinalizingRef.current = true;
+      frameLoopRef.current = false;
+      setIsSaving(true);
+      webViewRef.current?.injectJavaScript(
+        'window.setFaceTrackingActive && window.setFaceTrackingActive(false); true;'
+      );
+
+      const template = completedSnap.template;
+      const meanEmbedding = template.frontEmbedding;
+
+      try {
+        await FacialVerificationEngine.saveEnrolledTemplateLocally(userId, template);
+
+        try {
+          await AuthService.updateFaceBiometrics(userId, meanEmbedding);
+        } catch (cloudErr) {
+          console.warn(
+            'Cloud face embedding sync postponed; local biometric template cached.',
+            cloudErr
+          );
+        }
+
+        setIsComplete(true);
+        setIsSaving(false);
+
+        completionTimerRef.current = setTimeout(() => {
+          stopCameraAndWorker();
+          onEnrollmentSuccess(meanEmbedding);
+          onClose();
+        }, 1100);
+      } catch (saveErr) {
+        isFinalizingRef.current = false;
+        setIsSaving(false);
+        setErrorMessage(
+          saveErr instanceof Error
+            ? saveErr.message
+            : 'Unable to save biometric template. Please retry.'
+        );
+      }
+    },
+    [userId, onEnrollmentSuccess, onClose, stopCameraAndWorker]
+  );
+
+  const handleWorkerMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      try {
+        const data = JSON.parse(event.nativeEvent.data);
+
+        if (data.type === 'WEBVIEW_READY') {
+          setIsWebViewReady(true);
+          return;
+        }
+
+        if (data.type === 'LIVE_CAMERA_READY') {
+          clearFallbackTimer();
+          setIsCameraReady(true);
+          return;
+        }
+
+        if (data.type === 'LIVE_CAMERA_UNAVAILABLE') {
+          activateNativeFallback();
+          return;
+        }
+
+        if (data.type === 'MODEL_READY') {
+          setIsWorkerReady(true);
+          setModelError(null);
+          return;
+        }
+
+        if (data.type === 'MODEL_ERROR') {
+          setModelError(
+            data.error ||
+              'Failed to load MediaPipe Face Landmarker. Check internet connectivity and retry.'
+          );
+          return;
+        }
+
+        if (isFinalizingRef.current || isComplete) return;
+
+        if (data.type === 'NO_FACE') {
+          setLiveYaw(0);
+          setSnapshot(
+            sessionRef.current.getSnapshot(
+              'No face detected. Center your face inside the circle.',
+              false
+            )
+          );
+          return;
+        }
+
+        if (data.type === 'FACE_ERROR') {
+          setSnapshot(
+            sessionRef.current.getSnapshot(
+              data.message || 'Only one student face should be visible.',
+              false
+            )
+          );
+          return;
+        }
+
+        if (data.type === 'FACE_EMBEDDING' && Array.isArray(data.embedding)) {
+          if (typeof data.alignment?.yaw === 'number') {
+            setLiveYaw(data.alignment.yaw);
+          }
+
+          const nextSnap = sessionRef.current.processFrame({
+            embedding: data.embedding,
+            alignment: data.alignment || {
+              yaw: 0,
+              pitch: 0,
+              roll: 0,
+              isAligned: false,
+            },
+            liveness: data.liveness || {
+              avgEar: 0.25,
+              isBlinking: false,
+              eyesOpen: true,
+            },
+            quality: data.quality,
+            faceCount: data.faceCount ?? 1,
+            timestampMs: data.timestampMs || Date.now(),
+          });
+
+          setSnapshot(nextSnap);
+          if (nextSnap.error) {
+            setErrorMessage(nextSnap.error);
+          } else {
+            setErrorMessage(null);
+          }
+
+          if (nextSnap.isComplete) {
+            persistCompletedEnrollment(nextSnap);
+          }
+        }
+      } catch {
+        // Ignore malformed bridge message
+      }
+    },
+    [
+      clearFallbackTimer,
+      activateNativeFallback,
+      isComplete,
+      persistCompletedEnrollment,
+    ]
+  );
 
   if (!visible) return null;
 
+  const progressDashOffset =
+    RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, snapshot.overallProgress)));
+  const activeStepId = snapshot.currentStep.id;
+  const ringStrokeColor = isComplete
+    ? colors.primary
+    : snapshot.isStepConditionMet
+    ? colors.primary
+    : colors.warning;
+  const showLiveWebView =
+    Boolean(permission?.granted) && captureMode === 'live_webview' && !modelError;
+
+  const renderDirectionHint = () => {
+    if (isComplete) {
+      return (
+        <View style={[styles.directionBadge, { backgroundColor: colors.primary }]}>
+          <Feather name="check" size={16} color="#FFFFFF" />
+          <Text style={styles.directionBadgeText}>ENROLLED</Text>
+        </View>
+      );
+    }
+    if (activeStepId === 'turn_left') {
+      return (
+        <View style={[styles.directionBadge, { backgroundColor: 'rgba(15, 23, 42, 0.82)' }]}>
+          <Feather name="arrow-left" size={16} color={colors.primaryLight} />
+          <Text style={styles.directionBadgeText}>TURN HEAD LEFT</Text>
+        </View>
+      );
+    }
+    if (activeStepId === 'turn_right') {
+      return (
+        <View style={[styles.directionBadge, { backgroundColor: 'rgba(15, 23, 42, 0.82)' }]}>
+          <Text style={styles.directionBadgeText}>TURN HEAD RIGHT</Text>
+          <Feather name="arrow-right" size={16} color={colors.primaryLight} />
+        </View>
+      );
+    }
+    if (activeStepId === 'blink_liveness') {
+      return (
+        <View style={[styles.directionBadge, { backgroundColor: 'rgba(15, 23, 42, 0.82)' }]}>
+          <Feather name="eye" size={16} color={colors.primaryLight} />
+          <Text style={styles.directionBadgeText}>BLINK BOTH EYES</Text>
+        </View>
+      );
+    }
+    return (
+      <View style={[styles.directionBadge, { backgroundColor: 'rgba(15, 23, 42, 0.82)' }]}>
+        <Feather name="crosshair" size={15} color={colors.primaryLight} />
+        <Text style={styles.directionBadgeText}>
+          {activeStepId === 'front_confirm' ? 'FINAL FRONT SCAN' : 'LOOK STRAIGHT AHEAD'}
+        </Text>
+      </View>
+    );
+  };
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={handleClose}>
       <SafeAreaView
         style={[styles.container, { backgroundColor: colors.background }]}
       >
         {/* Top Header */}
         <View style={styles.header}>
-          <View>
+          <View style={{ flex: 1, paddingRight: SPACING.sm }}>
             <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
-              Facial Biometric Enrollment
+              Guided Facial Enrollment
             </Text>
             <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-              1:1 Identity Baseline • {userName}
+              Multi-Angle + Blink Liveness • {userName}
             </Text>
           </View>
           <TouchableOpacity
-            onPress={onClose}
+            onPress={handleClose}
             style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}
           >
             <Feather name="x" size={20} color={colors.textSecondary} />
@@ -261,19 +505,13 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
         {!permission?.granted ? (
           <View style={styles.permissionBox}>
             <Feather name="camera" size={48} color={colors.primary} />
-            <Text
-              style={[styles.permissionTitle, { color: colors.textPrimary }]}
-            >
+            <Text style={[styles.permissionTitle, { color: colors.textPrimary }]}>
               Camera Permission Required
             </Text>
-            <Text
-              style={[
-                styles.permissionText,
-                { color: colors.textSecondary },
-              ]}
-            >
-              PEMotion requires camera access to capture your facial biometric
-              features for verified institutional physical education submissions.
+            <Text style={[styles.permissionText, { color: colors.textSecondary }]}>
+              PEMotion requires front camera access to capture your multi-angle
+              facial biometric template and confirm live presence (no raw photos
+              are stored).
             </Text>
             <Button
               title="Grant Camera Access"
@@ -288,65 +526,146 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
             <View
               style={[
                 styles.viewfinderWrapper,
-                { borderColor: colors.border, backgroundColor: colors.surface },
+                { borderColor: colors.border, backgroundColor: '#0F172A' },
               ]}
             >
-              <CameraView
-                ref={cameraRef}
-                style={StyleSheet.absoluteFill}
-                facing="front"
-                onCameraReady={() => setIsCameraReady(true)}
-              />
-
-              {/* Oval Face Guide Overlay */}
-              <View style={styles.overlayContainer} pointerEvents="none">
-                <View
-                  style={[
-                    styles.ovalTarget,
-                    {
-                      borderColor: alignment.isAligned
-                        ? colors.primary
-                        : colors.warning,
-                      shadowColor: alignment.isAligned
-                        ? colors.primary
-                        : colors.warning,
-                    },
-                  ]}
+              {/* Persistent MediaPipe Face WebView (full-bleed live front video or hidden 1x1 worker) */}
+              <View
+                style={showLiveWebView ? StyleSheet.absoluteFill : styles.hiddenWorker}
+                pointerEvents="none"
+              >
+                <WebView
+                  key={`face-enroll-wv-${webViewKey}`}
+                  ref={webViewRef}
+                  style={styles.liveWebView}
+                  originWhitelist={['*']}
+                  androidLayerType="hardware"
+                  source={{
+                    html: FACIAL_BIOMETRIC_WORKER_HTML,
+                    baseUrl: 'https://cdn.jsdelivr.net',
+                  }}
+                  onMessage={handleWorkerMessage}
+                  onLoadEnd={() => setIsWebViewReady(true)}
+                  mediaPlaybackRequiresUserAction={false}
+                  allowsInlineMediaPlayback={true}
+                  mediaCapturePermissionGrantType="grant"
+                  javaScriptEnabled={true}
+                  domStorageEnabled={true}
+                  mixedContentMode="never"
                 />
               </View>
 
-              {/* Status Banner */}
+              {/* Fallback Native Front CameraView (only if WebView getUserMedia unavailable) */}
+              {captureMode === 'native_capture' && !modelError && (
+                <CameraView
+                  ref={cameraRef}
+                  style={StyleSheet.absoluteFill}
+                  facing="front"
+                  animateShutter={false}
+                  onCameraReady={() => setIsCameraReady(true)}
+                />
+              )}
+
+              {/* Model Loading / Error Overlay */}
+              {modelError ? (
+                <View style={styles.modelOverlay}>
+                  <Feather name="wifi-off" size={38} color={colors.warning} />
+                  <Text style={styles.modelOverlayTitle}>
+                    Biometric Model Unavailable
+                  </Text>
+                  <Text style={styles.modelOverlayText}>{modelError}</Text>
+                  <Button
+                    title="Retry Loading Model"
+                    variant="primary"
+                    onPress={handleRetryModel}
+                    style={{ marginTop: SPACING.md }}
+                  />
+                </View>
+              ) : !isWorkerReady || !isCameraReady ? (
+                <View style={styles.modelOverlay}>
+                  <ActivityIndicator size="large" color={colors.primaryLight} />
+                  <Text style={styles.modelOverlayTitle}>
+                    Initializing Face Landmarker...
+                  </Text>
+                  <Text style={styles.modelOverlayText}>
+                    Preparing 478-point facial geometry & blink liveness checks
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* Circular Face Guide + Animated SVG Progress Ring */}
+              {!modelError && isWorkerReady && isCameraReady && (
+                <View style={styles.overlayContainer} pointerEvents="none">
+                  {renderDirectionHint()}
+                  <View style={styles.ringWrapper}>
+                    <Svg width={RING_SIZE} height={RING_SIZE}>
+                      <Circle
+                        cx={RING_SIZE / 2}
+                        cy={RING_SIZE / 2}
+                        r={RING_RADIUS}
+                        stroke="rgba(255,255,255,0.28)"
+                        strokeWidth={RING_STROKE}
+                        fill="transparent"
+                      />
+                      <Circle
+                        cx={RING_SIZE / 2}
+                        cy={RING_SIZE / 2}
+                        r={RING_RADIUS}
+                        stroke={ringStrokeColor}
+                        strokeWidth={RING_STROKE}
+                        strokeDasharray={`${RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`}
+                        strokeDashoffset={progressDashOffset}
+                        strokeLinecap="round"
+                        fill="transparent"
+                        rotation="-90"
+                        origin={`${RING_SIZE / 2}, ${RING_SIZE / 2}`}
+                      />
+                    </Svg>
+                  </View>
+                </View>
+              )}
+
+              {/* Top Live Coaching Banner */}
               <View
                 style={[
                   styles.statusBanner,
                   {
-                    backgroundColor: alignment.isAligned
+                    backgroundColor: snapshot.isStepConditionMet
                       ? colors.primarySoft
                       : colors.surfaceSecondary,
-                    borderColor: alignment.isAligned
+                    borderColor: snapshot.isStepConditionMet
                       ? colors.primaryBorder
                       : colors.border,
                   },
                 ]}
               >
                 <Feather
-                  name={alignment.isAligned ? 'check-circle' : 'info'}
+                  name={
+                    isComplete || snapshot.isStepConditionMet
+                      ? 'check-circle'
+                      : 'info'
+                  }
                   size={15}
-                  color={alignment.isAligned ? colors.primary : colors.warning}
+                  color={
+                    isComplete || snapshot.isStepConditionMet
+                      ? colors.primary
+                      : colors.warning
+                  }
                   style={{ marginRight: 6 }}
                 />
                 <Text
                   style={[
                     styles.statusText,
                     {
-                      color: alignment.isAligned
-                        ? colors.primary
-                        : colors.textSecondary,
+                      color:
+                        isComplete || snapshot.isStepConditionMet
+                          ? colors.primary
+                          : colors.textPrimary,
                     },
                   ]}
-                  numberOfLines={1}
+                  numberOfLines={2}
                 >
-                  {alignment.guidanceMessage || 'Align face inside oval'}
+                  {snapshot.guidanceMessage}
                 </Text>
               </View>
             </View>
@@ -374,7 +693,7 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
               </View>
             ) : null}
 
-            {/* Progress & Baseline Status */}
+            {/* 5-Step Guided Biometric Checklist Card */}
             <View
               style={[
                 styles.progressCard,
@@ -388,76 +707,92 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
                 <Text
                   style={[
                     styles.progressLabel,
-                    { color: colors.textSecondary },
+                    { color: colors.textPrimary },
                   ]}
                 >
-                  Biometric Baseline Samples
+                  Step {Math.min(snapshot.currentStepIndex + 1, ENROLLMENT_STEPS.length)} of{' '}
+                  {ENROLLMENT_STEPS.length}: {snapshot.currentStep.title}
                 </Text>
-                <Text
-                  style={[styles.progressCount, { color: colors.primary }]}
-                >
-                  {capturedSamples.length} /{' '}
-                  {FACIAL_VERIFICATION_CONSTANTS.REQUIRED_ENROLLMENT_SAMPLES}
+                <Text style={[styles.progressCount, { color: colors.primary }]}>
+                  {Math.round(snapshot.overallProgress * 100)}%
                 </Text>
               </View>
 
-              {/* Progress Bar Segments */}
-              <View style={styles.progressBarTrack}>
-                {[1, 2, 3].map((step) => {
-                  const isFilled = capturedSamples.length >= step;
+              <View style={styles.stepsRow}>
+                {ENROLLMENT_STEPS.map((step, idx) => {
+                  const done = snapshot.completedSteps.includes(step.id);
+                  const active =
+                    !isComplete && snapshot.currentStepIndex === idx;
                   return (
                     <View
-                      key={step}
+                      key={step.id}
                       style={[
-                        styles.progressBarSegment,
+                        styles.stepChip,
                         {
-                          backgroundColor: isFilled
-                            ? colors.primary
-                            : colors.borderLight,
+                          backgroundColor: done
+                            ? colors.primarySoft
+                            : active
+                            ? colors.warningLight
+                            : colors.surfaceSubtle,
+                          borderColor: done
+                            ? colors.primaryBorder
+                            : active
+                            ? colors.warningBorder
+                            : colors.border,
                         },
                       ]}
-                    />
+                    >
+                      <Feather
+                        name={done ? 'check' : active ? 'radio' : 'circle'}
+                        size={11}
+                        color={
+                          done
+                            ? colors.primary
+                            : active
+                            ? colors.warning
+                            : colors.textMuted
+                        }
+                        style={{ marginRight: 3 }}
+                      />
+                      <Text
+                        style={[
+                          styles.stepChipText,
+                          {
+                            color: done
+                              ? colors.primary
+                              : active
+                              ? colors.warning
+                              : colors.textMuted,
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {step.shortLabel}
+                      </Text>
+                    </View>
                   );
                 })}
               </View>
 
-              <Text
-                style={[
-                  styles.instructionsText,
-                  { color: colors.textMuted },
-                ]}
-              >
+              <Text style={[styles.instructionsText, { color: colors.textMuted }]}>
                 {isComplete
-                  ? '✓ Biometrics enrolled successfully! Redirecting...'
+                  ? '✓ Multi-angle biometric template enrolled! Saving...'
                   : isSaving
-                  ? 'Calculating normalized feature vector...'
-                  : 'Hold still while 3 consistent facial embeddings are captured.'}
+                  ? 'Computing normalized 128-d biometric embedding...'
+                  : `Head Yaw: ${liveYaw > 0 ? `+${liveYaw}° (R)` : liveYaw < 0 ? `${liveYaw}° (L)` : '0° (Center)'} • Privacy: Only numerical templates are saved, never raw face photos.`}
               </Text>
             </View>
 
-            {/* Reset / Retry Button */}
+            {/* Restart Button */}
             <Button
-              title="Reset Enrollment"
+              title="Restart Guided Enrollment"
               variant="outline"
               onPress={resetEnrollment}
-              style={{ marginTop: SPACING.md }}
+              style={{ marginTop: SPACING.sm }}
               disabled={isSaving || isComplete}
             />
           </View>
         )}
-
-        {/* Hidden WebView running the Facial Biometric Worker */}
-        <View style={styles.hiddenWorker}>
-          <WebView
-            ref={webViewRef}
-            source={{ html: FACIAL_BIOMETRIC_WORKER_HTML }}
-            onMessage={handleWorkerMessage}
-            javaScriptEnabled
-            domStorageEnabled
-            originWhitelist={['*']}
-            mixedContentMode="always"
-          />
-        </View>
       </SafeAreaView>
     </Modal>
   );
@@ -489,7 +824,7 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     paddingHorizontal: SPACING.lg,
-    paddingBottom: SPACING.lg,
+    paddingBottom: SPACING.md,
   },
   permissionBox: {
     flex: 1,
@@ -515,27 +850,62 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     position: 'relative',
   },
+  liveWebView: {
+    flex: 1,
+    backgroundColor: '#0F172A',
+  },
   overlayContainer: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  ovalTarget: {
-    width: 220,
-    height: 290,
-    borderRadius: 110,
-    borderWidth: 3,
-    backgroundColor: 'transparent',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
-    shadowRadius: 10,
-    elevation: 4,
+  ringWrapper: {
+    width: RING_SIZE,
+    height: RING_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  directionBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    marginBottom: 12,
+  },
+  directionBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  modelOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xl,
+  },
+  modelOverlayTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+    marginTop: SPACING.md,
+    textAlign: 'center',
+  },
+  modelOverlayText: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    marginTop: 6,
+    textAlign: 'center',
+    lineHeight: 18,
   },
   statusBanner: {
     position: 'absolute',
-    top: 16,
-    left: 16,
-    right: 16,
+    top: 14,
+    left: 14,
+    right: 14,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -551,10 +921,10 @@ const styles = StyleSheet.create({
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: SPACING.md,
+    padding: SPACING.sm,
     borderRadius: RADIUS.md,
     borderWidth: 1,
-    marginTop: SPACING.md,
+    marginTop: SPACING.sm,
   },
   errorText: {
     fontSize: 12,
@@ -564,7 +934,7 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     borderRadius: RADIUS.lg,
     borderWidth: 1,
-    marginTop: SPACING.md,
+    marginTop: SPACING.sm,
   },
   progressHeader: {
     flexDirection: 'row',
@@ -573,22 +943,33 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.sm,
   },
   progressLabel: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '700',
+    flex: 1,
+    paddingRight: 8,
   },
   progressCount: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '800',
   },
-  progressBarTrack: {
+  stepsRow: {
     flexDirection: 'row',
-    height: 6,
-    gap: 6,
+    gap: 5,
     marginBottom: SPACING.sm,
   },
-  progressBarSegment: {
+  stepChip: {
     flex: 1,
-    borderRadius: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 5,
+    paddingHorizontal: 4,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  stepChipText: {
+    fontSize: 10,
+    fontWeight: '700',
   },
   instructionsText: {
     fontSize: 11,

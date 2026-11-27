@@ -6,21 +6,21 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
+import Svg, { Circle } from 'react-native-svg';
 import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { RADIUS, SPACING } from '../../constants/theme';
 import { Button } from '../common/Button';
 import { Activity } from '../../types';
 import {
+  BiometricVerificationSession,
+  EnrolledBiometricTemplate,
   FacialVerificationEngine,
-  FaceAlignment,
-  VerificationResult,
-  FACIAL_VERIFICATION_CONSTANTS,
+  VerificationSessionSnapshot,
 } from '../../utils/facialVerificationEngine';
 import { FACIAL_BIOMETRIC_WORKER_HTML } from '../../utils/facialWorkerHtml';
 
@@ -35,15 +35,21 @@ interface FacialVerificationModalProps {
   onBypassVerification: () => void;
 }
 
-type VerificationStage =
-  | 'searching'
-  | 'aligning'
-  | 'verifying'
-  | 'matched'
-  | 'mismatch'
-  | 'exhausted';
+type FaceCaptureMode = 'live_webview' | 'native_capture';
+
+const RING_SIZE = 240;
+const RING_STROKE = 6;
+const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export const FacialVerificationModal: React.FC<
+  FacialVerificationModalProps
+> = (props) => {
+  if (!props.visible) return null;
+  return <FacialVerificationModalContent {...props} />;
+};
+
+const FacialVerificationModalContent: React.FC<
   FacialVerificationModalProps
 > = ({
   visible,
@@ -57,89 +63,211 @@ export const FacialVerificationModal: React.FC<
 }) => {
   const { colors } = useTheme();
   const [permission, requestPermission] = useCameraPermissions();
+
+  const sessionRef = useRef<BiometricVerificationSession>(
+    new BiometricVerificationSession(enrolledEmbedding || [])
+  );
+
+  const [captureMode, setCaptureMode] = useState<FaceCaptureMode>('live_webview');
+  const [isWebViewReady, setIsWebViewReady] = useState(false);
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [isWorkerReady, setIsWorkerReady] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
+  const [webViewKey, setWebViewKey] = useState(0);
 
-  const [stage, setStage] = useState<VerificationStage>('searching');
-  const [feedbackMessage, setFeedbackMessage] = useState<string>(
-    'Position your face inside the green oval'
+  const [snapshot, setSnapshot] = useState<VerificationSessionSnapshot>(() => ({
+    stage: 'liveness',
+    livenessConfirmed: false,
+    blinkPhase: 'await_open',
+    probeProgress: 0,
+    attemptsRemaining: 3,
+    matchConfidence: 0,
+    guidanceMessage:
+      'Step 1/2: Position your face inside the circle and blink once',
+  }));
+  const [hasBaseline, setHasBaseline] = useState<boolean>(
+    Boolean(enrolledEmbedding && enrolledEmbedding.length > 0)
   );
-  const [attemptsRemaining, setAttemptsRemaining] = useState<number>(3);
-  const [matchConfidence, setMatchConfidence] = useState<number>(0);
-  const [activeEnrolledEmbedding, setActiveEnrolledEmbedding] = useState<
-    number[] | null
-  >(enrolledEmbedding || null);
-
-  // Anti-spoofing liveness tracking
-  const [blinkDetected, setBlinkDetected] = useState<boolean>(false);
-  const livenessFramesRef = useRef<number>(0);
 
   const cameraRef = useRef<CameraView | null>(null);
-  const webViewRef = useRef<WebView<{}> | null>(null);
+  const webViewRef = useRef<WebView<object> | null>(null);
+  const captureModeRef = useRef<FaceCaptureMode>('live_webview');
   const frameLoopRef = useRef<boolean>(false);
   const isCapturingRef = useRef<boolean>(false);
-  const verificationTimerRef = useRef<number | null>(null);
+  const liveStartedRef = useRef<boolean>(false);
+  const liveFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const verificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didSucceedRef = useRef<boolean>(false);
 
-  // Load local embedding if not passed in props
+  const clearFallbackTimer = useCallback(() => {
+    if (liveFallbackTimerRef.current) {
+      clearTimeout(liveFallbackTimerRef.current);
+      liveFallbackTimerRef.current = null;
+    }
+  }, []);
+
+  const activateNativeFallback = useCallback(() => {
+    if (captureModeRef.current === 'native_capture') return;
+    clearFallbackTimer();
+    captureModeRef.current = 'native_capture';
+    setCaptureMode('native_capture');
+    setIsCameraReady(false);
+    webViewRef.current?.injectJavaScript(
+      'window.stopLiveFaceCamera && window.stopLiveFaceCamera(); true;'
+    );
+  }, [clearFallbackTimer]);
+
+  const stopCameraAndWorker = useCallback(() => {
+    clearFallbackTimer();
+    if (verificationTimerRef.current) {
+      clearTimeout(verificationTimerRef.current);
+      verificationTimerRef.current = null;
+    }
+    frameLoopRef.current = false;
+    isCapturingRef.current = false;
+    liveStartedRef.current = false;
+    webViewRef.current?.injectJavaScript(
+      'window.cleanupFaceLandmarker && window.cleanupFaceLandmarker(); true;'
+    );
+  }, [clearFallbackTimer]);
+
+  const handleClose = useCallback(() => {
+    stopCameraAndWorker();
+    onClose();
+  }, [stopCameraAndWorker, onClose]);
+
+  const resetVerification = useCallback(() => {
+    didSucceedRef.current = false;
+    sessionRef.current.reset();
+    setSnapshot(
+      sessionRef.current.getSnapshot(
+        'Step 1/2: Center your face and blink once to confirm liveness'
+      )
+    );
+    frameLoopRef.current = true;
+    webViewRef.current?.injectJavaScript(
+      'window.setFaceTrackingActive && window.setFaceTrackingActive(true); true;'
+    );
+  }, []);
+
+  const handleRetryModel = useCallback(() => {
+    clearFallbackTimer();
+    liveStartedRef.current = false;
+    captureModeRef.current = 'live_webview';
+    setCaptureMode('live_webview');
+    setModelError(null);
+    setIsWebViewReady(false);
+    setIsWorkerReady(false);
+    setIsCameraReady(false);
+    setWebViewKey((k) => k + 1);
+  }, [clearFallbackTimer]);
+
+  // Load enrolled baseline & optional local multi-angle template when modal opens
   useEffect(() => {
     let isMounted = true;
     if (visible && userId) {
-      if (enrolledEmbedding && enrolledEmbedding.length > 0) {
-        setActiveEnrolledEmbedding(enrolledEmbedding);
-      } else {
-        FacialVerificationEngine.getLocalEnrolledEmbedding(userId).then(
-          (local) => {
-            if (isMounted && local) {
-              setActiveEnrolledEmbedding(local);
-            }
-          }
+      didSucceedRef.current = false;
+      frameLoopRef.current = true;
+      liveStartedRef.current = false;
+      captureModeRef.current = 'live_webview';
+
+      Promise.all([
+        FacialVerificationEngine.getLocalEnrolledEmbedding(userId),
+        FacialVerificationEngine.getLocalEnrolledTemplate(userId),
+      ]).then(([localEmbedding, localTemplate]) => {
+        if (!isMounted) return;
+        const resolvedBaseline =
+          enrolledEmbedding && enrolledEmbedding.length > 0
+            ? enrolledEmbedding
+            : localTemplate?.frontEmbedding || localEmbedding || [];
+        const resolvedTemplate: EnrolledBiometricTemplate | null =
+          localTemplate || null;
+        sessionRef.current.reset(resolvedBaseline, resolvedTemplate);
+        setHasBaseline(resolvedBaseline.length > 0);
+        setSnapshot(
+          sessionRef.current.getSnapshot(
+            resolvedBaseline.length > 0
+              ? 'Step 1/2: Center your face and blink once to confirm liveness'
+              : 'No enrolled baseline found. Please enroll your face in Profile first.'
+          )
         );
-      }
+      });
+    } else if (!visible) {
+      stopCameraAndWorker();
     }
+
     return () => {
       isMounted = false;
+      stopCameraAndWorker();
     };
-  }, [visible, userId, enrolledEmbedding]);
+  }, [visible, userId, enrolledEmbedding, stopCameraAndWorker]);
 
-  const resetVerification = useCallback(() => {
-    setStage('searching');
-    setFeedbackMessage('Position your face inside the green oval');
-    setAttemptsRemaining(3);
-    setMatchConfidence(0);
-    setBlinkDetected(false);
-    livenessFramesRef.current = 0;
-  }, []);
-
+  // Primary Mode (live_webview): start getUserMedia front camera
   useEffect(() => {
-    if (visible) {
-      resetVerification();
-      frameLoopRef.current = true;
-    } else {
-      frameLoopRef.current = false;
-      isCapturingRef.current = false;
-      if (verificationTimerRef.current) {
-        clearTimeout(verificationTimerRef.current);
-      }
-    }
-    return () => {
-      frameLoopRef.current = false;
-      isCapturingRef.current = false;
-      if (verificationTimerRef.current) {
-        clearTimeout(verificationTimerRef.current);
-      }
-    };
-  }, [visible, resetVerification]);
-
-  // Frame Capture Loop
-  const captureFrame = useCallback(async () => {
     if (
+      !visible ||
+      !permission?.granted ||
+      !isWebViewReady ||
+      captureMode !== 'live_webview' ||
+      liveStartedRef.current
+    ) {
+      return;
+    }
+    liveStartedRef.current = true;
+    clearFallbackTimer();
+    liveFallbackTimerRef.current = setTimeout(() => {
+      if (captureModeRef.current === 'live_webview') {
+        activateNativeFallback();
+      }
+    }, 5000);
+
+    webViewRef.current?.injectJavaScript(
+      'window.startLiveFaceCamera && window.startLiveFaceCamera(); true;'
+    );
+  }, [
+    visible,
+    permission?.granted,
+    isWebViewReady,
+    captureMode,
+    clearFallbackTimer,
+    activateNativeFallback,
+  ]);
+
+  // Sync live face inference active state
+  useEffect(() => {
+    if (captureMode !== 'live_webview' || !isWebViewReady) return;
+    const active =
+      visible &&
+      isCameraReady &&
+      isWorkerReady &&
+      hasBaseline &&
+      snapshot.stage !== 'matched' &&
+      snapshot.stage !== 'exhausted';
+    webViewRef.current?.injectJavaScript(
+      `window.setFaceTrackingActive && window.setFaceTrackingActive(${active ? 'true' : 'false'}); true;`
+    );
+  }, [
+    visible,
+    captureMode,
+    isWebViewReady,
+    isCameraReady,
+    isWorkerReady,
+    hasBaseline,
+    snapshot.stage,
+  ]);
+
+  // Fallback Native Capture Loop
+  const captureNativeFrame = useCallback(async () => {
+    if (
+      captureModeRef.current !== 'native_capture' ||
       !frameLoopRef.current ||
       isCapturingRef.current ||
       !isCameraReady ||
       !isWorkerReady ||
       !cameraRef.current ||
-      stage === 'matched' ||
-      stage === 'exhausted'
+      !hasBaseline ||
+      snapshot.stage === 'matched' ||
+      snapshot.stage === 'exhausted'
     ) {
       return;
     }
@@ -147,157 +275,206 @@ export const FacialVerificationModal: React.FC<
     try {
       isCapturingRef.current = true;
       const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.35,
+        quality: 0.3,
         base64: true,
-        skipProcessing: true,
+        skipProcessing: false,
         shutterSound: false,
       });
 
-      if (photo && photo.base64 && webViewRef.current && frameLoopRef.current) {
-        const escapedBase64 = photo.base64.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        const js = `window.processBase64Frame && window.processBase64Frame('data:image/jpeg;base64,${escapedBase64}', ${Date.now()}, 1); true;`;
+      if (photo?.base64 && webViewRef.current && frameLoopRef.current) {
+        const js = `window.processBase64Frame && window.processBase64Frame(${JSON.stringify(
+          photo.base64
+        )}, ${Date.now()}, 1); true;`;
         webViewRef.current.injectJavaScript(js);
       }
     } catch {
-      // transient capture failure
+      // Transient capture failure
     } finally {
       isCapturingRef.current = false;
     }
-  }, [isCameraReady, isWorkerReady, stage]);
+  }, [isCameraReady, isWorkerReady, hasBaseline, snapshot.stage]);
 
-  // Handle messages from the hidden Facial Biometric WebView worker
+  useEffect(() => {
+    if (
+      captureMode !== 'native_capture' ||
+      !visible ||
+      !isCameraReady ||
+      !isWorkerReady ||
+      !hasBaseline ||
+      snapshot.stage === 'matched' ||
+      snapshot.stage === 'exhausted'
+    ) {
+      return;
+    }
+    const interval = setInterval(() => {
+      captureNativeFrame();
+    }, 220);
+    return () => clearInterval(interval);
+  }, [
+    captureMode,
+    visible,
+    isCameraReady,
+    isWorkerReady,
+    hasBaseline,
+    snapshot.stage,
+    captureNativeFrame,
+  ]);
+
   const handleWorkerMessage = useCallback(
     (event: WebViewMessageEvent) => {
       try {
         const data = JSON.parse(event.nativeEvent.data);
 
+        if (data.type === 'WEBVIEW_READY') {
+          setIsWebViewReady(true);
+          return;
+        }
+
+        if (data.type === 'LIVE_CAMERA_READY') {
+          clearFallbackTimer();
+          setIsCameraReady(true);
+          return;
+        }
+
+        if (data.type === 'LIVE_CAMERA_UNAVAILABLE') {
+          activateNativeFallback();
+          return;
+        }
+
         if (data.type === 'MODEL_READY') {
           setIsWorkerReady(true);
-        } else if (data.type === 'NO_FACE') {
-          if (stage !== 'matched' && stage !== 'exhausted') {
-            setStage('searching');
-            setFeedbackMessage('Looking for face... Center your face in the oval.');
-          }
-        } else if (data.type === 'FACE_ERROR') {
-          if (stage !== 'matched' && stage !== 'exhausted') {
-            setFeedbackMessage(data.message || 'Please look directly at the camera.');
-          }
-        } else if (data.type === 'FACE_EMBEDDING') {
-          const alignment: FaceAlignment = data.alignment || {
-            yaw: 0,
-            pitch: 0,
-            roll: 0,
-            isAligned: true,
-          };
+          setModelError(null);
+          return;
+        }
 
-          // Liveness / anti-spoofing tracking
-          if (data.liveness?.isBlinking) {
-            setBlinkDetected(true);
-          }
-          livenessFramesRef.current += 1;
+        if (data.type === 'MODEL_ERROR') {
+          setModelError(
+            data.error ||
+              'Failed to load MediaPipe Face Landmarker. Check internet connectivity or request teacher review.'
+          );
+          return;
+        }
 
-          if (!alignment.isAligned) {
-            setStage('aligning');
-            setFeedbackMessage(
-              alignment.guidanceMessage || 'Align your face inside the oval'
-            );
-            return;
-          }
+        if (didSucceedRef.current) return;
 
-          if (!activeEnrolledEmbedding || activeEnrolledEmbedding.length === 0) {
-            setFeedbackMessage(
-              'No enrolled baseline found. Please enroll your face first.'
-            );
-            return;
-          }
+        if (data.type === 'NO_FACE') {
+          setSnapshot((prev) =>
+            prev.stage === 'matched' || prev.stage === 'exhausted'
+              ? prev
+              : sessionRef.current.getSnapshot(
+                  'Looking for face... Center your face inside the circle.'
+                )
+          );
+          return;
+        }
 
-          setStage('verifying');
-          setFeedbackMessage('Verifying identity against enrolled baseline...');
+        if (data.type === 'FACE_ERROR') {
+          setSnapshot((prev) =>
+            prev.stage === 'matched' || prev.stage === 'exhausted'
+              ? prev
+              : sessionRef.current.getSnapshot(
+                  data.message || 'Only one student face should be visible.'
+                )
+          );
+          return;
+        }
 
-          // Compute 1:1 biometric comparison
-          const result: VerificationResult =
-            FacialVerificationEngine.verifyEmbedding(
-              activeEnrolledEmbedding,
-              data.embedding
-            );
+        if (data.type === 'FACE_EMBEDDING' && Array.isArray(data.embedding)) {
+          const nextSnap = sessionRef.current.processFrame({
+            embedding: data.embedding,
+            alignment: data.alignment || {
+              yaw: 0,
+              pitch: 0,
+              roll: 0,
+              isAligned: false,
+            },
+            liveness: data.liveness || {
+              avgEar: 0.25,
+              isBlinking: false,
+              eyesOpen: true,
+            },
+            quality: data.quality,
+            faceCount: data.faceCount ?? 1,
+            timestampMs: data.timestampMs || Date.now(),
+          });
 
-          setMatchConfidence(result.confidencePercent);
+          setSnapshot(nextSnap);
 
-          if (result.isMatch) {
-            // Success! Transition to assessment
+          if (nextSnap.stage === 'matched' && !didSucceedRef.current) {
+            didSucceedRef.current = true;
             frameLoopRef.current = false;
-            setStage('matched');
-            setFeedbackMessage(
-              `✓ Identity verified! (${result.confidencePercent}% confidence)`
+            webViewRef.current?.injectJavaScript(
+              'window.setFaceTrackingActive && window.setFaceTrackingActive(false); true;'
             );
 
             verificationTimerRef.current = setTimeout(() => {
-              onVerificationSuccess(result.confidencePercent);
+              stopCameraAndWorker();
+              onVerificationSuccess(nextSnap.matchConfidence);
               onClose();
-            }, 900) as unknown as number;
-          } else {
-            // Mismatch frame
-            setStage('mismatch');
-            setAttemptsRemaining((prev) => {
-              const updated = prev - 1;
-              if (updated <= 0) {
-                frameLoopRef.current = false;
-                setStage('exhausted');
-                setFeedbackMessage(
-                  'Facial verification was unsuccessful after 3 attempts.'
-                );
-              } else {
-                setFeedbackMessage(
-                  `Face mismatch (${result.confidencePercent}% match). ${updated} attempt(s) remaining.`
-                );
-              }
-              return updated;
-            });
+            }, 850);
+          } else if (nextSnap.stage === 'exhausted') {
+            frameLoopRef.current = false;
+            webViewRef.current?.injectJavaScript(
+              'window.setFaceTrackingActive && window.setFaceTrackingActive(false); true;'
+            );
           }
         }
       } catch {
-        // parse error
+        // Ignore malformed bridge message
       }
     },
-    [stage, activeEnrolledEmbedding, onVerificationSuccess, onClose]
+    [
+      clearFallbackTimer,
+      activateNativeFallback,
+      stopCameraAndWorker,
+      onVerificationSuccess,
+      onClose,
+    ]
   );
-
-  // Periodic capture cadence (every 350ms)
-  useEffect(() => {
-    if (
-      !visible ||
-      !isCameraReady ||
-      !isWorkerReady ||
-      stage === 'matched' ||
-      stage === 'exhausted'
-    ) {
-      return;
-    }
-    const interval = setInterval(() => {
-      captureFrame();
-    }, 350);
-    return () => clearInterval(interval);
-  }, [visible, isCameraReady, isWorkerReady, stage, captureFrame]);
 
   if (!visible) return null;
 
+  const overallProgress =
+    snapshot.stage === 'matched'
+      ? 1
+      : snapshot.livenessConfirmed
+      ? 0.5 + snapshot.probeProgress * 0.5
+      : snapshot.blinkPhase === 'eyes_closed'
+      ? 0.35
+      : 0.15;
+
+  const progressDashOffset =
+    RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, overallProgress)));
+
+  const ringStrokeColor =
+    snapshot.stage === 'matched'
+      ? colors.primary
+      : snapshot.stage === 'mismatch' || snapshot.stage === 'exhausted'
+      ? colors.error
+      : snapshot.livenessConfirmed
+      ? colors.primary
+      : colors.warning;
+
+  const showLiveWebView =
+    Boolean(permission?.granted) && captureMode === 'live_webview' && !modelError;
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={handleClose}>
       <SafeAreaView
         style={[styles.container, { backgroundColor: colors.background }]}
       >
         {/* Header */}
         <View style={styles.header}>
-          <View>
+          <View style={{ flex: 1, paddingRight: SPACING.sm }}>
             <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
               Pre-Assessment Identity Gate
             </Text>
             <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-              {activity?.exerciseType || 'Exercise'} • Chapter 3 Flowchart Verification
+              {activity?.exerciseType || 'Exercise'} • Liveness + 1:1 Biometric Match
             </Text>
           </View>
           <TouchableOpacity
-            onPress={onClose}
+            onPress={handleClose}
             style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}
           >
             <Feather name="x" size={20} color={colors.textSecondary} />
@@ -319,8 +496,8 @@ export const FacialVerificationModal: React.FC<
                 { color: colors.textSecondary },
               ]}
             >
-              Please grant camera access to verify your student identity before
-              starting your physical education exercise assessment.
+              Please grant camera access to confirm live presence and verify
+              your student identity before starting your exercise assessment.
             </Text>
             <Button
               title="Grant Camera Access"
@@ -335,34 +512,138 @@ export const FacialVerificationModal: React.FC<
             <View
               style={[
                 styles.viewfinderWrapper,
-                { borderColor: colors.border, backgroundColor: colors.surface },
+                { borderColor: colors.border, backgroundColor: '#0F172A' },
               ]}
             >
-              <CameraView
-                ref={cameraRef}
-                style={StyleSheet.absoluteFill}
-                facing="front"
-                onCameraReady={() => setIsCameraReady(true)}
-              />
-
-              {/* Glowing Oval Target Frame */}
-              <View style={styles.overlayContainer} pointerEvents="none">
-                <View
-                  style={[
-                    styles.ovalTarget,
-                    {
-                      borderColor:
-                        stage === 'matched'
-                          ? colors.primary
-                          : stage === 'mismatch' || stage === 'exhausted'
-                          ? colors.error
-                          : colors.primary,
-                      shadowColor:
-                        stage === 'matched' ? colors.primary : colors.border,
-                    },
-                  ]}
+              {/* Persistent MediaPipe Face WebView */}
+              <View
+                style={showLiveWebView ? StyleSheet.absoluteFill : styles.hiddenWorker}
+                pointerEvents="none"
+              >
+                <WebView
+                  key={`face-verify-wv-${webViewKey}`}
+                  ref={webViewRef}
+                  style={styles.liveWebView}
+                  originWhitelist={['*']}
+                  androidLayerType="hardware"
+                  source={{
+                    html: FACIAL_BIOMETRIC_WORKER_HTML,
+                    baseUrl: 'https://cdn.jsdelivr.net',
+                  }}
+                  onMessage={handleWorkerMessage}
+                  onLoadEnd={() => setIsWebViewReady(true)}
+                  mediaPlaybackRequiresUserAction={false}
+                  allowsInlineMediaPlayback={true}
+                  mediaCapturePermissionGrantType="grant"
+                  javaScriptEnabled={true}
+                  domStorageEnabled={true}
+                  mixedContentMode="never"
                 />
               </View>
+
+              {/* Fallback Native CameraView */}
+              {captureMode === 'native_capture' && !modelError && (
+                <CameraView
+                  ref={cameraRef}
+                  style={StyleSheet.absoluteFill}
+                  facing="front"
+                  animateShutter={false}
+                  onCameraReady={() => setIsCameraReady(true)}
+                />
+              )}
+
+              {/* Loading / Model Error Overlay */}
+              {modelError ? (
+                <View style={styles.modelOverlay}>
+                  <Feather name="wifi-off" size={38} color={colors.warning} />
+                  <Text style={styles.modelOverlayTitle}>
+                    Biometric Model Unavailable
+                  </Text>
+                  <Text style={styles.modelOverlayText}>{modelError}</Text>
+                  <Button
+                    title="Retry Loading Model"
+                    variant="primary"
+                    onPress={handleRetryModel}
+                    style={{ marginTop: SPACING.md }}
+                  />
+                </View>
+              ) : !isWorkerReady || !isCameraReady ? (
+                <View style={styles.modelOverlay}>
+                  <ActivityIndicator size="large" color={colors.primaryLight} />
+                  <Text style={styles.modelOverlayTitle}>
+                    Preparing Biometric Gate...
+                  </Text>
+                  <Text style={styles.modelOverlayText}>
+                    Starting front camera and anti-spoofing liveness check
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* Circular Target Frame + Progress Ring */}
+              {!modelError && isWorkerReady && isCameraReady && (
+                <View style={styles.overlayContainer} pointerEvents="none">
+                  <View
+                    style={[
+                      styles.stepBadge,
+                      {
+                        backgroundColor:
+                          snapshot.stage === 'matched'
+                            ? colors.primary
+                            : 'rgba(15, 23, 42, 0.82)',
+                      },
+                    ]}
+                  >
+                    <Feather
+                      name={
+                        snapshot.stage === 'matched'
+                          ? 'check'
+                          : snapshot.livenessConfirmed
+                          ? 'shield'
+                          : 'eye'
+                      }
+                      size={15}
+                      color={
+                        snapshot.stage === 'matched'
+                          ? '#FFFFFF'
+                          : colors.primaryLight
+                      }
+                    />
+                    <Text style={styles.stepBadgeText}>
+                      {snapshot.stage === 'matched'
+                        ? 'IDENTITY VERIFIED'
+                        : snapshot.livenessConfirmed
+                        ? 'HOLD STILL • VERIFYING'
+                        : 'BLINK ONCE TO PROVE LIVENESS'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.ringWrapper}>
+                    <Svg width={RING_SIZE} height={RING_SIZE}>
+                      <Circle
+                        cx={RING_SIZE / 2}
+                        cy={RING_SIZE / 2}
+                        r={RING_RADIUS}
+                        stroke="rgba(255,255,255,0.28)"
+                        strokeWidth={RING_STROKE}
+                        fill="transparent"
+                      />
+                      <Circle
+                        cx={RING_SIZE / 2}
+                        cy={RING_SIZE / 2}
+                        r={RING_RADIUS}
+                        stroke={ringStrokeColor}
+                        strokeWidth={RING_STROKE}
+                        strokeDasharray={`${RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`}
+                        strokeDashoffset={progressDashOffset}
+                        strokeLinecap="round"
+                        fill="transparent"
+                        rotation="-90"
+                        origin={`${RING_SIZE / 2}, ${RING_SIZE / 2}`}
+                      />
+                    </Svg>
+                  </View>
+                </View>
+              )}
 
               {/* Live Status Pill */}
               <View
@@ -370,15 +651,17 @@ export const FacialVerificationModal: React.FC<
                   styles.statusBanner,
                   {
                     backgroundColor:
-                      stage === 'matched'
+                      snapshot.stage === 'matched'
                         ? colors.primarySoft
-                        : stage === 'exhausted' || stage === 'mismatch'
+                        : snapshot.stage === 'exhausted' ||
+                          snapshot.stage === 'mismatch'
                         ? colors.errorLight
                         : colors.surfaceSecondary,
                     borderColor:
-                      stage === 'matched'
+                      snapshot.stage === 'matched'
                         ? colors.primaryBorder
-                        : stage === 'exhausted' || stage === 'mismatch'
+                        : snapshot.stage === 'exhausted' ||
+                          snapshot.stage === 'mismatch'
                         ? colors.errorBorder
                         : colors.border,
                   },
@@ -386,17 +669,19 @@ export const FacialVerificationModal: React.FC<
               >
                 <Feather
                   name={
-                    stage === 'matched'
+                    snapshot.stage === 'matched'
                       ? 'check-circle'
-                      : stage === 'exhausted' || stage === 'mismatch'
+                      : snapshot.stage === 'exhausted' ||
+                        snapshot.stage === 'mismatch'
                       ? 'alert-triangle'
                       : 'shield'
                   }
                   size={15}
                   color={
-                    stage === 'matched'
+                    snapshot.stage === 'matched'
                       ? colors.primary
-                      : stage === 'exhausted' || stage === 'mismatch'
+                      : snapshot.stage === 'exhausted' ||
+                        snapshot.stage === 'mismatch'
                       ? colors.error
                       : colors.primary
                   }
@@ -407,21 +692,22 @@ export const FacialVerificationModal: React.FC<
                     styles.statusText,
                     {
                       color:
-                        stage === 'matched'
+                        snapshot.stage === 'matched'
                           ? colors.primary
-                          : stage === 'exhausted' || stage === 'mismatch'
+                          : snapshot.stage === 'exhausted' ||
+                            snapshot.stage === 'mismatch'
                           ? colors.error
                           : colors.textPrimary,
                     },
                   ]}
                   numberOfLines={2}
                 >
-                  {feedbackMessage}
+                  {snapshot.guidanceMessage}
                 </Text>
               </View>
             </View>
 
-            {/* Bottom Decision / Information Card */}
+            {/* Bottom Decision / Verification Status Card */}
             <View
               style={[
                 styles.infoCard,
@@ -447,22 +733,25 @@ export const FacialVerificationModal: React.FC<
                       { color: colors.textSecondary },
                     ]}
                   >
-                    1:1 Cosine Similarity Verification (Threshold: 78%)
+                    1:1 Cosine Verification • Attempts Left: {snapshot.attemptsRemaining}
+                    {typeof snapshot.processingTimeMs === 'number'
+                      ? ` • ${(snapshot.processingTimeMs / 1000).toFixed(1)}s`
+                      : ''}
                   </Text>
                 </View>
-                {stage === 'verifying' ? (
+                {snapshot.stage === 'verifying' ? (
                   <ActivityIndicator size="small" color={colors.primary} />
-                ) : matchConfidence > 0 ? (
+                ) : snapshot.matchConfidence > 0 ? (
                   <View
                     style={[
                       styles.confidenceChip,
                       {
                         backgroundColor:
-                          stage === 'matched'
+                          snapshot.stage === 'matched'
                             ? colors.primarySoft
                             : colors.warningLight,
                         borderColor:
-                          stage === 'matched'
+                          snapshot.stage === 'matched'
                             ? colors.primaryBorder
                             : colors.warningBorder,
                       },
@@ -473,44 +762,102 @@ export const FacialVerificationModal: React.FC<
                         styles.confidenceChipText,
                         {
                           color:
-                            stage === 'matched'
+                            snapshot.stage === 'matched'
                               ? colors.primary
                               : colors.warning,
                         },
                       ]}
                     >
-                      {matchConfidence}% Match
+                      {snapshot.matchConfidence}% Match
                     </Text>
                   </View>
                 ) : null}
               </View>
 
-              {/* Liveness anti-spoofing indicator */}
-              <View style={styles.livenessRow}>
-                <Feather
-                  name={blinkDetected ? 'eye' : 'eye-off'}
-                  size={13}
-                  color={blinkDetected ? colors.primary : colors.textMuted}
-                  style={{ marginRight: 5 }}
-                />
-                <Text
+              {/* 2-Stage Verification Checklist */}
+              <View style={styles.checksRow}>
+                <View
                   style={[
-                    styles.livenessText,
+                    styles.checkPill,
                     {
-                      color: blinkDetected
-                        ? colors.primary
-                        : colors.textSecondary,
+                      backgroundColor: snapshot.livenessConfirmed
+                        ? colors.primarySoft
+                        : colors.warningLight,
+                      borderColor: snapshot.livenessConfirmed
+                        ? colors.primaryBorder
+                        : colors.warningBorder,
                     },
                   ]}
                 >
-                  {blinkDetected
-                    ? 'Anti-Spoofing: Natural Liveness Confirmed'
-                    : 'Anti-Spoofing: Ensure eyes are visible and blink naturally'}
-                </Text>
+                  <Feather
+                    name={snapshot.livenessConfirmed ? 'check-circle' : 'eye'}
+                    size={13}
+                    color={
+                      snapshot.livenessConfirmed
+                        ? colors.primary
+                        : colors.warning
+                    }
+                    style={{ marginRight: 5 }}
+                  />
+                  <Text
+                    style={[
+                      styles.checkPillText,
+                      {
+                        color: snapshot.livenessConfirmed
+                          ? colors.primary
+                          : colors.warning,
+                      },
+                    ]}
+                  >
+                    1. Blink Liveness
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.checkPill,
+                    {
+                      backgroundColor:
+                        snapshot.stage === 'matched'
+                          ? colors.primarySoft
+                          : colors.surfaceSubtle,
+                      borderColor:
+                        snapshot.stage === 'matched'
+                          ? colors.primaryBorder
+                          : colors.border,
+                    },
+                  ]}
+                >
+                  <Feather
+                    name={
+                      snapshot.stage === 'matched' ? 'check-circle' : 'user-check'
+                    }
+                    size={13}
+                    color={
+                      snapshot.stage === 'matched'
+                        ? colors.primary
+                        : colors.textMuted
+                    }
+                    style={{ marginRight: 5 }}
+                  />
+                  <Text
+                    style={[
+                      styles.checkPillText,
+                      {
+                        color:
+                          snapshot.stage === 'matched'
+                            ? colors.primary
+                            : colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    2. 1:1 Face Match
+                  </Text>
+                </View>
               </View>
 
-              {/* Actions on Exhausted Attempts */}
-              {stage === 'exhausted' ? (
+              {/* Actions on Exhausted Attempts or Model Error */}
+              {snapshot.stage === 'exhausted' || modelError ? (
                 <View style={styles.exhaustedActionContainer}>
                   <Text
                     style={[
@@ -519,41 +866,31 @@ export const FacialVerificationModal: React.FC<
                     ]}
                   >
                     If lighting conditions or camera issues prevent automatic
-                    matching, you may request teacher review to proceed with your
-                    exercise assessment.
+                    matching, you may request manual instructor review to
+                    proceed with your exercise assessment.
                   </Text>
                   <Button
                     title="Request Teacher Review / Flag Identity"
                     variant="primary"
                     onPress={() => {
+                      stopCameraAndWorker();
                       onBypassVerification();
                       onClose();
                     }}
                     style={{ marginBottom: SPACING.sm }}
                   />
-                  <Button
-                    title="Retry Verification"
-                    variant="outline"
-                    onPress={resetVerification}
-                  />
+                  {snapshot.stage === 'exhausted' && (
+                    <Button
+                      title="Retry Verification"
+                      variant="outline"
+                      onPress={resetVerification}
+                    />
+                  )}
                 </View>
               ) : null}
             </View>
           </View>
         )}
-
-        {/* Hidden WebView running the Facial Biometric Worker */}
-        <View style={styles.hiddenWorker}>
-          <WebView
-            ref={webViewRef}
-            source={{ html: FACIAL_BIOMETRIC_WORKER_HTML }}
-            onMessage={handleWorkerMessage}
-            javaScriptEnabled
-            domStorageEnabled
-            originWhitelist={['*']}
-            mixedContentMode="always"
-          />
-        </View>
       </SafeAreaView>
     </Modal>
   );
@@ -585,7 +922,7 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     paddingHorizontal: SPACING.lg,
-    paddingBottom: SPACING.lg,
+    paddingBottom: SPACING.md,
   },
   permissionBox: {
     flex: 1,
@@ -611,27 +948,62 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     position: 'relative',
   },
+  liveWebView: {
+    flex: 1,
+    backgroundColor: '#0F172A',
+  },
   overlayContainer: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  ovalTarget: {
-    width: 220,
-    height: 290,
-    borderRadius: 110,
-    borderWidth: 3,
-    backgroundColor: 'transparent',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
-    shadowRadius: 10,
-    elevation: 4,
+  ringWrapper: {
+    width: RING_SIZE,
+    height: RING_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    marginBottom: 12,
+  },
+  stepBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  modelOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xl,
+  },
+  modelOverlayTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+    marginTop: SPACING.md,
+    textAlign: 'center',
+  },
+  modelOverlayText: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    marginTop: 6,
+    textAlign: 'center',
+    lineHeight: 18,
   },
   statusBanner: {
     position: 'absolute',
-    top: 16,
-    left: 16,
-    right: 16,
+    top: 14,
+    left: 14,
+    right: 14,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -648,7 +1020,7 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     borderRadius: RADIUS.lg,
     borderWidth: 1,
-    marginTop: SPACING.md,
+    marginTop: SPACING.sm,
   },
   infoRow: {
     flexDirection: 'row',
@@ -673,20 +1045,30 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  livenessRow: {
+  checksRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: SPACING.sm,
+  },
+  checkPill: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: SPACING.sm,
-    paddingTop: SPACING.xs,
+    justifyContent: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
   },
-  livenessText: {
+  checkPillText: {
     fontSize: 11,
+    fontWeight: '700',
   },
   exhaustedActionContainer: {
     marginTop: SPACING.md,
     paddingTop: SPACING.sm,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+    borderTopColor: 'rgba(148, 163, 184, 0.2)',
   },
   exhaustedNotice: {
     fontSize: 11,

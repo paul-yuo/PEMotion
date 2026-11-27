@@ -8,6 +8,9 @@
  */
 
 import {
+  BiometricEnrollmentSession,
+  BiometricVerificationSession,
+  ENROLLMENT_STEPS,
   FacialVerificationEngine,
   FACIAL_VERIFICATION_CONSTANTS,
 } from '../facialVerificationEngine.ts';
@@ -245,4 +248,380 @@ console.log('Running PEMotion Facial Verification & Biometric Engine Tests...\n'
   console.log('✓ Test 7 passed: Missing data and dimension mismatch handled safely');
 }
 
-console.log('\nALL 7 FACIAL VERIFICATION & BIOMETRIC ENGINE TESTS PASSED SUCCESSFULLY!\n');
+// =========================================================================
+// TEST 8: 5-Step Guided Multi-Pose + Blink Liveness Enrollment Session
+// =========================================================================
+{
+  assertEqual(ENROLLMENT_STEPS.length, 5, 'Guided enrollment must define 5 sequential steps');
+
+  const frontVec = FacialVerificationEngine.normalizeVector(
+    new Array(128).fill(0).map((_, i) => Math.sin(i / 7 + 0.5))
+  );
+  const leftVec = FacialVerificationEngine.normalizeVector(
+    new Array(128).fill(0).map((_, i) => Math.sin(i / 7 + 0.9))
+  );
+  const rightVec = FacialVerificationEngine.normalizeVector(
+    new Array(128).fill(0).map((_, i) => Math.sin(i / 7 + 0.1))
+  );
+  const goodQuality = {
+    faceBoxRatio: 0.42,
+    isCentered: true,
+    brightness: 130,
+    isQualityOk: true,
+    qualityMessage: 'Good lighting & framing',
+  };
+
+  const session = new BiometricEnrollmentSession();
+
+  // Quality gate rejection (too dark) must NOT advance step 1
+  const darkSnap = session.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, blinkScore: 0.05, isBlinking: false, eyesOpen: true },
+    quality: {
+      faceBoxRatio: 0.42,
+      isCentered: true,
+      brightness: 20,
+      isQualityOk: false,
+      qualityMessage: 'Lighting is too dark — face a brighter light',
+    },
+    faceCount: 1,
+  });
+  assertEqual(darkSnap.currentStep.id, 'front_center', 'Poor lighting must not advance Step 1');
+  assertEqual(darkSnap.completedSteps.length, 0, 'No steps completed under poor lighting');
+
+  // Step 1: Front Center (2 frames)
+  session.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: 2, pitch: -3, roll: 1, isAligned: true },
+    liveness: { avgEar: 0.28, blinkScore: 0.05, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  const afterFront = session.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: -2, pitch: 2, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.29, blinkScore: 0.04, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  assertEqual(afterFront.currentStep.id, 'turn_left', 'After Step 1 Front, must require Turn Left');
+
+  // Turning the WRONG direction (right: +22 deg) must stay on turn_left
+  const wrongDir = session.processFrame({
+    embedding: rightVec,
+    alignment: { yaw: 22, pitch: 0, roll: 0, isAligned: false },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  assertEqual(wrongDir.currentStep.id, 'turn_left', 'Turning right during turn_left must not advance');
+  assertOk(
+    wrongDir.guidanceMessage.includes('LEFT'),
+    'Wrong-direction turn must instruct user to turn LEFT'
+  );
+
+  // Step 2: Turn Left (yaw -22 deg, 2 frames)
+  session.processFrame({
+    embedding: leftVec,
+    alignment: { yaw: -22, pitch: 0, roll: 0, isAligned: false },
+    liveness: { avgEar: 0.27, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  const afterLeft = session.processFrame({
+    embedding: leftVec,
+    alignment: { yaw: -24, pitch: 2, roll: 1, isAligned: false },
+    liveness: { avgEar: 0.27, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  assertEqual(afterLeft.currentStep.id, 'turn_right', 'After Turn Left, must require Turn Right');
+
+  // Step 3: Turn Right (yaw +22 deg, 2 frames)
+  session.processFrame({
+    embedding: rightVec,
+    alignment: { yaw: 22, pitch: 0, roll: 0, isAligned: false },
+    liveness: { avgEar: 0.27, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  const afterRight = session.processFrame({
+    embedding: rightVec,
+    alignment: { yaw: 25, pitch: -2, roll: 0, isAligned: false },
+    liveness: { avgEar: 0.27, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  assertEqual(
+    afterRight.currentStep.id,
+    'blink_liveness',
+    'After Turn Right, must require Blink Liveness'
+  );
+
+  // Static eyes (photo spoof) must NEVER pass blink_liveness
+  for (let i = 0; i < 4; i++) {
+    const staticSnap = session.processFrame({
+      embedding: frontVec,
+      alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+      liveness: { avgEar: 0.29, blinkScore: 0.05, isBlinking: false, eyesOpen: true },
+      quality: goodQuality,
+      faceCount: 1,
+    });
+    assertEqual(staticSnap.currentStep.id, 'blink_liveness', 'Static eyes must stay in blink_liveness');
+  }
+
+  // Step 4: Real blink cycle (eyes closed -> eyes reopened)
+  session.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.14, blinkScore: 0.72, isBlinking: true, eyesOpen: false },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  const afterBlink = session.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, blinkScore: 0.06, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  assertEqual(
+    afterBlink.currentStep.id,
+    'front_confirm',
+    'Completed blink cycle must advance to final front_confirm step'
+  );
+
+  // Step 5: Final Front Confirm (2 frames)
+  session.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: 1, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, blinkScore: 0.04, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+  const finalSnap = session.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: 0, pitch: 1, roll: -1, isAligned: true },
+    liveness: { avgEar: 0.29, blinkScore: 0.03, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    faceCount: 1,
+  });
+
+  assertEqual(finalSnap.isComplete, true, 'Enrollment must complete after all 5 steps');
+  assertEqual(finalSnap.completedSteps.length, 5, 'All 5 steps must be recorded as completed');
+  assertOk(Boolean(finalSnap.template?.livenessVerified), 'Template must record livenessVerified=true');
+  assertOk(Boolean(finalSnap.template?.leftEmbedding?.length === 128), 'Template must retain 128-d left profile');
+  assertOk(Boolean(finalSnap.template?.rightEmbedding?.length === 128), 'Template must retain 128-d right profile');
+  assertApprox(
+    FacialVerificationEngine.vectorMagnitude(finalSnap.template!.frontEmbedding),
+    1.0,
+    0.001,
+    'Enrolled front baseline embedding must be unit-normalized'
+  );
+
+  // Mid-enrollment face swap attack: different person appears at Step 5 -> MUST reject and reset
+  const swapSession = new BiometricEnrollmentSession();
+  const impostorVec = FacialVerificationEngine.normalizeVector(
+    new Array(128).fill(0).map((_, i) => -Math.sin(i / 7 + 0.5))
+  );
+  // Complete Steps 1-4 as Student A
+  for (let i = 0; i < 2; i++) {
+    swapSession.processFrame({
+      embedding: frontVec,
+      alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+      liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+      quality: goodQuality,
+    });
+  }
+  for (let i = 0; i < 2; i++) {
+    swapSession.processFrame({
+      embedding: leftVec,
+      alignment: { yaw: -22, pitch: 0, roll: 0, isAligned: false },
+      liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+      quality: goodQuality,
+    });
+  }
+  for (let i = 0; i < 2; i++) {
+    swapSession.processFrame({
+      embedding: rightVec,
+      alignment: { yaw: 22, pitch: 0, roll: 0, isAligned: false },
+      liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+      quality: goodQuality,
+    });
+  }
+  swapSession.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+  });
+  swapSession.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.14, isBlinking: true, eyesOpen: false },
+    quality: goodQuality,
+  });
+  swapSession.processFrame({
+    embedding: frontVec,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+  });
+  // Swap to Impostor at Step 5
+  swapSession.processFrame({
+    embedding: impostorVec,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+  });
+  const swapResult = swapSession.processFrame({
+    embedding: impostorVec,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+  });
+  assertEqual(swapResult.isComplete, false, 'Mid-enrollment face swap must be rejected');
+  assertOk(Boolean(swapResult.error), 'Mid-enrollment face swap must return consistency error');
+  console.log('✓ Test 8 passed: 5-step guided multi-pose enrollment, blink liveness & swap defense verified');
+}
+
+// =========================================================================
+// TEST 9: Active Blink Liveness + 3-Frame Consensus Verification Gate
+// =========================================================================
+{
+  const enrolled = FacialVerificationEngine.normalizeVector(
+    new Array(128).fill(0).map((_, i) => Math.cos(i / 8))
+  );
+  const genuineProbe = FacialVerificationEngine.normalizeVector(
+    enrolled.map((v, i) => v + Math.sin(i) * 0.025)
+  );
+  const impostorProbe = FacialVerificationEngine.normalizeVector(
+    new Array(128).fill(0).map((_, i) => Math.sin(i * 1.9))
+  );
+  const goodQuality = {
+    faceBoxRatio: 0.40,
+    isCentered: true,
+    brightness: 135,
+    isQualityOk: true,
+  };
+
+  // 9.1 Static photo spoof (even with exact enrolled vector!) CANNOT bypass blink liveness
+  const verifyGenuine = new BiometricVerificationSession(enrolled);
+  for (let i = 0; i < 6; i++) {
+    const spoofAttempt = verifyGenuine.processFrame({
+      embedding: enrolled,
+      alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+      liveness: { avgEar: 0.29, blinkScore: 0.05, isBlinking: false, eyesOpen: true },
+      quality: goodQuality,
+      timestampMs: 1000 + i * 100,
+    });
+    assertEqual(spoofAttempt.livenessConfirmed, false, 'Static photo without blink must NOT pass liveness');
+    assertEqual(spoofAttempt.stage, 'liveness', 'Must stay in liveness stage until real blink completes');
+  }
+
+  // Complete real blink (eyes closed -> eyes reopened)
+  verifyGenuine.processFrame({
+    embedding: genuineProbe,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.14, blinkScore: 0.70, isBlinking: true, eyesOpen: false },
+    quality: goodQuality,
+    timestampMs: 1700,
+  });
+  const afterBlink = verifyGenuine.processFrame({
+    embedding: genuineProbe,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, blinkScore: 0.05, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    timestampMs: 1850,
+  });
+  assertEqual(afterBlink.livenessConfirmed, true, 'Real blink must unlock 1:1 face matching stage');
+
+  // Feed 3 frontal probe frames -> consensus match succeeds
+  verifyGenuine.processFrame({
+    embedding: genuineProbe,
+    alignment: { yaw: 2, pitch: -1, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    timestampMs: 1950,
+  });
+  verifyGenuine.processFrame({
+    embedding: genuineProbe,
+    alignment: { yaw: 0, pitch: 1, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    timestampMs: 2050,
+  });
+  const matched = verifyGenuine.processFrame({
+    embedding: genuineProbe,
+    alignment: { yaw: -1, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    timestampMs: 2150,
+  });
+  assertEqual(matched.stage, 'matched', 'Genuine user must match after blink + 3 consensus frames');
+  assertOk(matched.matchConfidence >= 80, 'Genuine match confidence must be >= 80%');
+
+  // 9.2 Impostor exhausts 3 fair consensus attempts (with 1200ms retry cooldown)
+  const verifyImpostor = new BiometricVerificationSession(enrolled);
+  // Pass blink first
+  verifyImpostor.processFrame({
+    embedding: impostorProbe,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    timestampMs: 1000,
+  });
+  verifyImpostor.processFrame({
+    embedding: impostorProbe,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.14, isBlinking: true, eyesOpen: false },
+    quality: goodQuality,
+    timestampMs: 1150,
+  });
+  verifyImpostor.processFrame({
+    embedding: impostorProbe,
+    alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+    liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+    quality: goodQuality,
+    timestampMs: 1300,
+  });
+
+  let lastImpostorSnap = verifyImpostor.getSnapshot();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const baseTime = 2000 + attempt * 2000; // respect 1200ms cooldown
+    for (let f = 0; f < 3; f++) {
+      lastImpostorSnap = verifyImpostor.processFrame({
+        embedding: impostorProbe,
+        alignment: { yaw: 0, pitch: 0, roll: 0, isAligned: true },
+        liveness: { avgEar: 0.28, isBlinking: false, eyesOpen: true },
+        quality: goodQuality,
+        timestampMs: baseTime + f * 100,
+      });
+    }
+  }
+  assertEqual(lastImpostorSnap.stage, 'exhausted', 'Impostor must be exhausted after 3 failed consensus attempts');
+  assertEqual(lastImpostorSnap.attemptsRemaining, 0, 'Remaining attempts must reach 0');
+  console.log('✓ Test 9 passed: Active blink liveness & 3-frame consensus verification gate verified');
+}
+
+// =========================================================================
+// TEST 10: Chapter 3 Biometric Testing Metrics (FAR, FRR, TAR, Accuracy)
+// =========================================================================
+{
+  const genuineScores = [0.92, 0.89, 0.85, 0.81, 0.72]; // 1 false reject at 0.78 -> FRR = 0.20
+  const impostorScores = [0.42, 0.55, 0.61, 0.71, 0.80]; // 1 false accept at 0.78 -> FAR = 0.20
+  const metrics = FacialVerificationEngine.computeBiometricMetrics(
+    genuineScores,
+    impostorScores,
+    0.78
+  );
+  assertApprox(metrics.far, 0.2, 0.0001, 'FAR must equal 0.20');
+  assertApprox(metrics.frr, 0.2, 0.0001, 'FRR must equal 0.20');
+  assertApprox(metrics.tar, 0.8, 0.0001, 'TAR must equal 0.80');
+  assertApprox(metrics.accuracy, 0.8, 0.0001, 'Overall accuracy must equal 0.80');
+  console.log('✓ Test 10 passed: Biometric FAR/FRR/TAR evaluation metrics verified');
+}
+
+console.log('\nALL 10 FACIAL VERIFICATION & BIOMETRIC ENGINE TESTS PASSED SUCCESSFULLY!\n');
+
