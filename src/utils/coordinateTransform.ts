@@ -95,3 +95,123 @@ export function mapLandmarkToViewfinder(
   };
 }
 
+export type RotationDeg = 0 | 90 | -90 | 180 | 270;
+
+/**
+ * Applies the exact inverse of a clockwise canvas rotation (`drawOrientedFrame`) to a normalized
+ * landmark so coordinates detected on a gravity-upright oriented frame map back pixel-for-pixel
+ * onto the unrotated display/viewfinder frame.
+ *
+ *  - `0°`:   `(x, y) -> (x, y)`
+ *  - `+90°`  (CW canvas: `x_c = 1 - v, y_c = u`):   inverse `(u, v) = (y_c, 1 - x_c)`
+ *  - `-90°` / `270°` (CCW canvas: `x_c = v, y_c = 1 - u`): inverse `(u, v) = (1 - y_c, x_c)`
+ *  - `180°`  (canvas: `x_c = 1 - u, y_c = 1 - v`):  inverse `(u, v) = (1 - x_c, 1 - y_c)`
+ */
+export function inverseRotateLandmark<T extends Point2D>(
+  lm: T,
+  rotationDeg: number
+): T {
+  const normalizedRot = ((rotationDeg % 360) + 360) % 360;
+  let x = lm.x;
+  let y = lm.y;
+
+  if (normalizedRot === 90) {
+    x = lm.y;
+    y = 1 - lm.x;
+  } else if (normalizedRot === 270) {
+    x = 1 - lm.y;
+    y = lm.x;
+  } else if (normalizedRot === 180) {
+    x = 1 - lm.x;
+    y = 1 - lm.y;
+  }
+
+  return {
+    ...lm,
+    x: Number(x.toFixed(4)),
+    y: Number(y.toFixed(4)),
+  };
+}
+
+/**
+ * Inverse-rotates an entire landmark array from gravity-upright analysis space back into
+ * unrotated viewfinder display space.
+ */
+export function inverseRotateLandmarks<T extends Point2D>(
+  landmarks: T[],
+  rotationDeg: number
+): T[] {
+  if (!landmarks || landmarks.length === 0) return [];
+  const normalizedRot = ((rotationDeg % 360) + 360) % 360;
+  if (normalizedRot === 0) {
+    return landmarks.map((lm) => ({
+      ...lm,
+      x: Number(lm.x.toFixed(4)),
+      y: Number(lm.y.toFixed(4)),
+    }));
+  }
+  return landmarks.map((lm) => inverseRotateLandmark(lm, normalizedRot));
+}
+
+/**
+ * Resolves the compensation rotation required to map an Android EXIF-rotated landscape JPEG
+ * (`srcWidth > srcHeight`) back into a portrait-locked `CameraView` preview (`viewH > viewW`).
+ *
+ * On standard Android landscape-left holds (phone rotated 90° CCW, floor on left edge of portrait
+ * screen), mapping upright landscape `(u, v)` back to portrait `(x_p, y_p)` is `(1 - v, u)` (`-90°`).
+ * When explicit device tilt reports `+90°` (landscape-right, floor on right edge), maps to `(v, 1 - u)`.
+ */
+export function resolveLandscapeExifToPortraitRotation(
+  _facing: 'front' | 'back',
+  deviceTiltDeg?: number | null
+): -90 | 90 {
+  if (deviceTiltDeg === 90) {
+    return 90;
+  }
+  return -90;
+}
+
+export interface LandscapeExifPortraitMapping<T extends Point2D> {
+  renderLandmarks: T[];
+  effectiveWidth: number;
+  effectiveHeight: number;
+  appliedExifCompensationDeg: number;
+}
+
+/**
+ * Detects when `takePictureAsync` returned an EXIF-rotated landscape JPEG (`srcW > srcH`)
+ * on a portrait-locked viewfinder (`viewfinder.height > viewfinder.width`) and un-rotates
+ * the coordinates back into portrait `CameraView` sensor orientation while returning portrait
+ * effective dimensions (`min(srcW, srcH) x max(srcW, srcH)`).
+ */
+export function mapLandscapeExifLandmarksToPortraitViewfinder<T extends Point2D>(
+  landmarks: T[],
+  srcWidth: number,
+  srcHeight: number,
+  viewfinder: ViewDimensions,
+  facing: 'front' | 'back',
+  deviceTiltDeg?: number | null
+): LandscapeExifPortraitMapping<T> {
+  const isPortraitViewfinder = viewfinder.height > viewfinder.width;
+  if (isPortraitViewfinder && srcWidth > srcHeight) {
+    const compensationDeg = resolveLandscapeExifToPortraitRotation(
+      facing,
+      deviceTiltDeg
+    );
+    return {
+      renderLandmarks: inverseRotateLandmarks(landmarks, compensationDeg),
+      effectiveWidth: Math.min(srcWidth, srcHeight),
+      effectiveHeight: Math.max(srcWidth, srcHeight),
+      appliedExifCompensationDeg: compensationDeg,
+    };
+  }
+
+  return {
+    renderLandmarks: landmarks,
+    effectiveWidth: srcWidth,
+    effectiveHeight: srcHeight,
+    appliedExifCompensationDeg: 0,
+  };
+}
+
+

@@ -118,6 +118,7 @@ export const CameraAssessmentPreviewModal: React.FC<
   const cameraRef = useRef<CameraView | null>(null);
   const webViewRef = useRef<WebView<object> | null>(null);
   const analyzerRef = useRef<ExercisePoseAnalyzer | null>(null);
+  const viewfinderSizeRef = useRef({ width: 320, height: 420 });
 
   // Mode & active-session mirrors for async callbacks
   const captureModeRef = useRef<CaptureMode>('live_webview');
@@ -372,7 +373,7 @@ export const CameraAssessmentPreviewModal: React.FC<
 
   // Primary Mode (live_webview): Start WebView getUserMedia stream once permission is granted
   // and WebView script is ready; automatically fall back to native_capture if video does not
-  // report ready within 3000ms.
+  // report ready within 5000ms.
   useEffect(() => {
     if (
       !visible ||
@@ -389,9 +390,9 @@ export const CameraAssessmentPreviewModal: React.FC<
     clearLiveCameraFallbackTimer();
     liveCameraFallbackTimerRef.current = setTimeout(() => {
       if (isMountedInModalRef.current && captureModeRef.current === 'live_webview') {
-        activateNativeFallback('Live WebView camera startup timed out after 3000ms.');
+        activateNativeFallback('Live WebView camera startup timed out after 5000ms.');
       }
-    }, 3000);
+    }, 5000);
 
     webViewRef.current?.injectJavaScript(
       `window.startLiveCamera && window.startLiveCamera(${JSON.stringify(requestedFacing)}); true;`
@@ -563,10 +564,16 @@ export const CameraAssessmentPreviewModal: React.FC<
           }
         }, 3500);
 
+        const isPortraitViewfinder =
+          viewfinderSizeRef.current.height >= viewfinderSizeRef.current.width;
+        const webFacing = facingRef.current === 'front' ? 'user' : 'environment';
+
         webViewRef.current.injectJavaScript(
           `window.processBase64Frame && window.processBase64Frame(${JSON.stringify(
             targetFrame.base64
-          )}, ${targetFrame.ts}, ${frameId}); true;`
+          )}, ${targetFrame.ts}, ${frameId}, ${
+            isPortraitViewfinder ? 'true' : 'false'
+          }, ${JSON.stringify(webFacing)}); true;`
         );
       };
       dispatch(frame);
@@ -648,6 +655,9 @@ export const CameraAssessmentPreviewModal: React.FC<
           try {
             // Use skipProcessing: false with 640x480 pictureSize and 0.22 JPEG quality:
             // Native code rotates the bitmap upright using EXIF orientation and compresses to ~10KB.
+            // Any portrait/landscape mismatch against portrait-locked CameraView is compensated
+            // atomically alongside landmarks in mediapipePoseHtml.ts before POSE_RESULT updates
+            // capturedImageSize.
             const photo = await cameraRef.current.takePictureAsync({
               quality: 0.22,
               base64: true,
@@ -671,18 +681,6 @@ export const CameraAssessmentPreviewModal: React.FC<
                 schedule(40);
               }
               return;
-            }
-
-            if (
-              typeof photo.width === 'number' &&
-              typeof photo.height === 'number' &&
-              photo.width > 0 &&
-              photo.height > 0
-            ) {
-              updateCapturedImageDimensions(
-                Math.min(photo.width, photo.height),
-                Math.max(photo.width, photo.height)
-              );
             }
 
             const capDuration = Date.now() - tCapStart;
@@ -748,12 +746,7 @@ export const CameraAssessmentPreviewModal: React.FC<
 
       schedule(delayMs);
     },
-    [
-      dispatchFrameToWebView,
-      stopCaptureLoop,
-      updateCapturedImageDimensions,
-      updateTelemetryHud,
-    ]
+    [dispatchFrameToWebView, stopCaptureLoop, updateTelemetryHud]
   );
 
   // Manage fallback native_capture frame capture loop lifecycle (NEVER runs in live_webview mode)
@@ -877,15 +870,11 @@ export const CameraAssessmentPreviewModal: React.FC<
               lastProcessedFrameIdRef.current = incomingFrameId;
             }
 
-            // Update decoded image dimensions from WebView (respecting EXIF orientation)
+            // Update decoded image dimensions from WebView (already aligned with renderLandmarks)
             const fw = Number(payload.frameWidth || 0);
             const fh = Number(payload.frameHeight || 0);
             if (fw > 0 && fh > 0) {
-              if (isNativeFallbackResult) {
-                updateCapturedImageDimensions(Math.min(fw, fh), Math.max(fw, fh));
-              } else {
-                updateCapturedImageDimensions(fw, fh);
-              }
+              updateCapturedImageDimensions(fw, fh);
             }
 
             // Performance telemetry recording
@@ -908,9 +897,17 @@ export const CameraAssessmentPreviewModal: React.FC<
 
             updateTelemetryHud(now, incomingFrameId, latencyMs, payload.delegate);
 
-            const detected: PoseLandmark[] = Array.isArray(payload.landmarks)
+            // Dual coordinate spaces:
+            // - renderDetected: unrotated display/viewfinder space (matches <video> or CameraView pixel-for-pixel)
+            // - analysisDetected: gravity-upright space (Y=0 up, Y=1 physical floor) for biomechanics
+            const renderDetected: PoseLandmark[] = Array.isArray(payload.landmarks)
               ? payload.landmarks
               : [];
+            const analysisDetected: PoseLandmark[] =
+              Array.isArray(payload.analysisLandmarks) &&
+              payload.analysisLandmarks.length >= 29
+                ? payload.analysisLandmarks
+                : renderDetected;
             const worldDetected: PoseLandmark[] | undefined =
               Array.isArray(payload.worldLandmarks) && payload.worldLandmarks.length >= 29
                 ? payload.worldLandmarks
@@ -918,16 +915,16 @@ export const CameraAssessmentPreviewModal: React.FC<
 
             if (analyzerRef.current && isAssessmentActiveRef.current) {
               const analysis = analyzerRef.current.processFrame(
-                detected,
+                analysisDetected,
                 captureTs || now,
                 worldDetected
               );
               setSnapshot(analysis);
             }
 
-            if (detected.length >= 29) {
+            if (renderDetected.length >= 29) {
               lastLandmarkTimestampRef.current = captureTs || now;
-              setLandmarks(detected);
+              setLandmarks(renderDetected);
 
               if (isNativeFallbackResult) {
                 const timerGen = ++overlayTimerGenRef.current;
@@ -1024,9 +1021,9 @@ export const CameraAssessmentPreviewModal: React.FC<
       clearLiveCameraFallbackTimer();
       liveCameraFallbackTimerRef.current = setTimeout(() => {
         if (isMountedInModalRef.current && captureModeRef.current === 'live_webview') {
-          activateNativeFallback('Live WebView camera switch timed out after 3000ms.');
+          activateNativeFallback('Live WebView camera switch timed out after 5000ms.');
         }
-      }, 3000);
+      }, 5000);
 
       const webFacing = nextFacing === 'front' ? 'user' : 'environment';
       webViewRef.current?.injectJavaScript(
@@ -1192,6 +1189,7 @@ export const CameraAssessmentPreviewModal: React.FC<
   const handleViewfinderLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
     if (width > 0 && height > 0) {
+      viewfinderSizeRef.current = { width, height };
       setViewfinderSize({ width, height });
     }
   };
@@ -1329,11 +1327,8 @@ export const CameraAssessmentPreviewModal: React.FC<
             <WebView
               ref={webViewRef}
               style={styles.liveWebView}
-              originWhitelist={[
-                'https://cdn.jsdelivr.net*',
-                'https://storage.googleapis.com*',
-                'about:blank',
-              ]}
+              originWhitelist={['*']}
+              androidLayerType="hardware"
               source={{
                 html: MEDIAPIPE_POSE_WORKER_HTML,
                 baseUrl: 'https://cdn.jsdelivr.net',
