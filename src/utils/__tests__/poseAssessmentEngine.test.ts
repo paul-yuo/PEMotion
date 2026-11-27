@@ -24,10 +24,12 @@
 
 import {
   ExercisePoseAnalyzer,
+  calculateJointAngle3D,
   calculatePreliminaryScore,
   calculateRubricBreakdown,
   parseRubricText,
 } from '../poseAssessmentEngine.ts';
+import { MEDIAPIPE_POSE_WORKER_HTML } from '../mediapipePoseHtml.ts';
 import type { PoseLandmark } from '../../types/index.ts';
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
@@ -244,21 +246,21 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
   console.log('✓ Test 2 passed: Incomplete Squat rejected; full Squat cycle counted accurately');
 }
 
-// 3. Single-frame glitch bottom rejection (Issue 01)
+// 3. Single-frame glitch bottom rejection at high-FPS live video cadence (dt < 80ms)
 {
   const squatAnalyzer = new ExercisePoseAnalyzer('Squat', 20);
   let t = 1000;
   // Stand ready
-  for (let i = 0; i < 5; i++) squatAnalyzer.processFrame(buildLegPose(175), (t += 150));
+  for (let i = 0; i < 5; i++) squatAnalyzer.processFrame(buildLegPose(175), (t += 50));
 
-  // Single-frame glitch to 95° bottom depth (only 1 frame at dt = 150ms)
-  const glitchSnap = squatAnalyzer.processFrame(buildLegPose(95), (t += 150));
+  // Single-frame glitch to 95° bottom depth (only 1 frame at dt = 50ms < 80ms)
+  const glitchSnap = squatAnalyzer.processFrame(buildLegPose(95), (t += 50));
   assertEqual(glitchSnap.repCount, 0, 'Glitch frame must not count repetition');
   assertOk(glitchSnap.phase !== 'bottom', 'Glitch frame must NEVER confirm bottom phase');
 
   // Next frame returns immediately to standing (175°)
   for (let i = 0; i < 5; i++) {
-    const recoverySnap = squatAnalyzer.processFrame(buildLegPose(175), (t += 150));
+    const recoverySnap = squatAnalyzer.processFrame(buildLegPose(175), (t += 50));
     assertEqual(recoverySnap.repCount, 0, 'Single-frame glitch must NEVER produce a false repetition');
   }
   console.log('✓ Test 3 passed: Single-frame glitch rejected without false repetition count');
@@ -684,16 +686,16 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
 {
   const jjAnalyzer = new ExercisePoseAnalyzer('Jumping Jack', 20);
   let t = 1000;
-  // Stand in valid closed position for 4 frames
+  // Stand in valid closed position for 4 frames at high FPS (20 FPS, dt = 50ms < 80ms)
   for (let i = 0; i < 4; i++) {
-    jjAnalyzer.processFrame(buildJumpingJackPose(false), (t += 150));
+    jjAnalyzer.processFrame(buildJumpingJackPose(false), (t += 50));
   }
   // Feed a single 1-frame glitch to open position (must NOT confirm 'open' or arm a rep)
-  const jjGlitch = jjAnalyzer.processFrame(buildJumpingJackPose(true), (t += 150));
+  const jjGlitch = jjAnalyzer.processFrame(buildJumpingJackPose(true), (t += 50));
   assertOk(jjGlitch.phase !== 'open', 'Single-frame open glitch must not confirm open phase');
   // Return to closed position -> must NOT count a ghost rep
   for (let i = 0; i < 4; i++) {
-    const snap = jjAnalyzer.processFrame(buildJumpingJackPose(false), (t += 150));
+    const snap = jjAnalyzer.processFrame(buildJumpingJackPose(false), (t += 50));
     assertEqual(snap.repCount, 0, 'Single-frame Jumping Jack glitch must never count a false rep');
   }
 
@@ -737,18 +739,18 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
   );
 }
 
-// 21. Squat & Push-up 1-Frame Glitch Rejection During Descent
+// 21. Squat & Push-up 1-Frame Glitch Rejection During Descent (high-FPS live video dt < 80ms)
 {
   const squatAnalyzer = new ExercisePoseAnalyzer('Squat', 20);
   let t = 1000;
   // Stand ready
-  for (let i = 0; i < 4; i++) squatAnalyzer.processFrame(buildLegPose(175), (t += 150));
+  for (let i = 0; i < 4; i++) squatAnalyzer.processFrame(buildLegPose(175), (t += 50));
   // Enter descending phase (shallow bend 130°) for 3 frames -> phase becomes 'descending'
-  for (let i = 0; i < 3; i++) squatAnalyzer.processFrame(buildLegPose(130), (t += 150));
-  // Feed a single 1-frame spike to 95° (bottom angle), then immediately return to standing 175°
-  squatAnalyzer.processFrame(buildLegPose(95), (t += 150));
+  for (let i = 0; i < 3; i++) squatAnalyzer.processFrame(buildLegPose(130), (t += 50));
+  // Feed a single 1-frame spike to 95° (bottom angle) at 20 FPS (dt = 50ms < 80ms), then immediately return to standing 175°
+  squatAnalyzer.processFrame(buildLegPose(95), (t += 50));
   for (let i = 0; i < 5; i++) {
-    const snap = squatAnalyzer.processFrame(buildLegPose(175), (t += 200));
+    const snap = squatAnalyzer.processFrame(buildLegPose(175), (t += 50));
     assertEqual(
       snap.repCount,
       0,
@@ -1009,5 +1011,549 @@ console.log('Running PEMotion Pose Assessment Engine Hardening verification test
   console.log('✓ Test 28 passed: Fast-track first-frame body landmark acquisition verified across intermediate stances');
 }
 
-console.log('ALL 28 POSE ENGINE HARDENING TESTS PASSED!');
+// 29. calculateJointAngle3D accuracy (including Z-axis foreshortened bends)
+{
+  const a: PoseLandmark = { x: 0, y: 0, z: 0, visibility: 1 };
+  const b: PoseLandmark = { x: 0, y: 0, z: -0.4, visibility: 1 };
+  const c: PoseLandmark = { x: 0, y: 0.4, z: -0.4, visibility: 1 };
+  const angle90 = calculateJointAngle3D(a, b, c);
+  assertOk(
+    Math.abs(angle90 - 90) < 0.5,
+    `3D right angle along Z-Y plane must be ~90° (got ${angle90.toFixed(2)}°)`
+  );
+
+  const straightC: PoseLandmark = { x: 0, y: 0, z: -0.8, visibility: 1 };
+  const angle180 = calculateJointAngle3D(a, b, straightC);
+  assertOk(
+    Math.abs(angle180 - 180) < 0.5,
+    `3D collinear points must be ~180° (got ${angle180.toFixed(2)}°)`
+  );
+  console.log('✓ Test 29 passed: calculateJointAngle3D accurately computes 3D angles across Z depth');
+}
+
+// 30. Front-View Push-up (3D worldLandmarks + 2D vertical drop fallback + standing upright rejection)
+{
+  const buildFrontPushUp = (
+    stage: 'top' | 'bottom' | 'standing'
+  ): { lm: PoseLandmark[]; world: PoseLandmark[] } => {
+    const lm = createBaseLandmarks(0.95);
+    const world = createBaseLandmarks(0.95);
+
+    if (stage === 'standing') {
+      // Standing upright facing camera, bending elbows
+      lm[11] = { x: 0.38, y: 0.22, z: 0, visibility: 0.95 };
+      lm[12] = { x: 0.62, y: 0.22, z: 0, visibility: 0.95 };
+      lm[13] = { x: 0.35, y: 0.38, z: 0, visibility: 0.95 };
+      lm[14] = { x: 0.65, y: 0.38, z: 0, visibility: 0.95 };
+      lm[15] = { x: 0.35, y: 0.48, z: 0, visibility: 0.95 };
+      lm[16] = { x: 0.65, y: 0.48, z: 0, visibility: 0.95 };
+      lm[23] = { x: 0.42, y: 0.54, z: 0, visibility: 0.95 };
+      lm[24] = { x: 0.58, y: 0.54, z: 0, visibility: 0.95 };
+      lm[25] = { x: 0.42, y: 0.74, z: 0, visibility: 0.95 };
+      lm[26] = { x: 0.58, y: 0.74, z: 0, visibility: 0.95 };
+      lm[27] = { x: 0.42, y: 0.92, z: 0, visibility: 0.95 };
+      lm[28] = { x: 0.58, y: 0.92, z: 0, visibility: 0.95 };
+
+      world[11] = { x: -0.2, y: -0.5, z: 0, visibility: 0.95 };
+      world[12] = { x: 0.2, y: -0.5, z: 0, visibility: 0.95 };
+      world[13] = { x: -0.24, y: -0.22, z: 0, visibility: 0.95 };
+      world[14] = { x: 0.24, y: -0.22, z: 0, visibility: 0.95 };
+      world[15] = { x: -0.24, y: -0.22, z: -0.25, visibility: 0.95 };
+      world[16] = { x: 0.24, y: -0.22, z: -0.25, visibility: 0.95 };
+      world[23] = { x: -0.14, y: 0.0, z: 0, visibility: 0.95 };
+      world[24] = { x: 0.14, y: 0.0, z: 0, visibility: 0.95 };
+      world[25] = { x: -0.14, y: 0.42, z: 0, visibility: 0.95 };
+      world[26] = { x: 0.14, y: 0.42, z: 0, visibility: 0.95 };
+      return { lm, world };
+    }
+
+    if (stage === 'top') {
+      // Facing camera in high plank: wide shoulders (0.30), wrists planted below shoulders, hips near shoulder line
+      lm[11] = { x: 0.35, y: 0.40, z: 0, visibility: 0.95 };
+      lm[12] = { x: 0.65, y: 0.40, z: 0, visibility: 0.95 };
+      lm[13] = { x: 0.32, y: 0.56, z: 0, visibility: 0.95 };
+      lm[14] = { x: 0.68, y: 0.56, z: 0, visibility: 0.95 };
+      lm[15] = { x: 0.30, y: 0.72, z: 0, visibility: 0.95 };
+      lm[16] = { x: 0.70, y: 0.72, z: 0, visibility: 0.95 };
+      lm[23] = { x: 0.40, y: 0.38, z: 0, visibility: 0.95 };
+      lm[24] = { x: 0.60, y: 0.38, z: 0, visibility: 0.95 };
+      lm[25] = { x: 0.42, y: 0.44, z: 0, visibility: 0.95 };
+      lm[26] = { x: 0.58, y: 0.44, z: 0, visibility: 0.95 };
+
+      // 3D metric coordinates: torso extends horizontally along +Z, elbows extended (~175°)
+      world[11] = { x: -0.2, y: -0.1, z: -0.45, visibility: 0.95 };
+      world[12] = { x: 0.2, y: -0.1, z: -0.45, visibility: 0.95 };
+      world[13] = { x: -0.21, y: 0.18, z: -0.45, visibility: 0.95 };
+      world[14] = { x: 0.21, y: 0.18, z: -0.45, visibility: 0.95 };
+      world[15] = { x: -0.22, y: 0.46, z: -0.45, visibility: 0.95 };
+      world[16] = { x: 0.22, y: 0.46, z: -0.45, visibility: 0.95 };
+      world[23] = { x: -0.14, y: -0.05, z: 0.05, visibility: 0.95 };
+      world[24] = { x: 0.14, y: -0.05, z: 0.05, visibility: 0.95 };
+      world[25] = { x: -0.14, y: 0.0, z: 0.48, visibility: 0.95 };
+      world[26] = { x: 0.14, y: 0.0, z: 0.48, visibility: 0.95 };
+      return { lm, world };
+    }
+
+    // Bottom of front-view push-up: chest drops close to wrist level (armDropRatio ~0.33), 3D elbows ~90°
+    lm[11] = { x: 0.35, y: 0.62, z: 0, visibility: 0.95 };
+    lm[12] = { x: 0.65, y: 0.62, z: 0, visibility: 0.95 };
+    lm[13] = { x: 0.22, y: 0.60, z: 0, visibility: 0.95 };
+    lm[14] = { x: 0.78, y: 0.60, z: 0, visibility: 0.95 };
+    lm[15] = { x: 0.30, y: 0.72, z: 0, visibility: 0.95 };
+    lm[16] = { x: 0.70, y: 0.72, z: 0, visibility: 0.95 };
+    lm[23] = { x: 0.40, y: 0.58, z: 0, visibility: 0.95 };
+    lm[24] = { x: 0.60, y: 0.58, z: 0, visibility: 0.95 };
+    lm[25] = { x: 0.42, y: 0.62, z: 0, visibility: 0.95 };
+    lm[26] = { x: 0.58, y: 0.62, z: 0, visibility: 0.95 };
+
+    world[11] = { x: -0.2, y: 0.2, z: -0.45, visibility: 0.95 };
+    world[12] = { x: 0.2, y: 0.2, z: -0.45, visibility: 0.95 };
+    world[13] = { x: -0.35, y: 0.2, z: -0.45, visibility: 0.95 };
+    world[14] = { x: 0.35, y: 0.2, z: -0.45, visibility: 0.95 };
+    world[15] = { x: -0.35, y: 0.45, z: -0.45, visibility: 0.95 };
+    world[16] = { x: 0.35, y: 0.45, z: -0.45, visibility: 0.95 };
+    world[23] = { x: -0.14, y: 0.18, z: 0.05, visibility: 0.95 };
+    world[24] = { x: 0.14, y: 0.18, z: 0.05, visibility: 0.95 };
+    world[25] = { x: -0.14, y: 0.2, z: 0.48, visibility: 0.95 };
+    world[26] = { x: 0.14, y: 0.2, z: 0.48, visibility: 0.95 };
+    return { lm, world };
+  };
+
+  // A. Front-view standing upright MUST be rejected
+  const standingAnalyzer = new ExercisePoseAnalyzer('Push-up', 10);
+  let ts = 1000;
+  for (let i = 0; i < 6; i++) {
+    const { lm, world } = buildFrontPushUp('standing');
+    const snap = standingAnalyzer.processFrame(lm, (ts += 100), world);
+    assertEqual(snap.isPostureValid, false, 'Standing upright facing camera must be rejected for Push-up');
+    assertEqual(snap.repCount, 0, 'Standing upright facing camera must NEVER count push-up reps');
+  }
+
+  // B. Front-view Push-up with 3D worldLandmarks counts 2 valid reps
+  const front3DAnalyzer = new ExercisePoseAnalyzer('Push-up', 10);
+  let t3 = 1000;
+  for (let rep = 0; rep < 2; rep++) {
+    const top = buildFrontPushUp('top');
+    const bottom = buildFrontPushUp('bottom');
+    for (let i = 0; i < 3; i++) {
+      const s = front3DAnalyzer.processFrame(top.lm, (t3 += 100), top.world);
+      assertEqual(s.isPostureValid, true, 'Front-view high plank top posture must be valid');
+    }
+    for (let i = 0; i < 4; i++) {
+      const s = front3DAnalyzer.processFrame(bottom.lm, (t3 += 100), bottom.world);
+      assertEqual(s.isPostureValid, true, 'Front-view push-up bottom posture must be valid');
+    }
+    let upSnap = front3DAnalyzer.processFrame(top.lm, (t3 += 550), top.world);
+    for (let i = 0; i < 3; i++) {
+      upSnap = front3DAnalyzer.processFrame(top.lm, (t3 += 100), top.world);
+    }
+    assertEqual(upSnap.repCount, rep + 1, `Front-view 3D Push-up rep #${rep + 1} must be counted`);
+  }
+
+  // C. Front-view Push-up 2D-only vertical drop fallback (no worldLandmarks) also counts valid rep
+  const front2DAnalyzer = new ExercisePoseAnalyzer('Push-up', 10);
+  let t2 = 1000;
+  const top2D = buildFrontPushUp('top').lm;
+  const bottom2D = buildFrontPushUp('bottom').lm;
+  for (let i = 0; i < 3; i++) front2DAnalyzer.processFrame(top2D, (t2 += 100));
+  for (let i = 0; i < 4; i++) front2DAnalyzer.processFrame(bottom2D, (t2 += 100));
+  let snap2D = front2DAnalyzer.processFrame(top2D, (t2 += 550));
+  for (let i = 0; i < 3; i++) snap2D = front2DAnalyzer.processFrame(top2D, (t2 += 100));
+  assertEqual(snap2D.repCount, 1, 'Front-view 2D vertical-drop Push-up fallback must count 1 rep');
+
+  console.log('✓ Test 30 passed: Front-view Push-up (3D worldLandmarks + 2D vertical drop + standing rejection) verified');
+}
+
+// 31. Front-View Lunges (3D worldLandmarks Z-depth split stance & alternating left/right tracking)
+{
+  const buildFrontLunge3D = (
+    stage: 'standing' | 'bottom',
+    leadSide: 'left' | 'right' = 'left'
+  ): { lm: PoseLandmark[]; world: PoseLandmark[] } => {
+    const lm = createBaseLandmarks(0.95);
+    const world = createBaseLandmarks(0.95);
+
+    lm[11] = { x: 0.40, y: 0.22, z: 0, visibility: 0.95 };
+    lm[12] = { x: 0.60, y: 0.22, z: 0, visibility: 0.95 };
+    lm[23] = { x: 0.43, y: 0.50, z: 0, visibility: 0.95 };
+    lm[24] = { x: 0.57, y: 0.50, z: 0, visibility: 0.95 };
+
+    if (stage === 'standing') {
+      lm[25] = { x: 0.43, y: 0.70, z: 0, visibility: 0.95 };
+      lm[26] = { x: 0.57, y: 0.70, z: 0, visibility: 0.95 };
+      lm[27] = { x: 0.44, y: 0.88, z: 0, visibility: 0.95 };
+      lm[28] = { x: 0.56, y: 0.88, z: 0, visibility: 0.95 };
+
+      world[23] = { x: -0.12, y: 0.0, z: 0.0, visibility: 0.95 };
+      world[24] = { x: 0.12, y: 0.0, z: 0.0, visibility: 0.95 };
+      world[25] = { x: -0.12, y: 0.42, z: 0.0, visibility: 0.95 };
+      world[26] = { x: 0.12, y: 0.42, z: 0.0, visibility: 0.95 };
+      world[27] = { x: -0.12, y: 0.84, z: 0.0, visibility: 0.95 };
+      world[28] = { x: 0.12, y: 0.84, z: 0.0, visibility: 0.95 };
+      return { lm, world };
+    }
+
+    // Front view lunge bottom: 2D ankles have tiny 2D separation (< 0.05) and foreshortened ~175° 2D knee angles,
+    // while 3D worldLandmarks have clear Z-depth separation (0.95m) and ~93° lead / ~101° rear 3D knee angles.
+    lm[25] = { x: 0.46, y: 0.68, z: 0, visibility: 0.95 };
+    lm[26] = { x: 0.48, y: 0.69, z: 0, visibility: 0.95 };
+    lm[27] = { x: 0.46, y: 0.86, z: 0, visibility: 0.95 };
+    lm[28] = { x: 0.48, y: 0.87, z: 0, visibility: 0.95 };
+
+    world[23] = { x: -0.12, y: 0.0, z: 0.0, visibility: 0.95 };
+    world[24] = { x: 0.12, y: 0.0, z: 0.0, visibility: 0.95 };
+
+    if (leadSide === 'left') {
+      // Left leg forward (z = -0.40), Right leg back (z = +0.55)
+      world[25] = { x: -0.12, y: 0.02, z: -0.40, visibility: 0.95 };
+      world[27] = { x: -0.12, y: 0.42, z: -0.40, visibility: 0.95 };
+      world[26] = { x: 0.12, y: 0.38, z: 0.15, visibility: 0.95 };
+      world[28] = { x: 0.12, y: 0.42, z: 0.55, visibility: 0.95 };
+    } else {
+      // Right leg forward (z = -0.40), Left leg back (z = +0.55)
+      world[26] = { x: 0.12, y: 0.02, z: -0.40, visibility: 0.95 };
+      world[28] = { x: 0.12, y: 0.42, z: -0.40, visibility: 0.95 };
+      world[25] = { x: -0.12, y: 0.38, z: 0.15, visibility: 0.95 };
+      world[27] = { x: -0.12, y: 0.42, z: 0.55, visibility: 0.95 };
+    }
+    return { lm, world };
+  };
+
+  const frontLungeAnalyzer = new ExercisePoseAnalyzer('Lunges', 10);
+  let t = 1000;
+  const stand = buildFrontLunge3D('standing');
+  for (let i = 0; i < 3; i++) frontLungeAnalyzer.processFrame(stand.lm, (t += 100), stand.world);
+
+  // 1. Left lead front-view lunge
+  const leftBottom = buildFrontLunge3D('bottom', 'left');
+  for (let i = 0; i < 4; i++) {
+    frontLungeAnalyzer.processFrame(leftBottom.lm, (t += 100), leftBottom.world);
+  }
+  let s1 = frontLungeAnalyzer.processFrame(stand.lm, (t += 550), stand.world);
+  for (let i = 0; i < 3; i++) s1 = frontLungeAnalyzer.processFrame(stand.lm, (t += 100), stand.world);
+  assertEqual(s1.repCount, 1, 'Front-view 3D left lunge must increment repCount to 1');
+
+  // 2. Right lead front-view lunge
+  const rightBottom = buildFrontLunge3D('bottom', 'right');
+  for (let i = 0; i < 4; i++) {
+    frontLungeAnalyzer.processFrame(rightBottom.lm, (t += 100), rightBottom.world);
+  }
+  let s2 = frontLungeAnalyzer.processFrame(stand.lm, (t += 550), stand.world);
+  for (let i = 0; i < 3; i++) s2 = frontLungeAnalyzer.processFrame(stand.lm, (t += 100), stand.world);
+  assertEqual(s2.repCount, 2, 'Front-view 3D right lunge must increment repCount to 2');
+
+  const counts = frontLungeAnalyzer.getLungeSideCounts();
+  assertEqual(counts.left, 1, 'Front-view 3D left lunge count must equal 1');
+  assertEqual(counts.right, 1, 'Front-view 3D right lunge count must equal 1');
+  console.log('✓ Test 31 passed: Front-view 3D Lunges Z-depth split stance and alternating left/right tracking verified');
+}
+
+// 32. Hard Rep Cap Enforcement Across All Repetition Exercises (repCount NEVER exceeds targetCount)
+{
+  const target = 5;
+
+  // Squat rep cap
+  const sq = new ExercisePoseAnalyzer('Squat', target);
+  let t = 1000;
+  let lastSqSnap = sq.processFrame(buildLegPose(175), t);
+  for (let cycle = 0; cycle < 7; cycle++) {
+    for (let i = 0; i < 3; i++) lastSqSnap = sq.processFrame(buildLegPose(95), (t += 120));
+    for (let i = 0; i < 3; i++) lastSqSnap = sq.processFrame(buildLegPose(175), (t += 220));
+  }
+  assertEqual(lastSqSnap.repCount, target, 'Squat repCount must be hard-capped at targetCount (5)');
+  assertEqual(
+    lastSqSnap.feedback,
+    'Target reached! Tap Submit to finish.',
+    'Squat feedback at cap must instruct user to tap Submit'
+  );
+
+  // Push-up rep cap
+  const pu = new ExercisePoseAnalyzer('Push-up', target);
+  let tPu = 1000;
+  let lastPuSnap = pu.processFrame(buildPushUpPose(170, false), tPu);
+  for (let cycle = 0; cycle < 7; cycle++) {
+    for (let i = 0; i < 3; i++) lastPuSnap = pu.processFrame(buildPushUpPose(90, false), (tPu += 120));
+    for (let i = 0; i < 3; i++) lastPuSnap = pu.processFrame(buildPushUpPose(170, false), (tPu += 220));
+  }
+  assertEqual(lastPuSnap.repCount, target, 'Push-up repCount must be hard-capped at targetCount (5)');
+  assertEqual(
+    lastPuSnap.feedback,
+    'Target reached! Tap Submit to finish.',
+    'Push-up feedback at cap must instruct user to tap Submit'
+  );
+
+  // Jumping Jack rep cap
+  const jj = new ExercisePoseAnalyzer('Jumping Jack', target);
+  let tJj = 1000;
+  let lastJjSnap = jj.processFrame(buildJumpingJackPose(false), tJj);
+  for (let cycle = 0; cycle < 7; cycle++) {
+    for (let i = 0; i < 3; i++) lastJjSnap = jj.processFrame(buildJumpingJackPose(true), (tJj += 120));
+    for (let i = 0; i < 3; i++) lastJjSnap = jj.processFrame(buildJumpingJackPose(false), (tJj += 220));
+  }
+  assertEqual(lastJjSnap.repCount, target, 'Jumping Jack repCount must be hard-capped at targetCount (5)');
+  assertEqual(
+    lastJjSnap.feedback,
+    'Target reached! Tap Submit to finish.',
+    'Jumping Jack feedback at cap must instruct user to tap Submit'
+  );
+
+  // Lunges rep cap
+  const lg = new ExercisePoseAnalyzer('Lunges', target);
+  let tLg = 1000;
+  let lastLgSnap = lg.processFrame(buildLungePose(175, 175, false), tLg);
+  for (let cycle = 0; cycle < 7; cycle++) {
+    const side = cycle % 2 === 0 ? 'left' : 'right';
+    for (let i = 0; i < 3; i++) lastLgSnap = lg.processFrame(buildLungePose(92, 108, true, side), (tLg += 120));
+    for (let i = 0; i < 3; i++) lastLgSnap = lg.processFrame(buildLungePose(175, 175, false), (tLg += 220));
+  }
+  assertEqual(lastLgSnap.repCount, target, 'Lunges repCount must be hard-capped at targetCount (5)');
+  assertEqual(
+    lastLgSnap.feedback,
+    'Target reached! Tap Submit to finish.',
+    'Lunges feedback at cap must instruct user to tap Submit'
+  );
+
+  console.log('✓ Test 32 passed: Hard rep cap strictly enforced across Squat, Push-up, Jumping Jack, and Lunges');
+}
+
+// 33. MediaPipe WebView Live Video Mode & Fallback Inverse 2D Rotation Contract Verification
+{
+  assertOk(
+    MEDIAPIPE_POSE_WORKER_HTML.includes('getUserMedia') &&
+      MEDIAPIPE_POSE_WORKER_HTML.includes('detectForVideo') &&
+      MEDIAPIPE_POSE_WORKER_HTML.includes('worldLandmarks') &&
+      MEDIAPIPE_POSE_WORKER_HTML.includes('window.setFacingMode') &&
+      MEDIAPIPE_POSE_WORKER_HTML.includes('window.setSkeletonColor') &&
+      MEDIAPIPE_POSE_WORKER_HTML.includes('LIVE_CAMERA_UNAVAILABLE') &&
+      MEDIAPIPE_POSE_WORKER_HTML.includes('inverseRotateLandmark'),
+    'MEDIAPIPE_POSE_WORKER_HTML must include Live Video Mode APIs, worldLandmarks, and fallback inverse 2D rotation'
+  );
+  console.log('✓ Test 33 passed: MediaPipe WebView Live Video Mode & inverse 2D rotation contract verified');
+}
+
+// 34. Sit-ups: counts valid lying -> curled-up -> lying cycles and rejects partial crunches
+{
+  const buildSitUpPose = (hipAngleDeg: number, kneeBendDeg: number = 90): PoseLandmark[] => {
+    const lm = createBaseLandmarks(0.95);
+    // Side view: Hip at (0.50, 0.72), Knee at (0.66, 0.56) -> Hip->Knee vector is (+0.16, -0.16) (-45°)
+    lm[23] = { x: 0.50, y: 0.72, z: 0, visibility: 0.95 };
+    lm[24] = { x: 0.50, y: 0.72, z: 0, visibility: 0.95 };
+    lm[25] = { x: 0.66, y: 0.56, z: 0, visibility: 0.95 };
+    lm[26] = { x: 0.66, y: 0.56, z: 0, visibility: 0.95 };
+
+    // Place shoulder at distance 0.24 from hip at (-45 - hipAngleDeg)° so angle(Shoulder-Hip-Knee) = hipAngleDeg
+    const shoulderRad = ((-45 - hipAngleDeg) * Math.PI) / 180;
+    const sx = 0.50 + 0.24 * Math.cos(shoulderRad);
+    const sy = 0.72 + 0.24 * Math.sin(shoulderRad);
+    lm[11] = { x: sx, y: sy, z: 0, visibility: 0.95 };
+    lm[12] = { x: sx, y: sy, z: 0, visibility: 0.95 };
+
+    // Knee->Hip vector is (-0.16, +0.16) (+135°). Place ankle at (135 - kneeBendDeg)° so angle(Hip-Knee-Ankle) = kneeBendDeg
+    const ankleRad = ((135 - kneeBendDeg) * Math.PI) / 180;
+    const ax = 0.66 + 0.20 * Math.cos(ankleRad);
+    const ay = 0.56 + 0.20 * Math.sin(ankleRad);
+    lm[27] = { x: ax, y: ay, z: 0, visibility: 0.95 };
+    lm[28] = { x: ax, y: ay, z: 0, visibility: 0.95 };
+    return lm;
+  };
+
+  const sitUpAnalyzer = new ExercisePoseAnalyzer('Sit-ups', 10);
+  let t = 1000;
+  // Lying ready (145°)
+  for (let i = 0; i < 4; i++) sitUpAnalyzer.processFrame(buildSitUpPose(145, 90), (t += 120));
+  // Partial crunch (100° > 80° peak threshold) -> return to lying
+  for (let i = 0; i < 4; i++) sitUpAnalyzer.processFrame(buildSitUpPose(100, 90), (t += 120));
+  for (let i = 0; i < 4; i++) {
+    const snap = sitUpAnalyzer.processFrame(buildSitUpPose(145, 90), (t += 150));
+    assertEqual(snap.repCount, 0, 'Partial sit-up crunch (100°) must NOT count a repetition');
+  }
+
+  // Full valid sit-up: lying (145°) -> curled peak (68° <= 80°) -> lying (145°)
+  for (let i = 0; i < 4; i++) sitUpAnalyzer.processFrame(buildSitUpPose(68, 90), (t += 120));
+  let finalSitUp = sitUpAnalyzer.processFrame(buildSitUpPose(145, 90), (t += 550));
+  for (let i = 0; i < 3; i++) finalSitUp = sitUpAnalyzer.processFrame(buildSitUpPose(145, 90), (t += 120));
+  assertEqual(finalSitUp.repCount, 1, 'Valid full Sit-up cycle must increment repCount to 1');
+  assertEqual(finalSitUp.primaryMetricLabel, 'Torso Angle', 'Sit-ups primary metric label must be Torso Angle');
+  assertEqual(finalSitUp.secondaryMetricLabel, 'Knee Bend', 'Sit-ups secondary metric label must be Knee Bend');
+  console.log('✓ Test 34 passed: Sit-ups counts valid full cycles and rejects partial crunches');
+}
+
+// 35. High Knees: counts alternating left/right knee lifts in front view and rejects standing still
+{
+  const buildHighKneesPose = (raisedSide: 'none' | 'left' | 'right'): PoseLandmark[] => {
+    const lm = createBaseLandmarks(0.95);
+    lm[11] = { x: 0.40, y: 0.22, z: 0, visibility: 0.95 };
+    lm[12] = { x: 0.60, y: 0.22, z: 0, visibility: 0.95 };
+    lm[23] = { x: 0.43, y: 0.50, z: 0, visibility: 0.95 };
+    lm[24] = { x: 0.57, y: 0.50, z: 0, visibility: 0.95 };
+    lm[25] = { x: 0.43, y: 0.70, z: 0, visibility: 0.95 };
+    lm[26] = { x: 0.57, y: 0.70, z: 0, visibility: 0.95 };
+    lm[27] = { x: 0.43, y: 0.88, z: 0, visibility: 0.95 };
+    lm[28] = { x: 0.57, y: 0.88, z: 0, visibility: 0.95 };
+
+    if (raisedSide === 'left') {
+      lm[25] = { x: 0.43, y: 0.48, z: 0, visibility: 0.95 }; // knee above hip (delta -0.02 <= 0.04)
+      lm[27] = { x: 0.43, y: 0.68, z: 0, visibility: 0.95 }; // shin hanging down
+    } else if (raisedSide === 'right') {
+      lm[26] = { x: 0.57, y: 0.48, z: 0, visibility: 0.95 };
+      lm[28] = { x: 0.57, y: 0.68, z: 0, visibility: 0.95 };
+    }
+    return lm;
+  };
+
+  const hkAnalyzer = new ExercisePoseAnalyzer('High Knees', 15);
+  let t = 1000;
+  // Standing still -> 0 reps
+  for (let i = 0; i < 12; i++) {
+    const snap = hkAnalyzer.processFrame(buildHighKneesPose('none'), (t += 120));
+    assertEqual(snap.repCount, 0, 'Standing still must NEVER count High Knees');
+  }
+
+  // Left knee lift -> lower -> rep #1
+  for (let i = 0; i < 3; i++) hkAnalyzer.processFrame(buildHighKneesPose('left'), (t += 120));
+  let s1 = hkAnalyzer.processFrame(buildHighKneesPose('none'), (t += 400));
+  for (let i = 0; i < 3; i++) s1 = hkAnalyzer.processFrame(buildHighKneesPose('none'), (t += 120));
+  assertEqual(s1.repCount, 1, 'Left high knee cycle must increment repCount to 1');
+
+  // Right knee lift -> lower -> rep #2
+  for (let i = 0; i < 3; i++) hkAnalyzer.processFrame(buildHighKneesPose('right'), (t += 120));
+  let s2 = hkAnalyzer.processFrame(buildHighKneesPose('none'), (t += 400));
+  for (let i = 0; i < 3; i++) s2 = hkAnalyzer.processFrame(buildHighKneesPose('none'), (t += 120));
+  assertEqual(s2.repCount, 2, 'Right high knee cycle must increment repCount to 2');
+  assertEqual(s2.primaryMetricLabel, 'Knee Height', 'High Knees primary metric label must be Knee Height');
+  assertEqual(s2.secondaryMetricLabel, 'Active Leg', 'High Knees secondary metric label must be Active Leg');
+  console.log('✓ Test 35 passed: High Knees counts alternating left/right lifts and rejects standing still');
+}
+
+// 36. Standing Crunches: counts cross-body elbow-to-knee touches and rejects arms-only movement
+{
+  const buildStandingCrunchPose = (
+    mode: 'open' | 'arms_only' | 'crunch_lr' | 'crunch_rl'
+  ): PoseLandmark[] => {
+    const lm = createBaseLandmarks(0.95);
+    // Upright torsoHeight = 0.50 - 0.22 = 0.28
+    lm[11] = { x: 0.40, y: 0.22, z: 0, visibility: 0.95 };
+    lm[12] = { x: 0.60, y: 0.22, z: 0, visibility: 0.95 };
+    lm[13] = { x: 0.34, y: 0.34, z: 0, visibility: 0.95 };
+    lm[14] = { x: 0.66, y: 0.34, z: 0, visibility: 0.95 };
+    lm[23] = { x: 0.43, y: 0.50, z: 0, visibility: 0.95 };
+    lm[24] = { x: 0.57, y: 0.50, z: 0, visibility: 0.95 };
+    lm[25] = { x: 0.43, y: 0.72, z: 0, visibility: 0.95 };
+    lm[26] = { x: 0.57, y: 0.72, z: 0, visibility: 0.95 };
+
+    if (mode === 'arms_only') {
+      // Left elbow drops near right knee, but right knee stays down at y = 0.72 (> hipY + 0.10 = 0.60)
+      lm[13] = { x: 0.55, y: 0.62, z: 0, visibility: 0.95 };
+    } else if (mode === 'crunch_lr') {
+      // Left elbow meets lifted right knee (y = 0.50 <= 0.60)
+      lm[13] = { x: 0.50, y: 0.48, z: 0, visibility: 0.95 };
+      lm[26] = { x: 0.52, y: 0.50, z: 0, visibility: 0.95 };
+    } else if (mode === 'crunch_rl') {
+      // Right elbow meets lifted left knee (y = 0.50 <= 0.60)
+      lm[14] = { x: 0.50, y: 0.48, z: 0, visibility: 0.95 };
+      lm[25] = { x: 0.48, y: 0.50, z: 0, visibility: 0.95 };
+    }
+    return lm;
+  };
+
+  const scAnalyzer = new ExercisePoseAnalyzer('Standing Crunches', 15);
+  let t = 1000;
+  for (let i = 0; i < 4; i++) scAnalyzer.processFrame(buildStandingCrunchPose('open'), (t += 120));
+
+  // Arms-only crunch without knee lift must be rejected
+  let armsOnlySnap = scAnalyzer.processFrame(buildStandingCrunchPose('arms_only'), (t += 120));
+  for (let i = 0; i < 4; i++) {
+    armsOnlySnap = scAnalyzer.processFrame(buildStandingCrunchPose('arms_only'), (t += 120));
+  }
+  assertEqual(armsOnlySnap.isPostureValid, false, 'Arms-only standing crunch without knee lift must mark isPostureValid = false');
+  for (let i = 0; i < 4; i++) {
+    const snap = scAnalyzer.processFrame(buildStandingCrunchPose('open'), (t += 150));
+    assertEqual(snap.repCount, 0, 'Arms-only movement must NEVER count a Standing Crunch rep');
+  }
+
+  // Valid Left-to-Right crunch -> open -> rep #1
+  for (let i = 0; i < 4; i++) scAnalyzer.processFrame(buildStandingCrunchPose('crunch_lr'), (t += 120));
+  let s1 = scAnalyzer.processFrame(buildStandingCrunchPose('open'), (t += 550));
+  for (let i = 0; i < 3; i++) s1 = scAnalyzer.processFrame(buildStandingCrunchPose('open'), (t += 120));
+  assertEqual(s1.repCount, 1, 'Valid Left-to-Right Standing Crunch must count rep #1');
+
+  // Valid Right-to-Left crunch -> open -> rep #2
+  for (let i = 0; i < 4; i++) scAnalyzer.processFrame(buildStandingCrunchPose('crunch_rl'), (t += 120));
+  let s2 = scAnalyzer.processFrame(buildStandingCrunchPose('open'), (t += 550));
+  for (let i = 0; i < 3; i++) s2 = scAnalyzer.processFrame(buildStandingCrunchPose('open'), (t += 120));
+  assertEqual(s2.repCount, 2, 'Valid Right-to-Left Standing Crunch must count rep #2');
+  assertEqual(s2.primaryMetricLabel, 'Crunch Gap', 'Standing Crunches primary metric label must be Crunch Gap');
+  assertEqual(s2.secondaryMetricLabel, 'Side', 'Standing Crunches secondary metric label must be Side');
+  console.log('✓ Test 36 passed: Standing Crunches counts cross-body crunches and rejects arms-only movement');
+}
+
+// 37. Wall Sit: accumulates holdSeconds only at 72°–118° knee bend + upright torso; pauses when standing
+{
+  const buildWallSitPose = (kneeAngleDeg: number, torsoAngleDeg: number = 90): PoseLandmark[] => {
+    const lm = createBaseLandmarks(0.95);
+    // Side view: Hip at (0.45, 0.56), Knee at (0.65, 0.56) -> Hip->Knee is (+0.20, 0) (0°)
+    lm[23] = { x: 0.45, y: 0.56, z: 0, visibility: 0.95 };
+    lm[24] = { x: 0.45, y: 0.56, z: 0, visibility: 0.95 };
+    lm[25] = { x: 0.65, y: 0.56, z: 0, visibility: 0.95 };
+    lm[26] = { x: 0.65, y: 0.56, z: 0, visibility: 0.95 };
+
+    // Shoulder at distance 0.26 from Hip at (-torsoAngleDeg)° => 90° puts shoulder upright at (0.45, 0.30)
+    const torsoRad = ((-torsoAngleDeg) * Math.PI) / 180;
+    const sx = 0.45 + 0.26 * Math.cos(torsoRad);
+    const sy = 0.56 + 0.26 * Math.sin(torsoRad);
+    lm[11] = { x: sx, y: sy, z: 0, visibility: 0.95 };
+    lm[12] = { x: sx, y: sy, z: 0, visibility: 0.95 };
+
+    // Knee->Hip is (-0.20, 0) (+180°). Ankle at (180 - kneeAngleDeg)° => 90° puts ankle straight down at (0.65, 0.76)
+    const ankleRad = ((180 - kneeAngleDeg) * Math.PI) / 180;
+    const ax = 0.65 + 0.20 * Math.cos(ankleRad);
+    const ay = 0.56 + 0.20 * Math.sin(ankleRad);
+    lm[27] = { x: ax, y: ay, z: 0, visibility: 0.95 };
+    lm[28] = { x: ax, y: ay, z: 0, visibility: 0.95 };
+    return lm;
+  };
+
+  const wallSitAnalyzer = new ExercisePoseAnalyzer('Wall Sit', 30);
+  let t = 1000;
+
+  // Standing upright (170°) must NOT accumulate hold time
+  for (let i = 0; i < 4; i++) {
+    const snap = wallSitAnalyzer.processFrame(buildLegPose(170), (t += 300));
+    assertEqual(snap.holdSeconds, 0, 'Standing upright must not accumulate Wall Sit hold time');
+    assertEqual(snap.phase, 'paused', 'Standing upright must pause Wall Sit timer');
+  }
+
+  // Valid Wall Sit (90° knee, 90° upright torso): 5 frames * 400ms = ~2.0s hold
+  let holdSnap = wallSitAnalyzer.processFrame(buildWallSitPose(90, 90), (t += 400));
+  for (let i = 0; i < 4; i++) {
+    holdSnap = wallSitAnalyzer.processFrame(buildWallSitPose(90, 90), (t += 400));
+  }
+  assertEqual(holdSnap.phase, 'holding', 'Valid 90° Wall Sit must enter holding phase');
+  assertEqual(holdSnap.isPostureValid, true, 'Valid 90° Wall Sit must mark isPostureValid = true');
+  assertEqual(holdSnap.repCount, 0, 'Wall Sit must never count repetitions');
+  assertOk(
+    holdSnap.holdSeconds >= 1.5 && holdSnap.holdSeconds <= 2.1,
+    `Expected ~1.6-2.0s Wall Sit hold, got ${holdSnap.holdSeconds}s`
+  );
+  const pausedBaseline = holdSnap.holdSeconds;
+
+  // Stand back up (170°): timer must immediately pause and NOT advance holdSeconds
+  let standSnap = wallSitAnalyzer.processFrame(buildLegPose(170), (t += 400));
+  for (let i = 0; i < 3; i++) {
+    standSnap = wallSitAnalyzer.processFrame(buildLegPose(170), (t += 400));
+  }
+  assertEqual(standSnap.phase, 'paused', 'Standing up from Wall Sit must immediately pause timer');
+  assertEqual(standSnap.holdSeconds, pausedBaseline, 'Standing up must NOT accumulate additional Wall Sit holdSeconds');
+
+  // Verify Wall Sit scoring treats validHoldSeconds as completion metric (same as Plank)
+  const wsSummary = wallSitAnalyzer.buildSessionSummary();
+  assertOk(
+    wsSummary.completedSummaryText.includes('valid hold'),
+    `Wall Sit summary must format as timed hold (got "${wsSummary.completedSummaryText}")`
+  );
+  assertOk(wsSummary.preliminaryScore > 0, 'Wall Sit with valid hold seconds must earn non-zero preliminary score');
+  console.log('✓ Test 37 passed: Wall Sit accumulates timed hold only at valid knee/torso posture and pauses when standing');
+}
+
+console.log('ALL 37 POSE ENGINE HARDENING TESTS PASSED!');
 

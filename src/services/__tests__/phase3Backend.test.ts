@@ -44,6 +44,10 @@ import {
   DEFAULT_SUPABASE_URL,
   DEFAULT_SUPABASE_ANON_KEY,
 } from '../backendMappers.ts';
+import {
+  ALL_EXERCISE_TYPES,
+  isTimedHoldExercise,
+} from '../../types/index.ts';
 import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
@@ -1882,7 +1886,60 @@ console.log(
   console.log('✓ Test 28 passed: Activity row deduplication, deleted tombstones & accurate student notification count verified');
 }
 
-console.log('ALL 28 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+// 29. Expanded 9-Exercise Support: isTimedHoldExercise('Wall Sit') & Target Parsing/Mapping for 4 New Exercises
+{
+  assertEqual(ALL_EXERCISE_TYPES.length, 9, 'ALL_EXERCISE_TYPES must contain all 9 exercises');
+  assertEqual(isTimedHoldExercise('Plank'), true, 'Plank must be classified as timed hold');
+  assertEqual(isTimedHoldExercise('Wall Sit'), true, 'Wall Sit must be classified as timed hold');
+  assertEqual(isTimedHoldExercise('Sit-ups'), false, 'Sit-ups must be repetition-based');
+  assertEqual(isTimedHoldExercise('High Knees'), false, 'High Knees must be repetition-based');
+  assertEqual(isTimedHoldExercise('Standing Crunches'), false, 'Standing Crunches must be repetition-based');
+
+  assertEqual(parseTargetValue('Sit-ups', '20 repetitions'), 20, 'Sit-ups: parses explicit repetition count');
+  assertEqual(parseTargetValue('Sit-ups', 'Standard sit-ups'), 15, 'Sit-ups: safe default 15');
+  assertEqual(parseTargetValue('High Knees', '30 reps'), 30, 'High Knees: parses explicit repetition count');
+  assertEqual(parseTargetValue('Standing Crunches', '24 repetitions'), 24, 'Standing Crunches: parses explicit repetition count');
+  assertEqual(parseTargetValue('Wall Sit', 'Hold for 45 seconds'), 45, 'Wall Sit: parses explicit hold duration');
+  assertEqual(parseTargetValue('Wall Sit', 'Standard wall sit'), 30, 'Wall Sit: safe default 30 seconds');
+
+  // Verify Wall Sit prefers target_duration_seconds even if target_reps is populated
+  const wallSitRow = {
+    id: 'act-wall-sit-1',
+    title: 'Wall Sit Challenge',
+    exercise_type: 'Wall Sit',
+    section: 'BSIT 1A - PE 1',
+    target_description: 'Hold for 45 seconds',
+    target_reps: 20,
+    target_duration_seconds: 45,
+    due_date: '25 Nov 2026',
+    status: 'Ongoing',
+  };
+  const mappedWallSit = mapActivityRowToModel(wallSitRow, 'student', new Set(), new Map());
+  assertEqual(mappedWallSit.exerciseType, 'Wall Sit', 'Wall Sit row must map exerciseType accurately');
+  assertEqual(mappedWallSit.targetValue, 45, 'Wall Sit must prefer target_duration_seconds over target_reps');
+
+  // Verify new repetition exercises prefer target_reps
+  for (const ex of ['Sit-ups', 'High Knees', 'Standing Crunches'] as const) {
+    const repRow = {
+      id: `act-${ex.toLowerCase().replace(/\s+/g, '-')}`,
+      title: ex,
+      exercise_type: ex,
+      section: 'BSIT 1A - PE 1',
+      target_description: '25 repetitions',
+      target_reps: 25,
+      target_duration_seconds: null,
+      due_date: '25 Nov 2026',
+      status: 'Ongoing',
+    };
+    const mapped = mapActivityRowToModel(repRow, 'student', new Set(), new Map());
+    assertEqual(mapped.exerciseType, ex, `${ex}: exerciseType must map accurately`);
+    assertEqual(mapped.targetValue, 25, `${ex}: explicit target_reps must map to targetValue`);
+  }
+
+  console.log('✓ Test 29 passed: All 9 exercise types, isTimedHoldExercise(Wall Sit), and target parsing/mapping verified');
+}
+
+console.log('ALL 29 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
 
 
 

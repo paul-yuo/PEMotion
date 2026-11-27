@@ -14,7 +14,7 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { ActivityRubric, Submission } from '../../types';
+import { ActivityRubric, isTimedHoldExercise, Submission } from '../../types';
 import { calculateRubricBreakdown } from '../../utils/poseAssessmentEngine';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
@@ -405,7 +405,10 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                       { color: colors.textPrimary },
                     ]}
                   >
-                    Repetitions ({breakdown.completionMaxPts}% weight)
+                    {isTimedHoldExercise(submission.exercise)
+                      ? 'Valid Hold Duration'
+                      : 'Repetitions'}{' '}
+                    ({breakdown.completionMaxPts}% weight)
                   </Text>
                   <Text
                     style={[

@@ -1,3 +1,4 @@
+import { isTimedHoldExercise } from '../types/index.ts';
 import type {
   Activity,
   ActivityRubric,
@@ -467,19 +468,20 @@ export function parseTargetValue(
   exerciseType: ExerciseType,
   targetDescription: string
 ): number {
+  const isTimedHold = isTimedHoldExercise(exerciseType);
   if (typeof targetDescription !== 'string') {
-    return exerciseType === 'Plank' ? 30 : 15;
+    return isTimedHold ? 30 : 15;
   }
   const match = targetDescription.match(/(\d+)/);
   if (match) {
     const parsed = parseInt(match[1], 10);
-    if (exerciseType === 'Plank') {
+    if (isTimedHold) {
       if (parsed >= 5 && parsed <= 600) return parsed;
     } else {
       if (parsed >= 1 && parsed <= 300) return parsed;
     }
   }
-  return exerciseType === 'Plank' ? 30 : 15;
+  return isTimedHold ? 30 : 15;
 }
 
 export interface AssessmentEligibility {
@@ -616,10 +618,10 @@ export function mapActivityRowToModel(
       ? Number(row.target_count)
       : null;
 
-  // Repetition exercises (Squat, Push-up, Jumping Jack, Lunges) prefer rawReps;
-  // Duration exercises (Plank) prefer rawDuration. Avoids contradictory cross-assignment targets.
+  // Repetition exercises prefer rawReps; timed-hold exercises (Plank, Wall Sit) prefer rawDuration.
+  // Avoids contradictory cross-assignment targets.
   let targetValue: number;
-  if (exerciseType === 'Plank') {
+  if (isTimedHoldExercise(exerciseType)) {
     targetValue =
       rawDuration !== null && rawDuration > 0
         ? rawDuration

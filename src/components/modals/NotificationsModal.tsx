@@ -12,6 +12,7 @@ import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import {
   Activity,
+  isTimedHoldExercise,
   Submission,
   TeacherClassAccessRequest,
   UserRole,
@@ -377,7 +378,9 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                               >
                                 {act.targetCount
                                   ? `${act.targetCount} ${
-                                      act.exerciseType === 'Plank' ? 'sec' : 'reps'
+                                      isTimedHoldExercise(act.exerciseType)
+                                        ? 'sec'
+                                        : 'reps'
                                     }`
                                   : act.targetDescription}
                               </Text>

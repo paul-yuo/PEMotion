@@ -17,7 +17,9 @@ import { useTheme } from '../../context/ThemeContext';
 import {
   Activity,
   ActivityRubric,
+  ALL_EXERCISE_TYPES,
   ExerciseType,
+  isTimedHoldExercise,
   RubricCriterion,
   TeacherClassAccessRequest,
   UserProfileRecord,
@@ -42,13 +44,7 @@ interface CreateActivityModalProps {
   onCreateActivity: (newActivity: Activity) => void;
 }
 
-const EXERCISES: ExerciseType[] = [
-  'Squat',
-  'Push-up',
-  'Jumping Jack',
-  'Lunges',
-  'Plank',
-];
+const EXERCISES: ExerciseType[] = ALL_EXERCISE_TYPES;
 
 const DEFAULT_SECTIONS = [
   'BSIT 1A - PE 1',
@@ -239,10 +235,10 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
 
   const handleExerciseChange = (ex: ExerciseType) => {
     setSelectedExercise(ex);
-    if (ex === 'Plank') {
+    if (isTimedHoldExercise(ex)) {
       setTargetNumber('30');
     } else {
-      setTargetNumber('20');
+      setTargetNumber('15');
     }
   };
 
@@ -387,10 +383,11 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
     }
 
     const numericTarget = parseInt(targetNumber, 10);
+    const isTimedHold = isTimedHoldExercise(selectedExercise);
     if (!numericTarget || numericTarget <= 0) {
       Alert.alert(
         'Invalid Target Value',
-        selectedExercise === 'Plank'
+        isTimedHold
           ? 'Please enter a hold duration greater than 0 seconds.'
           : 'Please enter a target repetition count greater than 0.'
       );
@@ -426,18 +423,16 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       return;
     }
 
-    const targetDesc =
-      selectedExercise === 'Plank'
-        ? `Hold for ${numericTarget} seconds`
-        : `${numericTarget} repetitions`;
+    const targetDesc = isTimedHold
+      ? `Hold for ${numericTarget} seconds`
+      : `${numericTarget} repetitions`;
 
     const criteria: RubricCriterion[] = [
       {
         id: 'completion',
-        name:
-          selectedExercise === 'Plank'
-            ? 'Valid Hold Duration'
-            : 'Repetition Completion',
+        name: isTimedHold
+          ? 'Valid Hold Duration'
+          : 'Repetition Completion',
         weight: completionWeight,
         description: `Target: ${targetDesc}`,
       },
@@ -592,13 +587,15 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
             <View style={styles.targetFieldContainer}>
               <View style={styles.targetLabelRow}>
                 <Text style={styles.label}>
-                  {selectedExercise === 'Plank'
+                  {isTimedHoldExercise(selectedExercise)
                     ? 'Target Hold Duration'
                     : 'Target Repetitions'}
                 </Text>
                 <View style={styles.unitBadge}>
                   <Text style={styles.unitBadgeText}>
-                    {selectedExercise === 'Plank' ? 'seconds' : 'repetitions'}
+                    {isTimedHoldExercise(selectedExercise)
+                      ? 'seconds'
+                      : 'repetitions'}
                   </Text>
                 </View>
               </View>
@@ -609,7 +606,9 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 onChangeText={(text) =>
                   setTargetNumber(text.replace(/[^0-9]/g, ''))
                 }
-                placeholder={selectedExercise === 'Plank' ? '30' : '20'}
+                placeholder={
+                  isTimedHoldExercise(selectedExercise) ? '30' : '15'
+                }
                 keyboardType="number-pad"
                 leftIcon="target"
                 containerStyle={{ marginBottom: SPACING.md }}

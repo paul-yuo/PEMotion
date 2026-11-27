@@ -30,6 +30,7 @@ import {
   ActivityRubric,
   ApprovalStatus,
   ExerciseSessionMetrics,
+  isTimedHoldExercise,
   QueuedOfflineSubmission,
   Submission,
   SyncStatus,
@@ -259,7 +260,7 @@ export const CloudAssessmentRepository = {
             target_completion_percentage: Math.min(
               100,
               Math.round(
-                (item.sessionMetrics.exerciseType === 'Plank'
+                (isTimedHoldExercise(item.sessionMetrics.exerciseType)
                   ? item.sessionMetrics.validHoldSeconds /
                     Math.max(1, item.sessionMetrics.targetCount)
                   : item.sessionMetrics.completedReps /
@@ -453,8 +454,9 @@ export const CloudAssessmentRepository = {
       explicitTarget && explicitTarget > 0
         ? explicitTarget
         : parseTargetValue(input.exerciseType, targetDesc);
-    const targetReps = input.exerciseType === 'Plank' ? null : parsedTarget;
-    const targetDurationSeconds = input.exerciseType === 'Plank' ? parsedTarget : null;
+    const isTimedHold = isTimedHoldExercise(input.exerciseType);
+    const targetReps = isTimedHold ? null : parsedTarget;
+    const targetDurationSeconds = isTimedHold ? parsedTarget : null;
 
     const rubricToSave: ActivityRubric = input.rubric || {
       completionWeight: 70,
@@ -626,7 +628,7 @@ export const CloudAssessmentRepository = {
           target_completion_percentage: Math.min(
             100,
             Math.round(
-              (sessionMetrics.exerciseType === 'Plank'
+              (isTimedHoldExercise(sessionMetrics.exerciseType)
                 ? sessionMetrics.validHoldSeconds /
                   Math.max(1, sessionMetrics.targetCount)
                 : sessionMetrics.completedReps /

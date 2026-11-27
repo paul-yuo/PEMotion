@@ -1,6 +1,31 @@
 export type UserRole = 'student' | 'teacher' | 'admin';
 
-export type ExerciseType = 'Squat' | 'Push-up' | 'Jumping Jack' | 'Lunges' | 'Plank';
+export type ExerciseType =
+  | 'Squat'
+  | 'Push-up'
+  | 'Jumping Jack'
+  | 'Lunges'
+  | 'Plank'
+  | 'Sit-ups'
+  | 'High Knees'
+  | 'Standing Crunches'
+  | 'Wall Sit';
+
+export const ALL_EXERCISE_TYPES: ExerciseType[] = [
+  'Squat',
+  'Push-up',
+  'Jumping Jack',
+  'Lunges',
+  'Plank',
+  'Sit-ups',
+  'High Knees',
+  'Standing Crunches',
+  'Wall Sit',
+];
+
+export function isTimedHoldExercise(exerciseType: ExerciseType): boolean {
+  return exerciseType === 'Plank' || exerciseType === 'Wall Sit';
+}
 
 export type ActivityStatus = 'Pending' | 'Completed' | 'Ongoing' | 'Closed';
 
@@ -15,6 +40,14 @@ export interface PoseLandmark {
   y: number;
   z: number;
   visibility?: number;
+}
+
+export type PoseWorldLandmark = PoseLandmark;
+
+export interface PoseFrameResult {
+  landmarks: PoseLandmark[];
+  worldLandmarks?: PoseWorldLandmark[];
+  timestampMs: number;
 }
 
 export interface ExerciseSessionMetrics {
