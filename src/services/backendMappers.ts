@@ -749,7 +749,11 @@ export function mapSubmissionRowToModel(
       row.final_grade !== null && row.final_grade !== undefined
         ? Number(row.final_grade)
         : undefined,
-    completedRepsOrDuration: String(row.completed_reps_or_duration || ''),
+    completedRepsOrDuration: String(
+      row.completed_reps_or_duration ||
+        rawSessionMetrics?.completedRepsOrDuration ||
+        ''
+    ),
     teacherFeedback: row.teacher_feedback
       ? String(row.teacher_feedback)
       : undefined,
@@ -1571,5 +1575,356 @@ export function computeStudentNotificationCount(
   const uniqueGradedIds = new Set(gradedSubmissions.map((s) => s.id));
   return uniquePendingIds.size + uniqueGradedIds.size;
 }
+
+export const MASTER_SCHEMA_MIGRATION_PATH =
+  'supabase/migrations/20261128000001_sync_all_schema_columns_and_exercises.sql';
+
+export interface SupabaseErrorLike {
+  code?: string | null;
+  message?: string | null;
+  details?: string | null;
+  hint?: string | null;
+}
+
+/**
+ * Returns true when a Supabase/PostgREST error indicates a missing column or stale schema cache.
+ */
+export function isLegacySchemaColumnError(
+  error: SupabaseErrorLike | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === 'PGRST204' ||
+    code === '42703' ||
+    msg.includes('column') ||
+    msg.includes('schema cache')
+  );
+}
+
+/**
+ * Returns true when a PostgreSQL error is a CHECK constraint violation (e.g., outdated exercise_type constraint).
+ */
+export function isExerciseTypeCheckConstraintError(
+  error: SupabaseErrorLike | null | undefined
+): boolean {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === '23514' ||
+    msg.includes('activities_exercise_type_check') ||
+    msg.includes('submissions_exercise_type_check') ||
+    msg.includes('check constraint')
+  );
+}
+
+/**
+ * Builds the final user-facing Error for activity creation failures.
+ * Never masks a fallback insert error with an earlier missing-column error.
+ */
+export function formatActivityCreateError(
+  primaryError: SupabaseErrorLike | null | undefined,
+  fallbackError?: SupabaseErrorLike | null | undefined
+): Error {
+  const effectiveError = fallbackError ?? primaryError;
+  if (isExerciseTypeCheckConstraintError(effectiveError)) {
+    return new Error(
+      `Database schema is outdated for this exercise type (PostgreSQL check constraint violation). Please run ${MASTER_SCHEMA_MIGRATION_PATH} in the Supabase SQL Editor to enable all 9 exercises and refresh the schema cache.`
+    );
+  }
+  return new Error(
+    `Could not create activity: ${effectiveError?.message || 'Unknown database error'}`
+  );
+}
+
+/**
+ * Builds the final user-facing Error for submission upsert failures without masking fallback errors.
+ */
+export function formatSubmissionUpsertError(
+  primaryError: SupabaseErrorLike | null | undefined,
+  fallbackError?: SupabaseErrorLike | null | undefined
+): Error {
+  const effectiveError = fallbackError ?? primaryError;
+  if (isExerciseTypeCheckConstraintError(effectiveError)) {
+    return new Error(
+      `Database schema is outdated for this exercise submission (PostgreSQL check constraint violation). Please run ${MASTER_SCHEMA_MIGRATION_PATH} in the Supabase SQL Editor to enable all 9 exercises and refresh the schema cache.`
+    );
+  }
+  return new Error(
+    effectiveError?.message || 'Failed to save submission to cloud.'
+  );
+}
+
+/**
+ * Merges locally persisted custom rubrics into fetched activity rows whenever the
+ * remote database row has a null/undefined `rubric` column (legacy schema fallback).
+ */
+export function mergeCachedActivityRubrics<T extends Record<string, unknown>>(
+  rows: T[],
+  cachedRubrics: Record<string, ActivityRubric>
+): T[] {
+  if (!cachedRubrics || Object.keys(cachedRubrics).length === 0) {
+    return rows;
+  }
+  return rows.map((row) => {
+    if (row.rubric !== null && row.rubric !== undefined) {
+      return row;
+    }
+    const id = row.id ? String(row.id) : '';
+    const cached = id ? cachedRubrics[id] : undefined;
+    if (!cached) {
+      return row;
+    }
+    return {
+      ...row,
+      rubric: cached,
+    };
+  });
+}
+
+export interface ActivityInsertFallbackResult {
+  data: Record<string, unknown> | null;
+  error: SupabaseErrorLike | null;
+}
+
+/**
+ * Executes activity creation with legacy-column fallback while ensuring:
+ *  1. Fallback errors are NEVER masked by the earlier missing-column error.
+ *  2. Check constraint violations (23514) return actionable migration guidance.
+ *  3. Successful fallback inserts invoke `onFallbackSuccess` so custom rubrics are cached locally.
+ */
+export async function executeActivityInsertWithFallback(options: {
+  rubricToSave: ActivityRubric;
+  targetReps: number | null;
+  targetDurationSeconds: number | null;
+  primaryInsert: () => Promise<ActivityInsertFallbackResult>;
+  fallbackInsert: () => Promise<ActivityInsertFallbackResult>;
+  onFallbackSuccess?: (
+    activityId: string,
+    rubric: ActivityRubric
+  ) => Promise<void> | void;
+}): Promise<Activity> {
+  const {
+    rubricToSave,
+    targetReps,
+    targetDurationSeconds,
+    primaryInsert,
+    fallbackInsert,
+    onFallbackSuccess,
+  } = options;
+
+  const { data, error } = await primaryInsert();
+
+  if (!error && data) {
+    return mapActivityRowToModel(data, 'teacher', new Set(), new Map());
+  }
+
+  if (isLegacySchemaColumnError(error)) {
+    const fallbackResult = await fallbackInsert();
+
+    if (!fallbackResult.error && fallbackResult.data) {
+      const createdId = fallbackResult.data.id
+        ? String(fallbackResult.data.id)
+        : '';
+      if (createdId && onFallbackSuccess) {
+        await onFallbackSuccess(createdId, rubricToSave);
+      }
+
+      return mapActivityRowToModel(
+        {
+          ...fallbackResult.data,
+          rubric: rubricToSave,
+          target_reps: targetReps,
+          target_duration_seconds: targetDurationSeconds,
+        },
+        'teacher',
+        new Set(),
+        new Map()
+      );
+    }
+
+    throw formatActivityCreateError(error, fallbackResult.error);
+  }
+
+  throw formatActivityCreateError(error);
+}
+
+export interface SubmissionUpsertInput {
+  clientSubmissionUuid: string;
+  activityId: string;
+  studentId: string;
+  studentName: string;
+  studentInitials: string;
+  section: string;
+  exerciseType: ExerciseType;
+  completedRepsOrDuration: string;
+  preliminaryScore: number;
+  sessionMetrics: ExerciseSessionMetrics;
+  submittedAtIso: string;
+  facialVerificationStatus?: 'verified' | 'failed' | 'bypassed_review';
+  facialMatchConfidence?: number | null;
+}
+
+export interface SubmissionUpsertPayloads {
+  fullPayload: Record<string, unknown>;
+  phase3Payload: Record<string, unknown>;
+  minimalBaselinePayload: Record<string, unknown>;
+}
+
+/**
+ * Builds full and legacy-safe Supabase upsert payloads for `public.submissions`.
+ * Preserves biometric verification metadata and completion summary inside `session_metrics`
+ * JSONB so zero data is lost even when newer top-level columns are absent from the remote schema.
+ */
+export function buildSubmissionUpsertPayloads(
+  input: SubmissionUpsertInput
+): SubmissionUpsertPayloads {
+  const facialVerificationStatus =
+    input.facialVerificationStatus ||
+    input.sessionMetrics.facialVerificationStatus ||
+    'verified';
+  const facialMatchConfidence =
+    input.facialMatchConfidence ??
+    input.sessionMetrics.facialMatchConfidence ??
+    null;
+
+  const targetCompletionPercentage = Math.min(
+    100,
+    Math.round(
+      (isTimedHoldExercise(input.sessionMetrics.exerciseType)
+        ? input.sessionMetrics.validHoldSeconds /
+          Math.max(1, input.sessionMetrics.targetCount)
+        : input.sessionMetrics.completedReps /
+          Math.max(1, input.sessionMetrics.targetCount)) * 100
+    )
+  );
+
+  const enrichedSessionMetrics: ExerciseSessionMetrics = {
+    ...input.sessionMetrics,
+    facialVerificationStatus,
+    ...(facialMatchConfidence !== null
+      ? { facialMatchConfidence }
+      : {}),
+    completedRepsOrDuration: input.completedRepsOrDuration,
+  };
+
+  const minimalBaselinePayload: Record<string, unknown> = {
+    client_submission_uuid: input.clientSubmissionUuid,
+    activity_id: input.activityId,
+    student_id: input.studentId,
+    student_name: input.studentName,
+    student_initials: input.studentInitials,
+    section: input.section,
+    exercise_type: input.exerciseType,
+    reps_completed: input.sessionMetrics.completedReps,
+    hold_duration_seconds: input.sessionMetrics.validHoldSeconds,
+    target_completion_percentage: targetCompletionPercentage,
+    form_accuracy_percentage: input.sessionMetrics.formAccuracyPercent,
+    preliminary_score: input.preliminaryScore,
+    data_source: 'live_mediapipe_pose',
+    session_metrics: enrichedSessionMetrics,
+    status: 'Pending Review',
+    submitted_at: input.submittedAtIso,
+  };
+
+  const phase3Payload: Record<string, unknown> = {
+    ...minimalBaselinePayload,
+    completed_reps_or_duration: input.completedRepsOrDuration,
+  };
+
+  const fullPayload: Record<string, unknown> = {
+    ...phase3Payload,
+    computed_score: input.preliminaryScore,
+    facial_verification_status: facialVerificationStatus,
+    facial_match_confidence: facialMatchConfidence,
+    assessment_data: enrichedSessionMetrics,
+  };
+
+  return {
+    fullPayload,
+    phase3Payload,
+    minimalBaselinePayload,
+  };
+}
+
+export interface SubmissionUpsertExecutionResult {
+  data: Record<string, unknown> | null;
+  error: SupabaseErrorLike | null;
+  formattedError: Error | null;
+  usedFallback: boolean;
+}
+
+/**
+ * Executes a `public.submissions` upsert with automatic schema-cache / missing-column fallback.
+ * Shared by both direct submission persistence and offline outbox sync.
+ */
+export async function executeSubmissionUpsertWithFallback(
+  input: SubmissionUpsertInput,
+  runUpsert: (
+    payload: Record<string, unknown>
+  ) => Promise<{
+    data: Record<string, unknown> | null;
+    error: SupabaseErrorLike | null;
+  }>
+): Promise<SubmissionUpsertExecutionResult> {
+  const { fullPayload, phase3Payload, minimalBaselinePayload } =
+    buildSubmissionUpsertPayloads(input);
+
+  const primaryResult = await runUpsert(fullPayload);
+  if (!primaryResult.error) {
+    return {
+      data: primaryResult.data,
+      error: null,
+      formattedError: null,
+      usedFallback: false,
+    };
+  }
+
+  if (!isLegacySchemaColumnError(primaryResult.error)) {
+    return {
+      data: null,
+      error: primaryResult.error,
+      formattedError: formatSubmissionUpsertError(primaryResult.error),
+      usedFallback: false,
+    };
+  }
+
+  const primaryMsg = String(primaryResult.error.message || '').toLowerCase();
+  const skipPhase3 = primaryMsg.includes('completed_reps_or_duration');
+
+  let fallbackResult = skipPhase3
+    ? await runUpsert(minimalBaselinePayload)
+    : await runUpsert(phase3Payload);
+
+  if (
+    !skipPhase3 &&
+    fallbackResult.error &&
+    isLegacySchemaColumnError(fallbackResult.error)
+  ) {
+    fallbackResult = await runUpsert(minimalBaselinePayload);
+  }
+
+  if (!fallbackResult.error) {
+    return {
+      data: fallbackResult.data,
+      error: null,
+      formattedError: null,
+      usedFallback: true,
+    };
+  }
+
+  return {
+    data: null,
+    error: fallbackResult.error,
+    formattedError: formatSubmissionUpsertError(
+      primaryResult.error,
+      fallbackResult.error
+    ),
+    usedFallback: true,
+  };
+}
+
 
 

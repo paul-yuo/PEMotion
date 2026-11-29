@@ -68,6 +68,7 @@ export interface ExerciseSessionMetrics {
   facialVerificationStatus?: 'verified' | 'failed' | 'bypassed_review';
   facialMatchConfidence?: number; // 0 to 100%
   facialVerifiedAt?: string;
+  completedRepsOrDuration?: string;
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';

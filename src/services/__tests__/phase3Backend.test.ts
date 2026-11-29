@@ -45,6 +45,10 @@ import {
   DEFAULT_SUPABASE_ANON_KEY,
   SAFE_PROFILE_COLUMNS,
   isValidFaceEmbeddingVector,
+  MASTER_SCHEMA_MIGRATION_PATH,
+  executeActivityInsertWithFallback,
+  executeSubmissionUpsertWithFallback,
+  mergeCachedActivityRubrics,
 } from '../backendMappers.ts';
 import {
   createAuthStateChangeHandler,
@@ -55,7 +59,13 @@ import {
   ALL_EXERCISE_TYPES,
   isTimedHoldExercise,
 } from '../../types/index.ts';
-import type { QueuedOfflineSubmission, Submission, UserRole } from '../../types/index.ts';
+import type {
+  ActivityRubric,
+  ExerciseSessionMetrics,
+  QueuedOfflineSubmission,
+  Submission,
+  UserRole,
+} from '../../types/index.ts';
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
   if (actual !== expected) {
@@ -2187,7 +2197,393 @@ await (async () => {
     '✓ Test 31 passed: Synchronous onAuthStateChange contract & Student->Teacher/Admin account-switch race protection verified'
   );
 
-  // --- Test 32: fetchOrCreateProfileWithRetry transient RLS zero-row retry & 23505/42501 recovery ---
+  const customRubric: ActivityRubric = {
+    completionWeight: 55,
+    formWeight: 45,
+    minFormThreshold: 70,
+    presetName: 'Form Strict (55/45)',
+  };
+
+  // Test 30: createActivity fallback error unmasking & PostgreSQL 23514 check-constraint guidance
+  {
+    // 30.1 Primary insert fails with PGRST204 ('rubric' missing), fallback fails with 23514 check constraint
+    let caughtCheckErr: Error | null = null;
+    try {
+      await executeActivityInsertWithFallback({
+        rubricToSave: customRubric,
+        targetReps: 20,
+        targetDurationSeconds: null,
+        primaryInsert: async () => ({
+          data: null,
+          error: {
+            code: 'PGRST204',
+            message:
+              "Could not find the 'rubric' column of 'activities' in the schema cache",
+          },
+        }),
+        fallbackInsert: async () => ({
+          data: null,
+          error: {
+            code: '23514',
+            message:
+              'new row for relation "activities" violates check constraint "activities_exercise_type_check"',
+          },
+        }),
+      });
+    } catch (err) {
+      caughtCheckErr = err as Error;
+    }
+
+    assertOk(
+      Boolean(caughtCheckErr),
+      'Test 30.1: Must throw when both primary and fallback inserts fail'
+    );
+    assertOk(
+      Boolean(
+        caughtCheckErr?.message.includes(MASTER_SCHEMA_MIGRATION_PATH) &&
+          caughtCheckErr?.message.includes('Supabase SQL Editor')
+      ),
+      `Test 30.1: 23514 fallback error must guide developer to run ${MASTER_SCHEMA_MIGRATION_PATH} (got: ${caughtCheckErr?.message})`
+    );
+    assertOk(
+      !caughtCheckErr?.message.includes("'rubric' column"),
+      'Test 30.1: Must NEVER mask fallback check-constraint error with earlier PGRST204 rubric error'
+    );
+
+    // 30.2 Primary insert fails with PGRST204, fallback fails with non-constraint database error
+    let caughtFallbackErr: Error | null = null;
+    try {
+      await executeActivityInsertWithFallback({
+        rubricToSave: customRubric,
+        targetReps: 15,
+        targetDurationSeconds: null,
+        primaryInsert: async () => ({
+          data: null,
+          error: {
+            code: 'PGRST204',
+            message:
+              "Could not find the 'rubric' column of 'activities' in the schema cache",
+          },
+        }),
+        fallbackInsert: async () => ({
+          data: null,
+          error: {
+            code: '42501',
+            message:
+              'new row violates row-level security policy for table "activities"',
+          },
+        }),
+      });
+    } catch (err) {
+      caughtFallbackErr = err as Error;
+    }
+
+    assertOk(
+      Boolean(
+        caughtFallbackErr?.message.includes('row-level security policy') &&
+          !caughtFallbackErr?.message.includes("'rubric' column")
+      ),
+      `Test 30.2: Non-constraint fallback error must surface verbatim without masking (got: ${caughtFallbackErr?.message})`
+    );
+
+    // 30.3 Primary insert fails directly with 23514 (no legacy column issue) -> skips fallback and shows migration guidance
+    let fallbackCalled = false;
+    let caughtDirectCheckErr: Error | null = null;
+    try {
+      await executeActivityInsertWithFallback({
+        rubricToSave: customRubric,
+        targetReps: null,
+        targetDurationSeconds: 45,
+        primaryInsert: async () => ({
+          data: null,
+          error: {
+            code: '23514',
+            message:
+              'new row for relation "activities" violates check constraint "activities_exercise_type_check"',
+          },
+        }),
+        fallbackInsert: async () => {
+          fallbackCalled = true;
+          return { data: null, error: null };
+        },
+      });
+    } catch (err) {
+      caughtDirectCheckErr = err as Error;
+    }
+
+    assertEqual(
+      fallbackCalled,
+      false,
+      'Test 30.3: Direct 23514 constraint error should not invoke legacy-column fallback'
+    );
+    assertOk(
+      Boolean(caughtDirectCheckErr?.message.includes(MASTER_SCHEMA_MIGRATION_PATH)),
+      'Test 30.3: Direct 23514 error must include master migration path guidance'
+    );
+
+    console.log(
+      '✓ Test 30 passed: createActivity surfaces real fallback errors and 23514 migration guidance without masking'
+    );
+  }
+
+  // Test 31: Local rubric persistence on legacy fallback & workspace merge
+  {
+    const localRubricStore: Record<string, ActivityRubric> = {};
+
+    const created = await executeActivityInsertWithFallback({
+      rubricToSave: customRubric,
+      targetReps: null,
+      targetDurationSeconds: 45,
+      primaryInsert: async () => ({
+        data: null,
+        error: {
+          code: 'PGRST204',
+          message:
+            "Could not find the 'rubric' column of 'activities' in the schema cache",
+        },
+      }),
+      fallbackInsert: async () => ({
+        data: {
+          id: 'act-legacy-wall-sit-1',
+          title: 'Wall Sit Endurance',
+          exercise_type: 'Wall Sit',
+          section: 'BSIT 1A - PE 1',
+          target_description: 'Hold for 45 seconds',
+          due_date: '30 Nov 2026',
+          status: 'Ongoing',
+          total_students: 30,
+          instructions: 'Keep thighs parallel to floor.',
+        },
+        error: null,
+      }),
+      onFallbackSuccess: (activityId, rubric) => {
+        localRubricStore[activityId] = rubric;
+      },
+    });
+
+    assertEqual(created.id, 'act-legacy-wall-sit-1', 'Test 31: Created activity ID preserved');
+    assertEqual(
+      created.rubric?.presetName,
+      'Form Strict (55/45)',
+      'Test 31: Returned activity includes custom rubric'
+    );
+    assertEqual(
+      localRubricStore['act-legacy-wall-sit-1']?.formWeight,
+      45,
+      'Test 31: Custom rubric persisted to local cache callback on fallback insert'
+    );
+
+    // Subsequent fetchWorkspace merges cached rubric when remote row.rubric is null/undefined,
+    // without clobbering server rubrics when present.
+    const serverRubric: ActivityRubric = {
+      completionWeight: 80,
+      formWeight: 20,
+      minFormThreshold: 50,
+      presetName: 'Completion Focus (80/20)',
+    };
+    const mergedRows = mergeCachedActivityRubrics(
+      [
+        {
+          id: 'act-legacy-wall-sit-1',
+          title: 'Wall Sit Endurance',
+          exercise_type: 'Wall Sit',
+          rubric: null,
+        },
+        {
+          id: 'act-modern-squat-1',
+          title: 'Squat Assessment',
+          exercise_type: 'Squat',
+          rubric: serverRubric,
+        },
+      ],
+      localRubricStore
+    );
+
+    const mappedLegacy = mapActivityRowToModel(mergedRows[0], 'teacher');
+    const mappedModern = mapActivityRowToModel(mergedRows[1], 'teacher');
+    assertEqual(
+      mappedLegacy.rubric?.formWeight,
+      45,
+      'Test 31: Cached rubric restored during fetchWorkspace when row.rubric is null'
+    );
+    assertEqual(
+      mappedModern.rubric?.completionWeight,
+      80,
+      'Test 31: Server rubric preserved untouched when present'
+    );
+
+    console.log(
+      '✓ Test 31 passed: Local rubric persistence on legacy fallback & workspace merge verified'
+    );
+  }
+
+  // Test 32: Shared submission upsert legacy-column fallback & JSONB biometric/completion preservation
+  {
+    const sampleMetrics: ExerciseSessionMetrics = {
+      source: 'mediapipe_pose_landmarker',
+      exerciseType: 'High Knees',
+      targetCount: 20,
+      completedReps: 20,
+      validHoldSeconds: 0,
+      totalSessionSeconds: 28,
+      framesProcessed: 420,
+      validPoseFrames: 400,
+      avgVisibility: 94,
+      formAccuracyPercent: 91,
+      primaryMetricSummary: '20 alternating knee lifts',
+      facialVerificationStatus: 'verified',
+      facialMatchConfidence: 96.4,
+    };
+
+    const baseInput = {
+      clientSubmissionUuid: 'uuid-high-knees-1',
+      activityId: 'act-hk-1',
+      studentId: 'stu-1',
+      studentName: 'Juan Dela Cruz',
+      studentInitials: 'JD',
+      section: 'BSIT 1A - PE 1',
+      exerciseType: 'High Knees' as const,
+      completedRepsOrDuration: '20 reps',
+      preliminaryScore: 95,
+      sessionMetrics: sampleMetrics,
+      submittedAtIso: '2026-11-27T08:00:00.000Z',
+    };
+
+    // 32.1 Full payload fails with PGRST204 on facial_verification_status -> falls back to Phase 3 baseline
+    const attemptedPayloads1: Record<string, unknown>[] = [];
+    const res1 = await executeSubmissionUpsertWithFallback(
+      baseInput,
+      async (payload) => {
+        attemptedPayloads1.push(payload);
+        if ('facial_verification_status' in payload) {
+          return {
+            data: null,
+            error: {
+              code: 'PGRST204',
+              message:
+                "Could not find the 'facial_verification_status' column of 'submissions' in the schema cache",
+            },
+          };
+        }
+        return { data: { id: 'sub-1', ...payload }, error: null };
+      }
+    );
+
+    assertEqual(res1.error, null, 'Test 32.1: Fallback submission upsert must succeed');
+    assertEqual(res1.usedFallback, true, 'Test 32.1: usedFallback must be true');
+    assertEqual(attemptedPayloads1.length, 2, 'Test 32.1: Should try full then Phase 3 fallback');
+    assertOk(
+      !('facial_verification_status' in attemptedPayloads1[1]) &&
+        !('facial_match_confidence' in attemptedPayloads1[1]) &&
+        !('computed_score' in attemptedPayloads1[1]) &&
+        !('assessment_data' in attemptedPayloads1[1]),
+      'Test 32.1: Fallback payload strips optional newer columns'
+    );
+    const savedMetrics1 = attemptedPayloads1[1]
+      .session_metrics as ExerciseSessionMetrics;
+    assertEqual(
+      savedMetrics1.facialVerificationStatus,
+      'verified',
+      'Test 32.1: Biometric status preserved inside session_metrics JSONB'
+    );
+    assertEqual(
+      savedMetrics1.facialMatchConfidence,
+      96.4,
+      'Test 32.1: Biometric confidence preserved inside session_metrics JSONB'
+    );
+    assertEqual(
+      savedMetrics1.completedRepsOrDuration,
+      '20 reps',
+      'Test 32.1: completedRepsOrDuration preserved inside session_metrics JSONB'
+    );
+
+    // 32.2 Remote schema also missing `completed_reps_or_duration` -> falls back to 16 strict core columns
+    const attemptedPayloads2: Record<string, unknown>[] = [];
+    const res2 = await executeSubmissionUpsertWithFallback(
+      baseInput,
+      async (payload) => {
+        attemptedPayloads2.push(payload);
+        if (
+          'facial_verification_status' in payload ||
+          'completed_reps_or_duration' in payload
+        ) {
+          return {
+            data: null,
+            error: {
+              code: 'PGRST204',
+              message:
+                "Could not find the 'completed_reps_or_duration' column of 'submissions' in the schema cache",
+            },
+          };
+        }
+        return { data: { id: 'sub-2', ...payload }, error: null };
+      }
+    );
+
+    assertEqual(res2.error, null, 'Test 32.2: Strict minimal baseline fallback must succeed');
+    assertOk(
+      !('completed_reps_or_duration' in attemptedPayloads2[attemptedPayloads2.length - 1]),
+      'Test 32.2: Minimal fallback strips completed_reps_or_duration when absent in schema cache'
+    );
+    const mappedLegacySub = mapSubmissionRowToModel(
+      res2.data as Record<string, unknown>,
+      'synced'
+    );
+    assertEqual(
+      mappedLegacySub.completedRepsOrDuration,
+      '20 reps',
+      'Test 32.2: mapSubmissionRowToModel restores completedRepsOrDuration from session_metrics JSONB'
+    );
+    assertEqual(
+      mappedLegacySub.facialVerificationStatus,
+      'verified',
+      'Test 32.2: mapSubmissionRowToModel restores facialVerificationStatus from session_metrics JSONB'
+    );
+    assertEqual(
+      mappedLegacySub.facialMatchConfidence,
+      96.4,
+      'Test 32.2: mapSubmissionRowToModel restores facialMatchConfidence from session_metrics JSONB'
+    );
+
+    // 32.3 Fallback hits 23514 check constraint -> surfaces migration guidance instead of PGRST204 error
+    const res3 = await executeSubmissionUpsertWithFallback(
+      baseInput,
+      async (payload) => {
+        if ('facial_verification_status' in payload) {
+          return {
+            data: null,
+            error: {
+              code: 'PGRST204',
+              message:
+                "Could not find the 'facial_verification_status' column of 'submissions' in the schema cache",
+            },
+          };
+        }
+        return {
+          data: null,
+          error: {
+            code: '23514',
+            message:
+              'new row for relation "submissions" violates check constraint "submissions_exercise_type_check"',
+          },
+        };
+      }
+    );
+
+    assertOk(
+      Boolean(
+        res3.formattedError?.message.includes(MASTER_SCHEMA_MIGRATION_PATH) &&
+          !res3.formattedError?.message.includes('facial_verification_status')
+      ),
+      `Test 32.3: Submission fallback must surface 23514 migration guidance without masking (got: ${res3.formattedError?.message})`
+    );
+
+    console.log(
+      '✓ Test 32 passed: Shared submission upsert legacy fallbacks & JSONB biometric/completion preservation verified'
+    );
+  }
+
+  // --- Test 33: fetchOrCreateProfileWithRetry transient RLS zero-row retry & 23505/42501 recovery ---
   {
     // 32A: Transient zero-row read on first attempt -> succeeds on 200ms retry without fallback insert
     let selectCalls = 0;
@@ -2270,12 +2666,14 @@ await (async () => {
     }
 
     console.log(
-      '✓ Test 32 passed: fetchOrCreateUserProfile transient RLS zero-row 200ms retry & 23505/42501 recovery verified'
+      '✓ Test 33 passed: fetchOrCreateUserProfile transient RLS zero-row 200ms retry & 23505/42501 recovery verified'
     );
   }
-})();
 
-console.log('ALL 32 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL, AUTH LIFECYCLE & CLASS CREATION TESTS PASSED!');
+  console.log(
+    'ALL PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL, AUTH LIFECYCLE, SCHEMA FALLBACK & CLASS CREATION TESTS PASSED!'
+  );
+})();
 
 
 

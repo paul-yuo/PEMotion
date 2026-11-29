@@ -89,6 +89,10 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
     let activeDelegate = "GPU";
     let activeRunningMode = "VIDEO";
     let preferredRotationDeg = 0;
+    let liveConsecutiveEmptyFrames = 0;
+    let liveLowConfidenceFrames = 0;
+    let explicitDeviceTiltDeg = null;
+    let detectedDeviceTiltDeg = null;
 
     // Live Video Mode state
     let liveStream = null;
@@ -107,6 +111,22 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
     const overlayCtx = overlayCanvas.getContext("2d");
     const canvas = document.getElementById("frameCanvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+    try {
+      window.addEventListener("devicemotion", (ev) => {
+        const g = ev && ev.accelerationIncludingGravity;
+        if (!g || typeof g.x !== "number" || typeof g.y !== "number") return;
+        const ax = Math.abs(g.x);
+        const ay = Math.abs(g.y);
+        if (ax > 4.5 && ax > ay * 1.4) {
+          // Landscape-left (top pointing left, floor on left edge of portrait screen) -> -90
+          // Landscape-right (top pointing right, floor on right edge of portrait screen) -> +90
+          detectedDeviceTiltDeg = g.x > 0 ? -90 : 90;
+        } else if (ay > 4.5 && ay > ax * 1.4) {
+          detectedDeviceTiltDeg = 0;
+        }
+      }, { passive: true });
+    } catch (e) {}
 
     function sendToRN(payload) {
       try {
@@ -149,6 +169,47 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
         z: Number((lm.z || 0).toFixed(4)),
         visibility: lm.visibility !== undefined ? Number(lm.visibility.toFixed(3)) : 0.9
       };
+    }
+
+    /**
+     * Scores a candidate MediaPipe pose in oriented canvas coordinates (Y+ = downward).
+     * Favors high core body landmark visibility and physically upright or floor-planked
+     * anatomy (shoulders above or level with hips/ankles), penalizing inverted candidates.
+     */
+    function scorePoseOrientation(rawList) {
+      if (!rawList || rawList.length < 29) {
+        return { score: -1, meanVis: 0 };
+      }
+      const coreIndices = [11, 12, 23, 24, 25, 26, 27, 28];
+      let visSum = 0;
+      for (let i = 0; i < coreIndices.length; i++) {
+        const lm = rawList[coreIndices[i]];
+        visSum += lm && lm.visibility !== undefined ? lm.visibility : 0.5;
+      }
+      const meanVis = visSum / coreIndices.length;
+
+      const shoulderY = (rawList[11].y + rawList[12].y) / 2;
+      const hipY = (rawList[23].y + rawList[24].y) / 2;
+      const ankleY = (rawList[27].y + rawList[28].y) / 2;
+      const shoulderX = (rawList[11].x + rawList[12].x) / 2;
+      const ankleX = (rawList[27].x + rawList[28].x) / 2;
+
+      const dx = Math.abs(shoulderX - ankleX);
+      const dy = ankleY - shoulderY;
+
+      let orientationBonus = 0;
+      if (shoulderY < hipY + 0.04 && hipY < ankleY + 0.08) {
+        // Upright standing, squat, lunge, high knees, wall sit
+        orientationBonus = 0.35;
+      } else if (dx >= Math.abs(dy) * 0.45 && shoulderY <= ankleY + 0.16) {
+        // Horizontal plank, push-up, or sit-up with torso above/level with floor
+        orientationBonus = 0.30;
+      } else if (shoulderY > ankleY + 0.18) {
+        // Strongly penalize upside-down candidates
+        orientationBonus = -0.40;
+      }
+
+      return { score: meanVis + orientationBonus, meanVis };
     }
 
     function clearOverlayCanvas() {
@@ -261,16 +322,78 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
 
       try {
         const tInferStart = performance.now();
-        let videoTs = Math.round(tInferStart);
-        if (!Number.isFinite(videoTs) || videoTs <= lastVideoTimestamp) {
-          videoTs = lastVideoTimestamp + 1;
-        }
-        lastVideoTimestamp = videoTs;
+        const vidW = liveVideo.videoWidth || 640;
+        const vidH = liveVideo.videoHeight || 480;
+        const maxDim = 256;
+        const scale = maxDim / Math.max(vidW, vidH, 1);
+        const targetW = Math.max(1, Math.round(vidW * scale));
+        const targetH = Math.max(1, Math.round(vidH * scale));
 
-        const result =
-          activeRunningMode === "VIDEO" && typeof poseLandmarker.detectForVideo === "function"
-            ? poseLandmarker.detectForVideo(liveVideo, videoTs)
-            : poseLandmarker.detect(liveVideo);
+        const baseTs = Math.round(tInferStart);
+        let appliedRotationDeg = preferredRotationDeg;
+        let result = null;
+
+        const shouldRecalibrate =
+          liveConsecutiveEmptyFrames >= 8 || liveLowConfidenceFrames >= 12;
+
+        if (!shouldRecalibrate) {
+          // Fast path: 1 inference pass per frame at sticky preferredRotationDeg (24-30 FPS)
+          drawOrientedFrame(liveVideo, vidW, vidH, targetW, targetH, preferredRotationDeg);
+          result = runLandmarkerOnCanvas(baseTs);
+          appliedRotationDeg = preferredRotationDeg;
+
+          const fastRaw =
+            result && result.landmarks && result.landmarks.length > 0
+              ? result.landmarks[0]
+              : null;
+          if (!fastRaw || fastRaw.length < 29) {
+            liveConsecutiveEmptyFrames += 1;
+          } else {
+            liveConsecutiveEmptyFrames = 0;
+            const evalScore = scorePoseOrientation(fastRaw);
+            if (evalScore.meanVis < 0.35 || evalScore.score < 0.40) {
+              liveLowConfidenceFrames += 1;
+            } else {
+              liveLowConfidenceFrames = 0;
+            }
+          }
+        } else {
+          // Recalibrate across [0, 90, -90] to lock onto physical gravity-upright orientation
+          const probeRotations = [0, 90, -90];
+          let bestScore = -1;
+          let bestResult = null;
+          let bestRot = preferredRotationDeg;
+
+          for (let i = 0; i < probeRotations.length; i++) {
+            const rotDeg = probeRotations[i];
+            drawOrientedFrame(liveVideo, vidW, vidH, targetW, targetH, rotDeg);
+            const candidateResult = runLandmarkerOnCanvas(baseTs + i);
+            const candidateRaw =
+              candidateResult && candidateResult.landmarks && candidateResult.landmarks.length > 0
+                ? candidateResult.landmarks[0]
+                : null;
+            if (candidateRaw && candidateRaw.length >= 29) {
+              const { score } = scorePoseOrientation(candidateRaw);
+              if (score > bestScore) {
+                bestScore = score;
+                bestResult = candidateResult;
+                bestRot = rotDeg;
+              }
+            }
+          }
+
+          if (bestResult && bestScore > 0.25) {
+            result = bestResult;
+            appliedRotationDeg = bestRot;
+            preferredRotationDeg = bestRot;
+            liveConsecutiveEmptyFrames = 0;
+            liveLowConfidenceFrames = 0;
+          } else {
+            // Avoid probing every single frame when nobody is in front of the camera
+            liveConsecutiveEmptyFrames = 0;
+            liveLowConfidenceFrames = 0;
+          }
+        }
 
         const tInferEnd = performance.now();
         const inferDurationMs = Math.round(tInferEnd - tInferStart);
@@ -284,8 +407,17 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
             ? result.worldLandmarks[0]
             : null;
 
+        // Dual coordinate spaces:
+        // - analysisLandmarks: gravity-upright (Y+ points to physical floor) for biomechanics
+        // - renderLandmarks: inverse-rotated back to 0° <video> space for 100% pixel-locked overlay
+        const analysisLandmarks = formatLandmarks(rawLandmarks);
+        const renderLandmarks =
+          rawLandmarks && rawLandmarks.length > 0
+            ? rawLandmarks.map((lm) => inverseRotateLandmark(lm, appliedRotationDeg))
+            : [];
+
         // Draw skeleton on the EXACT same frame as <video> (0ms visual lag, full 24-30 FPS)
-        drawSkeletonOnOverlay(rawLandmarks);
+        drawSkeletonOnOverlay(renderLandmarks);
 
         // Throttle React Native state bridge messages to ~15-18 Hz (every ~55ms)
         if (tInferEnd - lastPostTimeMs >= 55) {
@@ -298,10 +430,12 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
             frameId: liveFrameSequence,
             inferDurationMs,
             decodeDurationMs: 0,
-            frameWidth: liveVideo.videoWidth || 640,
-            frameHeight: liveVideo.videoHeight || 480,
+            frameWidth: vidW,
+            frameHeight: vidH,
+            appliedRotationDeg,
             delegate: activeDelegate,
-            landmarks: formatLandmarks(rawLandmarks),
+            landmarks: renderLandmarks,
+            analysisLandmarks: analysisLandmarks,
             worldLandmarks: formatLandmarks(rawWorldLandmarks)
           });
         }
@@ -334,6 +468,9 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
       const mySeq = ++cameraSwitchSeq;
       const requestedFacing = facing === "environment" ? "environment" : "user";
       currentFacingMode = requestedFacing;
+      preferredRotationDeg = 0;
+      liveConsecutiveEmptyFrames = 0;
+      liveLowConfidenceFrames = 0;
 
       stopMediaTracks();
 
@@ -456,6 +593,14 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
       }
     };
 
+    window.setDeviceTilt = function(tiltDeg) {
+      if (tiltDeg === 0 || tiltDeg === 90 || tiltDeg === -90) {
+        explicitDeviceTiltDeg = tiltDeg;
+      } else {
+        explicitDeviceTiltDeg = null;
+      }
+    };
+
     async function createLandmarkerWithFallback(PoseLandmarker, vision, delegate, modelUrl, runningMode) {
       return await PoseLandmarker.createFromOptions(vision, {
         baseOptions: {
@@ -526,6 +671,8 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
     window.resetFrameProcessing = function() {
       isBusy = false;
       preferredRotationDeg = 0;
+      liveConsecutiveEmptyFrames = 0;
+      liveLowConfidenceFrames = 0;
     };
 
     function drawOrientedFrame(img, srcW, srcH, targetW, targetH, rotationDeg) {
@@ -576,7 +723,7 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
       return poseLandmarker.detectForVideo(canvas, videoTimestamp);
     }
 
-    window.processBase64Frame = function(base64Data, timestampMs, frameId) {
+    window.processBase64Frame = function(base64Data, timestampMs, frameId, isPortraitViewfinder, facingMode) {
       if (!poseLandmarker || isBusy) {
         sendToRN({
           type: "FRAME_SKIPPED",
@@ -587,6 +734,10 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
         return;
       }
       isBusy = true;
+      const portraitViewfinder = isPortraitViewfinder !== false;
+      if (facingMode === "user" || facingMode === "environment") {
+        currentFacingMode = facingMode;
+      }
       const tDecodeStart = performance.now();
       const img = new Image();
       img.onload = function() {
@@ -604,57 +755,100 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
           const tInferStart = performance.now();
 
           // Build ordered orientation candidates:
-          // 1. Always try the sticky preferredRotationDeg first (single-pass fast path once calibrated).
-          // 2. If uncalibrated (preferredRotationDeg === 0) and raw image is landscape (srcW > srcH),
-          //    probe -90 (270° CCW, typical front sensor) and +90 (90° CW, typical rear sensor) if 0° yields no pose.
+          // 1. Always try sticky preferredRotationDeg first (fast single-pass path).
+          // 2. If that fails (no body or very low quality), probe [-90, 90, 0] to lock onto
+          //    the gravity-upright orientation regardless of portrait/landscape phone tilt.
           const candidateRotations = [preferredRotationDeg];
-          if (srcW > srcH) {
-            for (const deg of [-90, 90, 0]) {
-              if (!candidateRotations.includes(deg)) {
-                candidateRotations.push(deg);
-              }
+          for (const deg of [-90, 90, 0]) {
+            if (!candidateRotations.includes(deg)) {
+              candidateRotations.push(deg);
             }
-          } else if (preferredRotationDeg !== 0) {
-            candidateRotations.push(0);
           }
 
           let result = null;
-          let appliedRotationDeg = 0;
+          let appliedRotationDeg = preferredRotationDeg;
+          let bestScore = -1;
 
-          for (let i = 0; i < candidateRotations.length; i++) {
-            const rotDeg = candidateRotations[i];
-            drawOrientedFrame(img, srcW, srcH, targetWidth, targetHeight, rotDeg);
-            const candidateResult = runLandmarkerOnCanvas((Number(timestampMs) || Date.now()) + i);
-            if (i === 0) {
-              result = candidateResult;
-              appliedRotationDeg = rotDeg;
-            }
-            if (candidateResult && candidateResult.landmarks && candidateResult.landmarks.length > 0) {
-              result = candidateResult;
-              appliedRotationDeg = rotDeg;
-              preferredRotationDeg = rotDeg;
-              break;
+          // First pass: sticky orientation
+          drawOrientedFrame(img, srcW, srcH, targetWidth, targetHeight, candidateRotations[0]);
+          const firstResult = runLandmarkerOnCanvas(Number(timestampMs) || Date.now());
+          const firstRaw =
+            firstResult && firstResult.landmarks && firstResult.landmarks.length > 0
+              ? firstResult.landmarks[0]
+              : null;
+          if (firstRaw && firstRaw.length >= 29) {
+            const firstEval = scorePoseOrientation(firstRaw);
+            result = firstResult;
+            appliedRotationDeg = candidateRotations[0];
+            bestScore = firstEval.score;
+          }
+
+          // Probe remaining candidates only when sticky pass found no pose or poor orientation score
+          if (bestScore < 0.45) {
+            for (let i = 1; i < candidateRotations.length; i++) {
+              const rotDeg = candidateRotations[i];
+              drawOrientedFrame(img, srcW, srcH, targetWidth, targetHeight, rotDeg);
+              const candidateResult = runLandmarkerOnCanvas((Number(timestampMs) || Date.now()) + i);
+              const candidateRaw =
+                candidateResult && candidateResult.landmarks && candidateResult.landmarks.length > 0
+                  ? candidateResult.landmarks[0]
+                  : null;
+              if (candidateRaw && candidateRaw.length >= 29) {
+                const { score } = scorePoseOrientation(candidateRaw);
+                if (score > bestScore) {
+                  bestScore = score;
+                  result = candidateResult;
+                  appliedRotationDeg = rotDeg;
+                  preferredRotationDeg = rotDeg;
+                }
+              }
             }
           }
 
           const tInferEnd = performance.now();
           const inferDurationMs = Math.round(tInferEnd - tInferStart);
 
-          // Apply exact inverse 2D rotation so landmarks stay locked to the original frame orientation
-          const poseLandmarks =
+          const rawDetected =
             result && result.landmarks && result.landmarks.length > 0
-              ? result.landmarks[0].map((lm) => inverseRotateLandmark(lm, appliedRotationDeg))
+              ? result.landmarks[0]
               : [];
+
+          // 1. analysisLandmarks: gravity-upright (Y+ points toward physical floor)
+          const analysisLandmarks = formatLandmarks(rawDetected);
+
+          // 2. Undo our own canvas rotation back into the decoded JPEG frame space
+          const jpegLandmarks =
+            rawDetected.length > 0
+              ? rawDetected.map((lm) => inverseRotateLandmark(lm, appliedRotationDeg))
+              : [];
+
+          // 3. Android EXIF accelerometer compensation:
+          // When takePictureAsync({ skipProcessing: false }) returns an EXIF-rotated landscape JPEG
+          // (srcW > srcH) while CameraView is locked to portrait (portraitViewfinder === true),
+          // un-rotate the landscape JPEG coordinates back into portrait CameraView sensor space
+          // so renderLandmarks NEVER float 90° off the user's body.
+          let renderLandmarks = jpegLandmarks;
+          let effectiveFrameW = srcW;
+          let effectiveFrameH = srcH;
+
+          if (portraitViewfinder && srcW > srcH) {
+            const exifCompensationDeg =
+              explicitDeviceTiltDeg === 90 || explicitDeviceTiltDeg === -90
+                ? explicitDeviceTiltDeg
+                : detectedDeviceTiltDeg === 90 || detectedDeviceTiltDeg === -90
+                ? detectedDeviceTiltDeg
+                : -90;
+            renderLandmarks = jpegLandmarks.map((lm) =>
+              inverseRotateLandmark(lm, exifCompensationDeg)
+            );
+            effectiveFrameW = Math.min(srcW, srcH);
+            effectiveFrameH = Math.max(srcW, srcH);
+          }
 
           const worldLandmarks =
             result && result.worldLandmarks && result.worldLandmarks.length > 0
               ? formatLandmarks(result.worldLandmarks[0])
               : [];
-
-          // Because landmarks are inverse-rotated back into original image coordinates,
-          // report original srcW/srcH dimensions for exact center-crop alignment
-          const effectiveFrameW = srcW;
-          const effectiveFrameH = srcH;
 
           sendToRN({
             type: "POSE_RESULT",
@@ -665,8 +859,10 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
             decodeDurationMs,
             frameWidth: effectiveFrameW,
             frameHeight: effectiveFrameH,
+            appliedRotationDeg,
             delegate: activeDelegate,
-            landmarks: poseLandmarks,
+            landmarks: renderLandmarks,
+            analysisLandmarks: analysisLandmarks,
             worldLandmarks: worldLandmarks
           });
         } catch (detectErr) {
@@ -705,6 +901,8 @@ export const MEDIAPIPE_POSE_WORKER_HTML = `<!DOCTYPE html>
         poseLandmarker = null;
         lastVideoTimestamp = -1;
         preferredRotationDeg = 0;
+        liveConsecutiveEmptyFrames = 0;
+        liveLowConfidenceFrames = 0;
         isBusy = false;
       } catch (e) {}
     };
