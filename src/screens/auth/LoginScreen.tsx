@@ -62,7 +62,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       await onLogin({
         email: email.trim(),
         password,
-        expectedRole: initialRole,
       });
     } catch (err) {
       setAuthError(

@@ -20,15 +20,20 @@ import {
   AssessmentEligibility,
   evaluateAccountAccess,
   buildNewRegistrationProfileRow,
+  SAFE_PROFILE_COLUMNS,
+  isValidFaceEmbeddingVector,
   PENDING_APPROVAL_REGISTRATION_MESSAGE,
   PENDING_APPROVAL_LOGIN_MESSAGE,
   REJECTED_ACCOUNT_LOGIN_MESSAGE,
 } from './backendMappers';
 import {
-  AdminProfile,
+  createAuthStateChangeHandler,
+  createInitialAuthLifecycleState,
+  fetchOrCreateProfileWithRetry,
+  MinimalAuthUser,
+} from './authLifecycle';
+import {
   ApprovalStatus,
-  StudentProfile,
-  TeacherProfile,
   UserProfileRecord,
   UserRole,
 } from '../types';
@@ -88,63 +93,49 @@ export interface AuthSessionResult {
   requiresEmailConfirmation?: boolean;
 }
 
-// Guard flag to prevent transient SIGNED_IN events during registration from mounting the dashboard
-let isRegistrationInProgress = false;
+// Monotonic auth epoch and lifecycle guards preventing cross-account race conditions
+// and GoTrueClient `_acquireLock` deadlocks when switching accounts (Student -> Teacher/Admin).
+const authLifecycleState = createInitialAuthLifecycleState();
 
 export const AuthService = {
   /**
    * Fetches or provisions the authenticated user's profile row from `public.profiles`.
    * Always trusts the database-stored `role` (`'student'`, `'teacher'`, or `'admin'`).
+   * Retries once after 200ms on transient RLS zero-row reads during rapid account switching,
+   * and recovers the authoritative row if fallback insert encounters a `23505`/`42501` conflict.
    */
-  async fetchOrCreateUserProfile(user: User): Promise<UserProfileRecord> {
+  async fetchOrCreateUserProfile(user: MinimalAuthUser): Promise<UserProfileRecord> {
     assertSupabaseConfigured();
 
-    const { data: existingProfile, error: selectError } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    if (selectError) {
-      throw new Error(
-        `Failed to load user profile: ${sanitizeAuthErrorMessage(selectError.message)}`
-      );
-    }
-
-    if (existingProfile) {
-      return mapRowToProfileRecord(existingProfile as Record<string, unknown>);
-    }
-
-    // Fallback insert if trigger did not run yet (enforces 'student' role and 'pending' approval per RLS policy)
-    const meta = (user.user_metadata || {}) as Record<string, unknown>;
-    const fullName = String(
-      meta.full_name || user.email?.split('@')[0] || 'PEMotion Student'
-    );
-    const fallbackRow = buildNewRegistrationProfileRow({
-      id: user.id,
-      email: (user.email || '').toLowerCase(),
-      fullName,
-      idNumber: meta.student_number ? String(meta.student_number) : null,
-      section: meta.section ? String(meta.section) : 'BSIT 1A - PE 1',
-      department: meta.department ? String(meta.department) : undefined,
-      requestedRole: 'student',
+    return fetchOrCreateProfileWithRetry(user, {
+      selectProfileById: async (userId) => {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', userId)
+          .maybeSingle();
+        return {
+          data: (data as Record<string, unknown> | null) ?? null,
+          error: error
+            ? { message: error.message, code: (error as { code?: string }).code }
+            : null,
+        };
+      },
+      insertFallbackProfile: async (fallbackRow) => {
+        const { data, error } = await supabase
+          .from('profiles')
+          .insert(fallbackRow)
+          .select('*')
+          .single();
+        return {
+          data: (data as Record<string, unknown> | null) ?? null,
+          error: error
+            ? { message: error.message, code: (error as { code?: string }).code }
+            : null,
+        };
+      },
+      delayMs: 200,
     });
-
-    const { data: insertedProfile, error: insertError } = await supabase
-      .from('profiles')
-      .insert(fallbackRow)
-      .select('*')
-      .single();
-
-    if (insertError || !insertedProfile) {
-      throw new Error(
-        `Profile provisioning failed: ${sanitizeAuthErrorMessage(
-          insertError?.message || 'Unable to create profile record.'
-        )}`
-      );
-    }
-
-    return mapRowToProfileRecord(insertedProfile as Record<string, unknown>);
   },
 
   /**
@@ -162,15 +153,19 @@ export const AuthService = {
     } = await supabase.auth.getSession();
 
     if (error || !session?.user) {
+      authLifecycleState.activeAuthenticatedUserId = null;
       return null;
     }
 
     const profile = await this.fetchOrCreateUserProfile(session.user);
     const access = evaluateAccountAccess(profile);
     if (!access.allowed) {
-      await supabase.auth.signOut();
+      authLifecycleState.authEpoch += 1;
+      authLifecycleState.activeAuthenticatedUserId = null;
+      await supabase.auth.signOut({ scope: 'local' });
       return null;
     }
+    authLifecycleState.activeAuthenticatedUserId = profile.id;
     return profile;
   },
 
@@ -189,43 +184,71 @@ export const AuthService = {
       throw new Error('Please enter both your email address and password.');
     }
 
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: trimmedEmail,
-      password,
-    });
+    authLifecycleState.authEpoch += 1;
+    const myEpoch = authLifecycleState.authEpoch;
+    authLifecycleState.isSignInInProgress = true;
 
-    if (error || !data.user) {
-      throw new Error(
-        sanitizeAuthErrorMessage(error?.message || 'Sign in failed.')
-      );
-    }
+    try {
+      // Clear any lingering local session from a previous user before signing in
+      // so old AsyncStorage tokens never collide with the new account.
+      try {
+        const {
+          data: { session: staleSession },
+        } = await supabase.auth.getSession();
+        if (staleSession) {
+          await supabase.auth.signOut({ scope: 'local' });
+        }
+      } catch {
+        // Ignore stale local cleanup errors before fresh sign-in
+      }
 
-    const profile = await this.fetchOrCreateUserProfile(data.user);
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: trimmedEmail,
+        password,
+      });
 
-    // Enforce approval status across ALL roles (student, teacher, admin)
-    const access = evaluateAccountAccess(profile);
-    if (!access.allowed) {
-      await supabase.auth.signOut();
-      throw new Error(access.message || PENDING_APPROVAL_LOGIN_MESSAGE);
-    }
-
-    // Role check if expectedRole is passed (backward compatible with legacy callers)
-    if (expectedRole && expectedRole !== profile.role) {
-      if (expectedRole === 'teacher' && profile.role !== 'teacher') {
-        await supabase.auth.signOut();
+      if (error || !data.user) {
         throw new Error(
-          'Access Denied: Your account is registered as a Student. Teacher access requires an authorized faculty email in Supabase.'
+          sanitizeAuthErrorMessage(error?.message || 'Sign in failed.')
         );
       }
-      if (expectedRole === 'admin' && profile.role !== 'admin') {
-        await supabase.auth.signOut();
-        throw new Error(
-          'Access Denied: Administrator access requires an authorized administrator account.'
-        );
-      }
-    }
 
-    return profile;
+      const profile = await this.fetchOrCreateUserProfile(data.user);
+
+      // Enforce approval status across ALL roles (student, teacher, admin)
+      const access = evaluateAccountAccess(profile);
+      if (!access.allowed) {
+        authLifecycleState.activeAuthenticatedUserId = null;
+        await supabase.auth.signOut({ scope: 'local' });
+        throw new Error(access.message || PENDING_APPROVAL_LOGIN_MESSAGE);
+      }
+
+      // Role check if expectedRole is passed (backward compatible with legacy callers)
+      if (expectedRole && expectedRole !== profile.role) {
+        if (expectedRole === 'teacher' && profile.role !== 'teacher') {
+          authLifecycleState.activeAuthenticatedUserId = null;
+          await supabase.auth.signOut({ scope: 'local' });
+          throw new Error(
+            'Access Denied: Your account is registered as a Student. Teacher access requires an authorized faculty email in Supabase.'
+          );
+        }
+        if (expectedRole === 'admin' && profile.role !== 'admin') {
+          authLifecycleState.activeAuthenticatedUserId = null;
+          await supabase.auth.signOut({ scope: 'local' });
+          throw new Error(
+            'Access Denied: Administrator access requires an authorized administrator account.'
+          );
+        }
+      }
+
+      if (myEpoch === authLifecycleState.authEpoch) {
+        authLifecycleState.activeAuthenticatedUserId = profile.id;
+      }
+
+      return profile;
+    } finally {
+      authLifecycleState.isSignInInProgress = false;
+    }
   },
 
   /**
@@ -260,7 +283,7 @@ export const AuthService = {
       input.adminId?.trim() ||
       null;
 
-    isRegistrationInProgress = true;
+    authLifecycleState.isRegistrationInProgress = true;
     try {
       const { data, error } = await supabase.auth.signUp({
         email: trimmedEmail,
@@ -308,7 +331,7 @@ export const AuthService = {
       }
 
       // Terminate the auto-created session so the registrant is NEVER automatically logged in
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' });
 
       return {
         session: null,
@@ -328,7 +351,7 @@ export const AuthService = {
         requiresEmailConfirmation: false,
       };
     } finally {
-      isRegistrationInProgress = false;
+      authLifecycleState.isRegistrationInProgress = false;
     }
   },
 
@@ -432,9 +455,13 @@ export const AuthService = {
     const profile = await this.fetchOrCreateUserProfile(user);
     const access = evaluateAccountAccess(profile);
     if (!access.allowed) {
-      await supabase.auth.signOut();
+      authLifecycleState.authEpoch += 1;
+      authLifecycleState.activeAuthenticatedUserId = null;
+      await supabase.auth.signOut({ scope: 'local' });
       return null;
     }
+    authLifecycleState.authEpoch += 1;
+    authLifecycleState.activeAuthenticatedUserId = profile.id;
     return profile;
   },
 
@@ -458,20 +485,31 @@ export const AuthService = {
   },
 
   /**
-   * Signs out of Supabase Auth and clears persisted tokens.
+   * Signs out of Supabase Auth locally and clears persisted AsyncStorage tokens immediately
+   * without racing a delayed global network `/logout` response against the next user's login.
    */
   async signOut(): Promise<void> {
+    authLifecycleState.authEpoch += 1;
+    authLifecycleState.activeAuthenticatedUserId = null;
+
     if (!checkSupabaseConfig().isConfigured) {
       return;
     }
-    const { error } = await supabase.auth.signOut();
-    if (error) {
-      throw new Error(sanitizeAuthErrorMessage(error.message));
+
+    authLifecycleState.isSignOutInProgress = true;
+    try {
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) {
+        throw new Error(sanitizeAuthErrorMessage(error.message));
+      }
+    } finally {
+      authLifecycleState.isSignOutInProgress = false;
     }
   },
 
   /**
    * Admin Action: Fetches user profiles with optional approval status filter.
+   * Uses `SAFE_PROFILE_COLUMNS` to avoid pulling student biometric `face_embedding` vectors.
    */
   async fetchProfilesForApproval(
     filter?: ApprovalStatus
@@ -480,7 +518,7 @@ export const AuthService = {
 
     let query = supabase
       .from('profiles')
-      .select('*')
+      .select(SAFE_PROFILE_COLUMNS)
       .order('created_at', { ascending: false });
 
     if (filter) {
@@ -512,7 +550,7 @@ export const AuthService = {
       .from('profiles')
       .update({ approval_status: status })
       .eq('id', profileId)
-      .select('*')
+      .select(SAFE_PROFILE_COLUMNS)
       .single();
 
     if (error || !data) {
@@ -536,6 +574,9 @@ export const AuthService = {
     faceEmbedding: number[]
   ): Promise<UserProfileRecord> {
     assertSupabaseConfigured();
+    if (!userId || !isValidFaceEmbeddingVector(faceEmbedding)) {
+      throw new Error('Invalid biometric feature vector. Please re-capture your facial baseline.');
+    }
     const nowIso = new Date().toISOString();
 
     const { data, error } = await supabase
@@ -585,8 +626,9 @@ export const AuthService = {
   },
 
   /**
-   * Subscribes to Supabase auth state changes.
-   * Blocks any unapproved or rejected account across all roles and ignores transient registration sessions.
+   * Subscribes to Supabase auth state changes using a strictly synchronous listener
+   * so `@supabase/supabase-js` v2 GoTrueClient never deadlocks its internal `_acquireLock`
+   * across database queries. Blocks unapproved/rejected accounts and drops stale events.
    */
   onAuthStateChange(
     callback: (profile: UserProfileRecord | null) => void
@@ -595,34 +637,22 @@ export const AuthService = {
       return () => {};
     }
 
+    const syncHandler = createAuthStateChangeHandler(
+      authLifecycleState,
+      {
+        getSession: () => supabase.auth.getSession(),
+        fetchOrCreateUserProfile: (user) => this.fetchOrCreateUserProfile(user),
+        signOutLocal: async () => {
+          await supabase.auth.signOut({ scope: 'local' });
+        },
+      },
+      callback
+    );
+
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (isRegistrationInProgress) {
-        return;
-      }
-      if (event === 'SIGNED_OUT' || !session?.user) {
-        callback(null);
-        return;
-      }
-      if (
-        event === 'SIGNED_IN' ||
-        event === 'TOKEN_REFRESHED' ||
-        event === 'USER_UPDATED'
-      ) {
-        try {
-          const profile = await this.fetchOrCreateUserProfile(session.user);
-          const access = evaluateAccountAccess(profile);
-          if (!access.allowed) {
-            await supabase.auth.signOut();
-            callback(null);
-            return;
-          }
-          callback(profile);
-        } catch {
-          // Ignore transient profile fetch error during token refresh
-        }
-      }
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      syncHandler(event, session);
     });
 
     return () => {

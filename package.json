@@ -20,6 +20,8 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -37,7 +39,8 @@
     "test:avatar": "node src/services/__tests__/avatarService.test.ts",
     "test:deadline": "node src/utils/__tests__/deadlineReminder.test.ts",
     "test:face": "node src/utils/__tests__/facialVerification.test.ts",
-    "test": "node src/utils/__tests__/poseAssessmentEngine.test.ts && node src/utils/__tests__/coordinateTransform.test.ts && node src/utils/__tests__/cameraLifecycle.test.ts && node src/services/__tests__/phase3Backend.test.ts && node src/constants/__tests__/greenTheme.test.ts && node src/context/__tests__/themeContext.test.ts && node src/utils/__tests__/passwordStrength.test.ts && node src/services/__tests__/avatarService.test.ts && node src/utils/__tests__/deadlineReminder.test.ts && node src/utils/__tests__/facialVerification.test.ts"
+    "test": "node src/utils/__tests__/poseAssessmentEngine.test.ts && node src/utils/__tests__/coordinateTransform.test.ts && node src/utils/__tests__/cameraLifecycle.test.ts && node src/services/__tests__/phase3Backend.test.ts && node src/constants/__tests__/greenTheme.test.ts && node src/context/__tests__/themeContext.test.ts && node src/utils/__tests__/passwordStrength.test.ts && node src/services/__tests__/avatarService.test.ts && node src/utils/__tests__/deadlineReminder.test.ts && node src/utils/__tests__/facialVerification.test.ts",
+    "lint": "expo lint"
   },
   "private": true
 }

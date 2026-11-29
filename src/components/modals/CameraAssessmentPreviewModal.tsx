@@ -1175,6 +1175,13 @@ export const CameraAssessmentPreviewModal: React.FC<
       return;
     }
 
+    stopCaptureLoop(true);
+    if (webViewRef.current) {
+      webViewRef.current.injectJavaScript(
+        'window.cleanupPoseLandmarker && window.cleanupPoseLandmarker(); true;'
+      );
+    }
+
     onCompleteAssessment(
       activity.id,
       summary.completedSummaryText,

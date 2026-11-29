@@ -43,7 +43,14 @@ import {
   resolveSupabaseCredentials,
   DEFAULT_SUPABASE_URL,
   DEFAULT_SUPABASE_ANON_KEY,
+  SAFE_PROFILE_COLUMNS,
+  isValidFaceEmbeddingVector,
 } from '../backendMappers.ts';
+import {
+  createAuthStateChangeHandler,
+  createInitialAuthLifecycleState,
+  fetchOrCreateProfileWithRetry,
+} from '../authLifecycle.ts';
 import {
   ALL_EXERCISE_TYPES,
   isTimedHoldExercise,
@@ -1939,7 +1946,336 @@ console.log(
   console.log('✓ Test 29 passed: All 9 exercise types, isTimedHoldExercise(Wall Sit), and target parsing/mapping verified');
 }
 
-console.log('ALL 29 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL & CLASS CREATION TESTS PASSED!');
+// Test 30: Full-Stack Audit Security & Biometric Data-Minimization Verification
+{
+  // 30.1 SAFE_PROFILE_COLUMNS must never expose raw biometric face_embedding vectors
+  assertOk(
+    !SAFE_PROFILE_COLUMNS.includes('face_embedding'),
+    'SAFE_PROFILE_COLUMNS must exclude face_embedding to prevent biometric leaks in admin/faculty queries'
+  );
+  assertOk(
+    SAFE_PROFILE_COLUMNS.includes('approval_status') &&
+      SAFE_PROFILE_COLUMNS.includes('student_number'),
+    'SAFE_PROFILE_COLUMNS must retain required profile metadata columns'
+  );
+
+  // 30.2 Biometric vector validation guard
+  const valid128d = Array.from({ length: 128 }, (_, i) => (i % 5) * 0.1);
+  assertEqual(
+    isValidFaceEmbeddingVector(valid128d),
+    true,
+    'Valid 128-d finite numeric vector must pass validation'
+  );
+  assertEqual(
+    isValidFaceEmbeddingVector([]),
+    false,
+    'Empty vector must be rejected'
+  );
+  assertEqual(
+    isValidFaceEmbeddingVector([1, 2, 3]),
+    false,
+    'Undersized vector (<32 dims) must be rejected'
+  );
+  assertEqual(
+    isValidFaceEmbeddingVector([...valid128d.slice(0, 127), Number.NaN]),
+    false,
+    'Vector containing NaN must be rejected'
+  );
+  assertEqual(
+    isValidFaceEmbeddingVector(new Array(600).fill(0.1)),
+    false,
+    'Oversized vector (>512 dims) must be rejected'
+  );
+
+  // 30.3 unifyFacultyRoster must map `added_at` from `authorized_teacher_emails`
+  const roster = unifyFacultyRoster([], [
+    {
+      email: 'coach.elena@cvsu.edu.ph',
+      instructor_id: 'FAC-2026-077',
+      department: 'Physical Education Department',
+      added_at: '2026-11-10T08:00:00Z',
+    },
+  ]);
+  assertEqual(roster.length, 1, 'Pre-authorized teacher must appear in faculty roster');
+  assertEqual(
+    roster[0].createdAt,
+    '2026-11-10T08:00:00Z',
+    'unifyFacultyRoster must read added_at from authorized_teacher_emails'
+  );
+
+  console.log('✓ Test 30 passed: Biometric data-minimization, vector validation, and faculty added_at mapping verified');
+}
+
+// Test 31 & Test 32: Auth Lifecycle Sync Callback, Account Switch Race Guards, & Profile RLS Zero-Row Recovery
+await (async () => {
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i++) {
+      await Promise.resolve();
+    }
+  };
+
+  // --- Test 31A: onAuthStateChange handler must be strictly synchronous (never return a Promise) ---
+  {
+    const state = createInitialAuthLifecycleState();
+    const deferredQueue: (() => void)[] = [];
+    const callbackEvents: (string | null)[] = [];
+
+    const handler = createAuthStateChangeHandler(
+      state,
+      {
+        getSession: async () => ({
+          data: { session: { user: { id: 'teacher-1', email: 'prof@cvsu.edu.ph' } } },
+        }),
+        fetchOrCreateUserProfile: async (u) => ({
+          id: u.id,
+          email: u.email || 'prof@cvsu.edu.ph',
+          fullName: 'Prof. Reyes',
+          initials: 'PR',
+          role: 'teacher',
+          approvalStatus: 'approved',
+          section: 'BSIT 1A - PE 1',
+          campus: 'CvSU-CCAT Campus',
+        }),
+        signOutLocal: async () => {},
+        scheduleDeferred: (fn) => deferredQueue.push(fn),
+      },
+      (profile) => callbackEvents.push(profile ? `${profile.role}:${profile.id}` : null)
+    );
+
+    const syncReturnValue: unknown = handler('SIGNED_IN', {
+      user: { id: 'teacher-1', email: 'prof@cvsu.edu.ph' },
+    });
+    assertEqual(
+      syncReturnValue,
+      undefined,
+      'onAuthStateChange handler must return undefined synchronously (not a Promise) to prevent GoTrue _acquireLock deadlocks'
+    );
+    assertEqual(
+      deferredQueue.length,
+      1,
+      'Async profile verification must be deferred outside the GoTrue lock'
+    );
+    deferredQueue.shift()?.();
+    await flushMicrotasks();
+    assertEqual(
+      callbackEvents[0],
+      'teacher:teacher-1',
+      'Deferred SIGNED_IN must deliver validated teacher profile'
+    );
+  }
+
+  // --- Test 31B: Sequential switch (Student -> Logout -> Teacher) & (Student -> Logout -> Admin) ---
+  for (const targetAccount of [
+    { id: 'teacher-42', email: 'coach@cvsu.edu.ph', role: 'teacher' as const, name: 'Coach Marco' },
+    { id: 'admin-99', email: 'admin@cvsu.edu.ph', role: 'admin' as const, name: 'Campus Admin' },
+  ]) {
+    const state = createInitialAuthLifecycleState();
+    const deferredQueue: (() => void)[] = [];
+    const receivedProfiles: (string | null)[] = [];
+    let currentSupabaseSessionUser: { id: string; email: string } | null = null;
+
+    const handler = createAuthStateChangeHandler(
+      state,
+      {
+        getSession: async () => ({
+          data: {
+            session: currentSupabaseSessionUser
+              ? { user: currentSupabaseSessionUser }
+              : null,
+          },
+        }),
+        fetchOrCreateUserProfile: async (u) => ({
+          id: u.id,
+          email: u.email || targetAccount.email,
+          fullName: targetAccount.name,
+          initials: 'CM',
+          role: targetAccount.role,
+          approvalStatus: 'approved',
+          section: 'BSIT 1A - PE 1',
+          campus: 'CvSU-CCAT Campus',
+        }),
+        signOutLocal: async () => {
+          currentSupabaseSessionUser = null;
+        },
+        scheduleDeferred: (fn) => deferredQueue.push(fn),
+      },
+      (profile) => {
+        receivedProfiles.push(profile ? `${profile.role}:${profile.id}` : null);
+      }
+    );
+
+    // 1. Student is logged in
+    state.authEpoch += 1;
+    state.activeAuthenticatedUserId = 'student-1';
+    currentSupabaseSessionUser = { id: 'student-1', email: 'student@cvsu.edu.ph' };
+
+    // 2. Student logs out (queues a SIGNED_OUT event at epoch 2)
+    state.authEpoch += 1;
+    state.activeAuthenticatedUserId = null;
+    state.isSignOutInProgress = true;
+    currentSupabaseSessionUser = null;
+    handler('SIGNED_OUT', null);
+    state.isSignOutInProgress = false;
+
+    // 3. Before the stale Student SIGNED_OUT deferred task executes, Teacher/Admin signs in (epoch 3)
+    state.authEpoch += 1;
+    state.isSignInInProgress = true;
+    // Any SIGNED_OUT from clearing stale local tokens during sign-in must be ignored
+    handler('SIGNED_OUT', null);
+    currentSupabaseSessionUser = { id: targetAccount.id, email: targetAccount.email };
+    // Redundant SIGNED_IN fired during signInWithPassword is ignored
+    handler('SIGNED_IN', { user: currentSupabaseSessionUser });
+    state.activeAuthenticatedUserId = targetAccount.id;
+    state.isSignInInProgress = false;
+
+    // 4. Flush the stale pre-login Student SIGNED_OUT task -> MUST be discarded!
+    while (deferredQueue.length > 0) {
+      deferredQueue.shift()?.();
+    }
+    await flushMicrotasks();
+
+    assertEqual(
+      receivedProfiles.includes(null),
+      false,
+      `Stale Student SIGNED_OUT must NEVER clear newly authenticated ${targetAccount.role} session`
+    );
+    assertEqual(
+      state.activeAuthenticatedUserId,
+      targetAccount.id,
+      `Active user must remain ${targetAccount.id} after stale Student SIGNED_OUT`
+    );
+
+    // 5. Simulate an unexpected late SIGNED_OUT arriving AFTER Teacher/Admin mounted while session is still valid
+    handler('SIGNED_OUT', null);
+    while (deferredQueue.length > 0) {
+      deferredQueue.shift()?.();
+    }
+    await flushMicrotasks();
+
+    assertEqual(
+      receivedProfiles.includes(null),
+      false,
+      `Unexpected SIGNED_OUT must NOT log out ${targetAccount.role} when getSession() still has a valid session`
+    );
+    assertEqual(
+      state.activeAuthenticatedUserId,
+      targetAccount.id,
+      `${targetAccount.role} activeAuthenticatedUserId must stay intact when session is valid`
+    );
+
+    // 6. Genuine session revocation (getSession() returns null) MUST cleanly sign out
+    currentSupabaseSessionUser = null;
+    handler('SIGNED_OUT', null);
+    while (deferredQueue.length > 0) {
+      deferredQueue.shift()?.();
+    }
+    await flushMicrotasks();
+
+    assertEqual(
+      receivedProfiles[receivedProfiles.length - 1],
+      null,
+      `Genuine SIGNED_OUT with null getSession() must invoke callback(null) for ${targetAccount.role}`
+    );
+    assertEqual(
+      state.activeAuthenticatedUserId,
+      null,
+      'activeAuthenticatedUserId must be cleared after genuine SIGNED_OUT'
+    );
+  }
+
+  console.log(
+    '✓ Test 31 passed: Synchronous onAuthStateChange contract & Student->Teacher/Admin account-switch race protection verified'
+  );
+
+  // --- Test 32: fetchOrCreateProfileWithRetry transient RLS zero-row retry & 23505/42501 recovery ---
+  {
+    // 32A: Transient zero-row read on first attempt -> succeeds on 200ms retry without fallback insert
+    let selectCalls = 0;
+    let insertCalls = 0;
+    const sleepDurations: number[] = [];
+
+    const recoveredOnRetry = await fetchOrCreateProfileWithRetry(
+      { id: 'teacher-retry-1', email: 'prof.reyes@cvsu.edu.ph' },
+      {
+        selectProfileById: async () => {
+          selectCalls += 1;
+          if (selectCalls === 1) {
+            return { data: null, error: null };
+          }
+          return {
+            data: {
+              id: 'teacher-retry-1',
+              email: 'prof.reyes@cvsu.edu.ph',
+              full_name: 'Prof. Marco Reyes',
+              role: 'teacher',
+              approval_status: 'approved',
+              section: 'BSIT 1A - PE 1',
+            },
+            error: null,
+          };
+        },
+        insertFallbackProfile: async () => {
+          insertCalls += 1;
+          return { data: null, error: { message: 'Should not insert' } };
+        },
+        delayMs: 200,
+        sleep: async (ms) => {
+          sleepDurations.push(ms);
+        },
+      }
+    );
+
+    assertEqual(selectCalls, 2, 'Must re-query profiles once after transient zero-row read');
+    assertEqual(insertCalls, 0, 'Must NOT attempt fallback student insert when retry finds Teacher profile');
+    assertEqual(sleepDurations[0], 200, 'Retry must wait 200ms for JWT propagation');
+    assertEqual(recoveredOnRetry.role, 'teacher', 'Must preserve teacher role from retry select');
+    assertEqual(recoveredOnRetry.approvalStatus, 'approved', 'Must preserve approved status');
+
+    // 32B: Fallback insert hits duplicate key (23505) or RLS (42501) -> recovers authoritative Admin profile
+    for (const conflictErr of [
+      { code: '23505', message: 'duplicate key value violates unique constraint "profiles_pkey"' },
+      { code: '42501', message: 'new row violates row-level security policy for table "profiles"' },
+    ]) {
+      let calls = 0;
+      const recovered = await fetchOrCreateProfileWithRetry(
+        { id: 'admin-recover-1', email: 'admin@cvsu.edu.ph' },
+        {
+          selectProfileById: async () => {
+            calls += 1;
+            if (calls <= 2) {
+              return { data: null, error: null };
+            }
+            return {
+              data: {
+                id: 'admin-recover-1',
+                email: 'admin@cvsu.edu.ph',
+                full_name: 'Campus Admin',
+                role: 'admin',
+                approval_status: 'approved',
+              },
+              error: null,
+            };
+          },
+          insertFallbackProfile: async () => ({
+            data: null,
+            error: conflictErr,
+          }),
+          delayMs: 0,
+        }
+      );
+
+      assertEqual(calls, 3, `Must re-select existing row after ${conflictErr.code} fallback conflict`);
+      assertEqual(recovered.role, 'admin', `Must recover authoritative admin role on ${conflictErr.code}`);
+      assertEqual(recovered.approvalStatus, 'approved', `Must preserve approved status on ${conflictErr.code}`);
+    }
+
+    console.log(
+      '✓ Test 32 passed: fetchOrCreateUserProfile transient RLS zero-row 200ms retry & 23505/42501 recovery verified'
+    );
+  }
+})();
+
+console.log('ALL 32 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL, AUTH LIFECYCLE & CLASS CREATION TESTS PASSED!');
 
 
 

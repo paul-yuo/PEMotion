@@ -793,7 +793,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
                 {(
                   [
                     { key: 'presets', label: 'Presets', icon: 'award' },
-                    { key: 'custom', label: 'Custom Criteria', icon: 'Sliders' },
+                    { key: 'custom', label: 'Custom Criteria', icon: 'sliders' },
                     { key: 'import', label: 'Paste / Import', icon: 'file-text' },
                   ] as const
                 ).map((tab) => {

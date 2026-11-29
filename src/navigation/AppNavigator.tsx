@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  View,
   Text,
   StyleSheet,
   Alert,
@@ -26,7 +25,6 @@ import {
   toStudentProfileView,
   toTeacherProfileView,
   toAdminProfileView,
-  parseRecoveryUrl,
   parseAuthUrl,
   PENDING_APPROVAL_REGISTRATION_MESSAGE,
   PENDING_APPROVAL_LOGIN_MESSAGE,
@@ -65,6 +63,7 @@ import { FacialVerificationModal } from '../components/modals/FacialVerification
 import { FacialEnrollmentModal } from '../components/modals/FacialEnrollmentModal';
 import { NotificationsModal } from '../components/modals/NotificationsModal';
 import { getStudentDeadlineReminders } from '../utils/deadlineReminder';
+import { FacialVerificationEngine } from '../utils/facialVerificationEngine';
 
 type AuthScreenType = 'login' | 'register' | 'forgot_password' | 'reset_password';
 
@@ -83,7 +82,9 @@ export const AppNavigator: React.FC = () => {
   const { colors, isDark } = useTheme();
 
   // Authentication & Session State
-  const [isRestoringSession, setIsRestoringSession] = useState(true);
+  const [isRestoringSession, setIsRestoringSession] = useState(
+    () => checkSupabaseConfig().isConfigured
+  );
   const [authenticatedProfile, setAuthenticatedProfile] =
     useState<UserProfileRecord | null>(null);
   const [authScreen, setAuthScreen] = useState<AuthScreenType>('login');
@@ -141,7 +142,18 @@ export const AppNavigator: React.FC = () => {
   const processedDeepLinksRef = useRef<Set<string>>(new Set());
   // Track current auth screen to prevent duplicate alerts when user is on login screen
   const authScreenRef = useRef(authScreen);
-  authScreenRef.current = authScreen;
+  // Guard against stale SIGNED_OUT events arriving while a new account sign-in is in flight
+  const isLoggingInRef = useRef(false);
+  // Mirror latest authenticatedProfile for synchronous reads inside onAuthStateChange
+  const authenticatedProfileRef = useRef<UserProfileRecord | null>(authenticatedProfile);
+
+  useEffect(() => {
+    authScreenRef.current = authScreen;
+  }, [authScreen]);
+
+  useEffect(() => {
+    authenticatedProfileRef.current = authenticatedProfile;
+  }, [authenticatedProfile]);
 
   // Synchronize workspace data with Supabase Cloud (or explicit offline user cache)
   const syncWorkspaceWithCloud = useCallback(
@@ -163,8 +175,9 @@ export const AppNavigator: React.FC = () => {
           .then(setAvailableClasses)
           .catch(() => {});
 
-        // Fetch class metadata & teacher class access requests for both teacher and admin roles
-        if (profile.role === 'teacher' || profile.role === 'admin') {
+        // Fetch class metadata & teacher class access requests for teacher role
+        // (Admin fetches these in the dedicated admin batch below to avoid duplicate requests)
+        if (profile.role === 'teacher') {
           Promise.allSettled([
             CloudAssessmentRepository.fetchAdminClasses(),
             CloudAssessmentRepository.fetchTeacherClassRequests(),
@@ -258,6 +271,28 @@ export const AppNavigator: React.FC = () => {
     []
   );
 
+  // Auth Handler declared before startup useEffect so deep-link confirmation can call it cleanly
+  const handleAuthenticated = useCallback(
+    (profile: UserProfileRecord) => {
+      const access = evaluateAccountAccess(profile);
+      if (!access.allowed) {
+        setAuthenticatedProfile(null);
+        return;
+      }
+      setAuthenticatedProfile(profile);
+      setLoginRolePreference(profile.role);
+      if (profile.role === 'student') {
+        setStudentTab('home');
+      } else if (profile.role === 'teacher') {
+        setTeacherTab('home');
+      } else {
+        setAdminTab('dashboard');
+      }
+      syncWorkspaceWithCloud(profile);
+    },
+    [syncWorkspaceWithCloud]
+  );
+
   // Restore Supabase session & attach AppState listener on startup
   useEffect(() => {
     let mounted = true;
@@ -265,7 +300,6 @@ export const AppNavigator: React.FC = () => {
 
     const configStatus = checkSupabaseConfig();
     if (!configStatus.isConfigured) {
-      setIsRestoringSession(false);
       return;
     }
 
@@ -291,30 +325,62 @@ export const AppNavigator: React.FC = () => {
 
     const unsubscribe = AuthService.onAuthStateChange((profile) => {
       if (!mounted) return;
-      if (profile) {
-        const access = evaluateAccountAccess(profile);
-        if (!access.allowed) {
-          if (authScreenRef.current !== 'login' && authScreenRef.current !== 'register') {
-            Alert.alert(
-              access.status === 'pending' ? 'Account Pending Approval' : 'Account Notice',
-              access.errorMessage ||
-                (access.status === 'pending'
-                  ? PENDING_APPROVAL_LOGIN_MESSAGE
-                  : REJECTED_ACCOUNT_LOGIN_MESSAGE)
-            );
-          }
-          setAuthenticatedProfile(null);
+      if (!profile) {
+        if (isLoggingInRef.current) {
           return;
         }
-      }
-      setAuthenticatedProfile(profile);
-      if (!profile) {
+        setAuthenticatedProfile(null);
         setStudentActivities([]);
         setTeacherActivities([]);
         setSubmissions([]);
+        setAdminProfilesList([]);
+        setAdminFacultyList([]);
+        setAdminClassesList([]);
+        setTeacherClassRequests([]);
+        setAvailableClasses([]);
+        setSelectedActivity(null);
+        setSelectedSubmission(null);
+        setAssessmentActivity(null);
+        setVerifyingActivity(null);
+        setIsCreateActivityOpen(false);
+        setIsEnrollmentGateOpen(false);
+        setIsNotificationsOpen(false);
+        setActiveVerificationMetrics({ status: 'verified' });
         setPendingSyncCount(0);
         setSyncError(null);
+        return;
       }
+
+      const access = evaluateAccountAccess(profile);
+      if (!access.allowed) {
+        if (authScreenRef.current !== 'login' && authScreenRef.current !== 'register') {
+          Alert.alert(
+            access.status === 'pending' ? 'Account Pending Approval' : 'Account Notice',
+            access.errorMessage ||
+              (access.status === 'pending'
+                ? PENDING_APPROVAL_LOGIN_MESSAGE
+                : REJECTED_ACCOUNT_LOGIN_MESSAGE)
+          );
+        }
+        setAuthenticatedProfile(null);
+        return;
+      }
+
+      const currentProfile = authenticatedProfileRef.current;
+      if (
+        currentProfile &&
+        currentProfile.id === profile.id &&
+        currentProfile.role === profile.role &&
+        currentProfile.approvalStatus === profile.approvalStatus
+      ) {
+        // Smoothly merge refreshed profile fields without triggering a redundant workspace reset
+        setAuthenticatedProfile((prev) =>
+          prev && prev.id === profile.id ? { ...prev, ...profile } : profile
+        );
+        return;
+      }
+
+      setAuthenticatedProfile(profile);
     });
 
     // Deep-link listener for mobile password reset links and email confirmations
@@ -443,32 +509,14 @@ export const AppNavigator: React.FC = () => {
       unsubscribe();
       linkingSub.remove();
     };
-  }, [syncWorkspaceWithCloud]);
-
-  // Auth Handlers
-  const handleAuthenticated = (profile: UserProfileRecord) => {
-    const access = evaluateAccountAccess(profile);
-    if (!access.allowed) {
-      setAuthenticatedProfile(null);
-      return;
-    }
-    setAuthenticatedProfile(profile);
-    setLoginRolePreference(profile.role);
-    if (profile.role === 'student') {
-      setStudentTab('home');
-    } else if (profile.role === 'teacher') {
-      setTeacherTab('home');
-    } else {
-      setAdminTab('dashboard');
-    }
-    syncWorkspaceWithCloud(profile);
-  };
+  }, [syncWorkspaceWithCloud, handleAuthenticated]);
 
   const handleLoginSubmit = async (params: {
     email: string;
     password: string;
     expectedRole?: UserRole;
   }) => {
+    isLoggingInRef.current = true;
     try {
       const profile = await AuthService.signInWithPassword(
         params.email,
@@ -479,6 +527,8 @@ export const AppNavigator: React.FC = () => {
     } catch (err) {
       // Let the caught error propagate directly to LoginScreen for inline display
       throw err;
+    } finally {
+      isLoggingInRef.current = false;
     }
   };
 
@@ -731,13 +781,25 @@ export const AppNavigator: React.FC = () => {
           : 'Cleared local session state.'
       );
     } finally {
-      if (currentUserId) {
-        await CloudAssessmentRepository.clearUserCache(currentUserId);
-      }
+      await CloudAssessmentRepository.clearSessionLocalState(currentUserId);
       setAuthenticatedProfile(null);
+      setLoginRolePreference('student');
       setStudentActivities([]);
       setTeacherActivities([]);
       setSubmissions([]);
+      setAdminProfilesList([]);
+      setAdminFacultyList([]);
+      setAdminClassesList([]);
+      setTeacherClassRequests([]);
+      setAvailableClasses([]);
+      setSelectedActivity(null);
+      setSelectedSubmission(null);
+      setAssessmentActivity(null);
+      setVerifyingActivity(null);
+      setIsCreateActivityOpen(false);
+      setIsEnrollmentGateOpen(false);
+      setIsNotificationsOpen(false);
+      setActiveVerificationMetrics({ status: 'verified' });
       setPendingSyncCount(0);
       setSyncError(null);
       setAuthScreen('login');
@@ -774,15 +836,13 @@ export const AppNavigator: React.FC = () => {
         }
       );
 
-      setTeacherActivities((prev) => {
-        const updated = [created, ...prev];
-        CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
-          studentActivities,
-          teacherActivities: updated,
-          submissions,
-          cachedAtIso: new Date().toISOString(),
-        });
-        return updated;
+      const updatedTeacherActivities = [created, ...teacherActivities];
+      setTeacherActivities(updatedTeacherActivities);
+      await CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
+        studentActivities,
+        teacherActivities: updatedTeacherActivities,
+        submissions,
+        cachedAtIso: new Date().toISOString(),
       });
 
       Alert.alert(
@@ -860,13 +920,33 @@ export const AppNavigator: React.FC = () => {
     setAuthenticatedProfile(updated);
   };
 
-  const handleStartAssessment = (activity: Activity) => {
+  const handleStartAssessment = async (activity: Activity) => {
     setSelectedActivity(null);
-    const isEnrolled = Boolean(
+    let isEnrolled = Boolean(
       authenticatedProfile?.isFaceEnrolled ||
         (authenticatedProfile?.faceEmbedding &&
           authenticatedProfile.faceEmbedding.length > 0)
     );
+
+    // Offline-first check: fall back to locally cached biometric embedding if cloud profile has not synced yet
+    if (!isEnrolled && authenticatedProfile?.id) {
+      const localEmbedding =
+        await FacialVerificationEngine.getLocalEnrolledEmbedding(
+          authenticatedProfile.id
+        );
+      if (localEmbedding && localEmbedding.length > 0) {
+        isEnrolled = true;
+        setAuthenticatedProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                faceEmbedding: localEmbedding,
+                isFaceEnrolled: true,
+              }
+            : prev
+        );
+      }
+    }
 
     if (!isEnrolled) {
       Alert.alert(
@@ -1029,17 +1109,15 @@ export const AppNavigator: React.FC = () => {
         feedback
       );
 
-      setSubmissions((prev) => {
-        const updated = prev.map((sub) =>
-          sub.id === submissionId ? graded : sub
-        );
-        CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
-          studentActivities,
-          teacherActivities,
-          submissions: updated,
-          cachedAtIso: new Date().toISOString(),
-        });
-        return updated;
+      const updatedSubmissions = submissions.map((sub) =>
+        sub.id === submissionId ? graded : sub
+      );
+      setSubmissions(updatedSubmissions);
+      await CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
+        studentActivities,
+        teacherActivities,
+        submissions: updatedSubmissions,
+        cachedAtIso: new Date().toISOString(),
       });
 
       Alert.alert(
@@ -1434,7 +1512,11 @@ export const AppNavigator: React.FC = () => {
         activity={selectedActivity}
         studentSubmission={
           selectedActivity
-            ? submissions.find((s) => s.activityId === selectedActivity.id) || null
+            ? submissions.find(
+                (s) =>
+                  s.activityId === selectedActivity.id &&
+                  (!s.studentId || s.studentId === authenticatedProfile.id)
+              ) || null
             : null
         }
         userRole={authenticatedProfile?.role}
@@ -1476,7 +1558,10 @@ export const AppNavigator: React.FC = () => {
         facialVerificationStatus={activeVerificationMetrics.status}
         facialMatchConfidence={activeVerificationMetrics.confidence}
         facialVerifiedAt={activeVerificationMetrics.verifiedAt}
-        onClose={() => setAssessmentActivity(null)}
+        onClose={() => {
+          setAssessmentActivity(null);
+          setActiveVerificationMetrics({ status: 'verified' });
+        }}
         onCompleteAssessment={handleCompleteAssessment}
       />
 

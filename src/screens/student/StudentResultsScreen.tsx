@@ -23,7 +23,7 @@ interface StudentResultsScreenProps {
 export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
   submissions,
   studentId,
-  studentName = 'Ana Santos',
+  studentName = '',
   onRefresh,
 }) => {
   const { colors } = useTheme();
@@ -32,7 +32,7 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
     if (studentId && s.studentId) {
       return s.studentId === studentId;
     }
-    return s.studentName === studentName;
+    return Boolean(studentName) && s.studentName === studentName;
   });
 
   const gradedList = studentSubmissions.filter(

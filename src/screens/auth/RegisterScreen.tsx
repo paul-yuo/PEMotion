@@ -54,6 +54,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 }) => {
   const { colors } = useTheme();
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sectionOptions =
     availableClasses && availableClasses.length > 0
       ? availableClasses
@@ -86,11 +87,19 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     return () => {
       showSub.remove();
       hideSub.remove();
+      if (focusScrollTimerRef.current) {
+        clearTimeout(focusScrollTimerRef.current);
+        focusScrollTimerRef.current = null;
+      }
     };
   }, []);
 
   const handleFieldFocus = (scrollOffsetY: number) => {
-    setTimeout(() => {
+    if (focusScrollTimerRef.current) {
+      clearTimeout(focusScrollTimerRef.current);
+    }
+    focusScrollTimerRef.current = setTimeout(() => {
+      focusScrollTimerRef.current = null;
       scrollViewRef.current?.scrollTo({ y: scrollOffsetY, animated: true });
     }, 120);
   };

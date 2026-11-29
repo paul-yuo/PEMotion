@@ -188,6 +188,29 @@ export function resolveSupabaseCredentials(
 }
 
 /**
+ * Explicit safe profile column projection for administrative/faculty roster queries.
+ * Intentionally excludes `face_embedding` biometric vectors (data minimization) so
+ * raw student biometric embeddings are never pulled into admin/teacher memory.
+ */
+export const SAFE_PROFILE_COLUMNS =
+  'id, email, full_name, initials, role, approval_status, student_number, instructor_id, admin_id, program, section, department, campus, avatar_url, created_at, updated_at';
+
+/**
+ * Validates that a facial biometric embedding vector contains only finite numbers
+ * within the expected feature-vector dimension range (32..512).
+ */
+export function isValidFaceEmbeddingVector(embedding: unknown): embedding is number[] {
+  if (!Array.isArray(embedding)) return false;
+  if (embedding.length < 32 || embedding.length > 512) return false;
+  for (let i = 0; i < embedding.length; i++) {
+    if (typeof embedding[i] !== 'number' || !Number.isFinite(embedding[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Pure validation helper for Supabase environment variables.
  * Never falls back to hardcoded keys or mock authentication.
  */
@@ -1371,7 +1394,11 @@ export function unifyFacultyRoster(
         : 'Physical Education Department',
       campus: 'CvSU-CCAT Campus',
       avatarUrl: null,
-      createdAt: authRow.created_at ? String(authRow.created_at) : undefined,
+      createdAt: authRow.added_at
+        ? String(authRow.added_at)
+        : authRow.created_at
+        ? String(authRow.created_at)
+        : undefined,
     });
   }
 

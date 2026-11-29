@@ -59,8 +59,14 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
   const frameLoopRef = useRef<boolean>(false);
   const isCapturingRef = useRef<boolean>(false);
   const capturedSamplesRef = useRef<number[][]>([]);
+  const isMountedRef = useRef<boolean>(true);
+  const completionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const resetEnrollment = useCallback(() => {
+    if (completionTimerRef.current) {
+      clearTimeout(completionTimerRef.current);
+      completionTimerRef.current = null;
+    }
     capturedSamplesRef.current = [];
     setCapturedSamples([]);
     setIsSaving(false);
@@ -76,16 +82,28 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     if (visible) {
       resetEnrollment();
       frameLoopRef.current = true;
     } else {
       frameLoopRef.current = false;
       isCapturingRef.current = false;
+      setIsCameraReady(false);
+      setIsWorkerReady(false);
+      if (completionTimerRef.current) {
+        clearTimeout(completionTimerRef.current);
+        completionTimerRef.current = null;
+      }
     }
     return () => {
+      isMountedRef.current = false;
       frameLoopRef.current = false;
       isCapturingRef.current = false;
+      if (completionTimerRef.current) {
+        clearTimeout(completionTimerRef.current);
+        completionTimerRef.current = null;
+      }
     };
   }, [visible, resetEnrollment]);
 
@@ -113,8 +131,8 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
       });
 
       if (photo && photo.base64 && webViewRef.current && frameLoopRef.current) {
-        const escapedBase64 = photo.base64.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        const js = `window.processBase64Frame && window.processBase64Frame('data:image/jpeg;base64,${escapedBase64}', ${Date.now()}, ${capturedSamplesRef.current.length + 1}); true;`;
+        const frameDataUri = JSON.stringify(`data:image/jpeg;base64,${photo.base64}`);
+        const js = `window.processBase64Frame && window.processBase64Frame(${frameDataUri}, ${Date.now()}, ${capturedSamplesRef.current.length + 1}); true;`;
         webViewRef.current.injectJavaScript(js);
       }
     } catch {
@@ -204,10 +222,17 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
                 );
               }
 
+              if (!isMountedRef.current) return;
+
               setIsComplete(true);
               setIsSaving(false);
 
-              setTimeout(() => {
+              if (completionTimerRef.current) {
+                clearTimeout(completionTimerRef.current);
+              }
+              completionTimerRef.current = setTimeout(() => {
+                completionTimerRef.current = null;
+                if (!isMountedRef.current) return;
                 onEnrollmentSuccess(meanEmbedding);
                 onClose();
               }, 1200);
@@ -450,12 +475,25 @@ export const FacialEnrollmentModal: React.FC<FacialEnrollmentModalProps> = ({
         <View style={styles.hiddenWorker}>
           <WebView
             ref={webViewRef}
-            source={{ html: FACIAL_BIOMETRIC_WORKER_HTML }}
+            source={{
+              html: FACIAL_BIOMETRIC_WORKER_HTML,
+              baseUrl: 'https://cdn.jsdelivr.net',
+            }}
             onMessage={handleWorkerMessage}
             javaScriptEnabled
             domStorageEnabled
-            originWhitelist={['*']}
-            mixedContentMode="always"
+            originWhitelist={[
+              'https://cdn.jsdelivr.net*',
+              'https://storage.googleapis.com*',
+              'about:blank',
+            ]}
+            mixedContentMode="never"
+            onShouldStartLoadWithRequest={(request) =>
+              request.url.startsWith('https://cdn.jsdelivr.net') ||
+              request.url.startsWith('https://storage.googleapis.com') ||
+              request.url === 'about:blank' ||
+              request.url.startsWith('data:')
+            }
           />
         </View>
       </SafeAreaView>

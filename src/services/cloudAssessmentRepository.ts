@@ -22,6 +22,7 @@ import {
   normalizeStudentNumber,
   parseTargetValue,
   resolveTeacherSectionAccess,
+  SAFE_PROFILE_COLUMNS,
   unifyFacultyRoster,
   validateAndBuildAdminClassPayload,
 } from './backendMappers';
@@ -206,6 +207,24 @@ export const CloudAssessmentRepository = {
       await AsyncStorage.removeItem(`${CACHE_PREFIX}${userId}`);
     } catch {
       // Ignore cache removal errors
+    }
+  },
+
+  /**
+   * Clears user-specific cached workspace data and staff class-request caches on logout
+   * so sensitive staff/admin data never leaks to the next user on a shared device.
+   * Intentionally preserves `OUTBOX_STORAGE_KEY` (which is strictly partitioned by `studentId`)
+   * so unsynced offline student assessments are never lost.
+   */
+  async clearSessionLocalState(userId?: string | null): Promise<void> {
+    const keysToRemove: string[] = [TEACHER_CLASS_REQUESTS_KEY];
+    if (userId) {
+      keysToRemove.push(`${CACHE_PREFIX}${userId}`);
+    }
+    try {
+      await AsyncStorage.multiRemove(keysToRemove);
+    } catch {
+      // Ignore storage removal errors
     }
   },
 
@@ -829,12 +848,12 @@ export const CloudAssessmentRepository = {
     const [profilesResult, authorizedResult] = await Promise.allSettled([
       supabase
         .from('profiles')
-        .select('*')
+        .select(SAFE_PROFILE_COLUMNS)
         .order('full_name', { ascending: true }),
       supabase
         .from('authorized_teacher_emails')
         .select('*')
-        .order('created_at', { ascending: false }),
+        .order('added_at', { ascending: false }),
     ]);
 
     const profileRows =
@@ -1491,24 +1510,24 @@ export const CloudAssessmentRepository = {
     try {
       assertSupabaseConfigured();
       // 1. Upsert into public.teacher_class_requests if table exists
+      const requestPayload = {
+        teacher_id: newReq.teacherId,
+        teacher_name: newReq.teacherName,
+        teacher_email: newReq.teacherEmail,
+        teacher_initials: newReq.teacherInitials,
+        instructor_id: newReq.instructorId,
+        department: newReq.department,
+        section: newReq.section,
+        class_id: newReq.classId,
+        status: 'pending',
+        requested_at: nowIso,
+        reviewed_at: null,
+        reviewed_by: null,
+      };
+
       const { data: insertedRow, error: insertErr } = await supabase
         .from('teacher_class_requests')
-        .upsert(
-          {
-            teacher_id: newReq.teacherId,
-            teacher_name: newReq.teacherName,
-            teacher_email: newReq.teacherEmail,
-            teacher_initials: newReq.teacherInitials,
-            instructor_id: newReq.instructorId,
-            department: newReq.department,
-            section: newReq.section,
-            class_id: newReq.classId,
-            status: 'pending',
-            requested_at: nowIso,
-            reviewed_at: null,
-          },
-          { onConflict: 'teacher_email,section' }
-        )
+        .upsert(requestPayload, { onConflict: 'teacher_email,section' })
         .select('*')
         .maybeSingle();
 
@@ -1518,6 +1537,37 @@ export const CloudAssessmentRepository = {
         );
         await this.upsertLocalTeacherClassRequest(mapped);
         return mapped;
+      }
+
+      // 1b. Compatibility fallback if remote DB only has an expression index on (lower(trim(teacher_email)), lower(trim(section)))
+      if (insertErr) {
+        const { data: existingReqRow } = await supabase
+          .from('teacher_class_requests')
+          .select('id')
+          .ilike('teacher_email', newReq.teacherEmail)
+          .ilike('section', newReq.section)
+          .maybeSingle();
+
+        const manualResult = existingReqRow?.id
+          ? await supabase
+              .from('teacher_class_requests')
+              .update(requestPayload)
+              .eq('id', existingReqRow.id)
+              .select('*')
+              .maybeSingle()
+          : await supabase
+              .from('teacher_class_requests')
+              .insert(requestPayload)
+              .select('*')
+              .maybeSingle();
+
+        if (!manualResult.error && manualResult.data) {
+          const mapped = mapRowToTeacherClassRequest(
+            manualResult.data as Record<string, unknown>
+          );
+          await this.upsertLocalTeacherClassRequest(mapped);
+          return mapped;
+        }
       }
 
       // 2. Fallback: Also embed the request into the matching public.classes row description JSON
@@ -1567,6 +1617,12 @@ export const CloudAssessmentRepository = {
     status: ApprovalStatus,
     adminProfile?: UserProfileRecord | null
   ): Promise<TeacherClassAccessRequest> {
+    if (adminProfile && adminProfile.role !== 'admin') {
+      throw new Error(
+        'Unauthorized: Only administrator accounts can approve or reject class access requests.'
+      );
+    }
+
     const allRequests = await this.fetchTeacherClassRequests();
     const target = allRequests.find((r) => r.id === requestId);
     if (!target) {

@@ -78,7 +78,8 @@ export const FacialVerificationModal: React.FC<
   const webViewRef = useRef<WebView<{}> | null>(null);
   const frameLoopRef = useRef<boolean>(false);
   const isCapturingRef = useRef<boolean>(false);
-  const verificationTimerRef = useRef<number | null>(null);
+  const attemptsRemainingRef = useRef<number>(3);
+  const verificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Load local embedding if not passed in props
   useEffect(() => {
@@ -102,6 +103,11 @@ export const FacialVerificationModal: React.FC<
   }, [visible, userId, enrolledEmbedding]);
 
   const resetVerification = useCallback(() => {
+    if (verificationTimerRef.current) {
+      clearTimeout(verificationTimerRef.current);
+      verificationTimerRef.current = null;
+    }
+    attemptsRemainingRef.current = 3;
     setStage('searching');
     setFeedbackMessage('Position your face inside the green oval');
     setAttemptsRemaining(3);
@@ -117,8 +123,11 @@ export const FacialVerificationModal: React.FC<
     } else {
       frameLoopRef.current = false;
       isCapturingRef.current = false;
+      setIsCameraReady(false);
+      setIsWorkerReady(false);
       if (verificationTimerRef.current) {
         clearTimeout(verificationTimerRef.current);
+        verificationTimerRef.current = null;
       }
     }
     return () => {
@@ -126,6 +135,7 @@ export const FacialVerificationModal: React.FC<
       isCapturingRef.current = false;
       if (verificationTimerRef.current) {
         clearTimeout(verificationTimerRef.current);
+        verificationTimerRef.current = null;
       }
     };
   }, [visible, resetVerification]);
@@ -154,8 +164,8 @@ export const FacialVerificationModal: React.FC<
       });
 
       if (photo && photo.base64 && webViewRef.current && frameLoopRef.current) {
-        const escapedBase64 = photo.base64.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        const js = `window.processBase64Frame && window.processBase64Frame('data:image/jpeg;base64,${escapedBase64}', ${Date.now()}, 1); true;`;
+        const frameDataUri = JSON.stringify(`data:image/jpeg;base64,${photo.base64}`);
+        const js = `window.processBase64Frame && window.processBase64Frame(${frameDataUri}, ${Date.now()}, 1); true;`;
         webViewRef.current.injectJavaScript(js);
       }
     } catch {
@@ -232,27 +242,28 @@ export const FacialVerificationModal: React.FC<
             );
 
             verificationTimerRef.current = setTimeout(() => {
+              verificationTimerRef.current = null;
               onVerificationSuccess(result.confidencePercent);
               onClose();
-            }, 900) as unknown as number;
+            }, 900);
           } else {
-            // Mismatch frame
-            setStage('mismatch');
-            setAttemptsRemaining((prev) => {
-              const updated = prev - 1;
-              if (updated <= 0) {
-                frameLoopRef.current = false;
-                setStage('exhausted');
-                setFeedbackMessage(
-                  'Facial verification was unsuccessful after 3 attempts.'
-                );
-              } else {
-                setFeedbackMessage(
-                  `Face mismatch (${result.confidencePercent}% match). ${updated} attempt(s) remaining.`
-                );
-              }
-              return updated;
-            });
+            // Mismatch frame (compute outside React state updater to stay pure in React 19)
+            const nextAttempts = Math.max(0, attemptsRemainingRef.current - 1);
+            attemptsRemainingRef.current = nextAttempts;
+            setAttemptsRemaining(nextAttempts);
+
+            if (nextAttempts <= 0) {
+              frameLoopRef.current = false;
+              setStage('exhausted');
+              setFeedbackMessage(
+                'Facial verification was unsuccessful after 3 attempts.'
+              );
+            } else {
+              setStage('mismatch');
+              setFeedbackMessage(
+                `Face mismatch (${result.confidencePercent}% match). ${nextAttempts} attempt(s) remaining.`
+              );
+            }
           }
         }
       } catch {
@@ -546,12 +557,25 @@ export const FacialVerificationModal: React.FC<
         <View style={styles.hiddenWorker}>
           <WebView
             ref={webViewRef}
-            source={{ html: FACIAL_BIOMETRIC_WORKER_HTML }}
+            source={{
+              html: FACIAL_BIOMETRIC_WORKER_HTML,
+              baseUrl: 'https://cdn.jsdelivr.net',
+            }}
             onMessage={handleWorkerMessage}
             javaScriptEnabled
             domStorageEnabled
-            originWhitelist={['*']}
-            mixedContentMode="always"
+            originWhitelist={[
+              'https://cdn.jsdelivr.net*',
+              'https://storage.googleapis.com*',
+              'about:blank',
+            ]}
+            mixedContentMode="never"
+            onShouldStartLoadWithRequest={(request) =>
+              request.url.startsWith('https://cdn.jsdelivr.net') ||
+              request.url.startsWith('https://storage.googleapis.com') ||
+              request.url === 'about:blank' ||
+              request.url.startsWith('data:')
+            }
           />
         </View>
       </SafeAreaView>
