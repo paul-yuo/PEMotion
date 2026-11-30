@@ -5,6 +5,8 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
@@ -17,6 +19,7 @@ interface StudentResultsScreenProps {
   submissions: Submission[];
   studentId?: string;
   studentName?: string;
+  loading?: boolean;
   onRefresh?: () => void;
 }
 
@@ -24,12 +27,13 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
   submissions,
   studentId,
   studentName = '',
+  loading = false,
   onRefresh,
 }) => {
   const { colors } = useTheme();
-  // Show submissions belonging to this authenticated student
+  // Strictly scope submissions to this authenticated student ID when present
   const studentSubmissions = submissions.filter((s) => {
-    if (studentId && s.studentId) {
+    if (studentId) {
       return s.studentId === studentId;
     }
     return Boolean(studentName) && s.studentName === studentName;
@@ -62,9 +66,16 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
               },
             ]}
             onPress={onRefresh}
+            disabled={loading}
           >
-            <Feather name="refresh-cw" size={14} color={colors.primary} />
-            <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
+            {loading ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <>
+                <Feather name="refresh-cw" size={14} color={colors.primary} />
+                <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
+              </>
+            )}
           </TouchableOpacity>
         ) : null}
       </View>
@@ -88,6 +99,16 @@ export const StudentResultsScreen: React.FC<StudentResultsScreenProps> = ({
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         {studentSubmissions.length === 0 ? (
           <View style={styles.emptyContainer}>

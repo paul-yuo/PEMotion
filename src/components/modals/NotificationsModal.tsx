@@ -31,10 +31,13 @@ interface NotificationsModalProps {
   gradedSubmissions?: Submission[];
   pendingReviews?: Submission[];
   teacherClassRequests?: TeacherClassAccessRequest[];
+  unreadCount?: number;
+  onMarkAllRead?: () => void;
   onClose: () => void;
   onSelectActivity: (activity: Activity) => void;
+  onReviewSubmission?: (submission: Submission) => void;
   onNavigateTab: (tabKey: string) => void;
-  onOpenCreateActivity?: () => void;
+  onOpenCreateActivity?: (section?: string) => void;
 }
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
@@ -45,8 +48,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   gradedSubmissions = [],
   pendingReviews = [],
   teacherClassRequests = [],
+  unreadCount,
+  onMarkAllRead,
   onClose,
   onSelectActivity,
+  onReviewSubmission,
   onNavigateTab,
   onOpenCreateActivity,
 }) => {
@@ -71,6 +77,13 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     gradedSubmissions.length;
   const totalTeacherNotifications =
     pendingReviews.length + teacherClassRequests.length;
+  const hasAnyNotifications =
+    (isStudent && totalStudentNotifications > 0) ||
+    (isTeacher && totalTeacherNotifications > 0);
+  const showMarkAllRead =
+    Boolean(onMarkAllRead) &&
+    hasAnyNotifications &&
+    (unreadCount === undefined || unreadCount > 0);
 
   return (
     <Modal
@@ -99,8 +112,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 <Text style={[styles.title, { color: colors.textPrimary }]}>
                   Notifications
                 </Text>
-                {(isStudent && totalStudentNotifications > 0) ||
-                (isTeacher && totalTeacherNotifications > 0) ? (
+                {hasAnyNotifications ? (
                   <View
                     style={[
                       styles.counterBadge,
@@ -127,6 +139,29 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   ? 'Class access approvals and student submissions requiring instructor attention'
                   : 'Institutional updates and administrative alerts'}
               </Text>
+              {showMarkAllRead ? (
+                <TouchableOpacity
+                  onPress={onMarkAllRead}
+                  activeOpacity={0.75}
+                  style={{
+                    alignSelf: 'flex-start',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    marginTop: 8,
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: RADIUS.sm,
+                    backgroundColor: colors.primarySoft,
+                    borderWidth: 1,
+                    borderColor: colors.primaryBorder,
+                  }}
+                >
+                  <Feather name="check-circle" size={12} color={colors.primary} style={{ marginRight: 5 }} />
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>
+                    Mark all as read
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
             <TouchableOpacity
@@ -546,7 +581,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                               ]}
                               numberOfLines={2}
                             >
-                              "{sub.teacherFeedback}"
+                              {`"${sub.teacherFeedback}"`}
                             </Text>
                           </View>
                         ) : null}
@@ -839,7 +874,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                                 ]}
                                 onPress={() => {
                                   if (onOpenCreateActivity) {
-                                    onOpenCreateActivity();
+                                    onOpenCreateActivity(req.section);
                                   } else {
                                     onNavigateTab('activities');
                                   }
@@ -956,7 +991,13 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                               styles.actionBtn,
                               { backgroundColor: colors.primary },
                             ]}
-                            onPress={() => onNavigateTab('submissions')}
+                            onPress={() => {
+                              if (onReviewSubmission) {
+                                onReviewSubmission(sub);
+                              } else {
+                                onNavigateTab('submissions');
+                              }
+                            }}
                             activeOpacity={0.8}
                           >
                             <Feather

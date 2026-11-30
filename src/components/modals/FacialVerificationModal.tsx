@@ -6,6 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -33,6 +34,7 @@ interface FacialVerificationModalProps {
   onClose: () => void;
   onVerificationSuccess: (confidencePercent: number) => void;
   onBypassVerification: () => void;
+  onEnrollFaceNow?: () => void;
 }
 
 type FaceCaptureMode = 'live_webview' | 'native_capture';
@@ -60,6 +62,7 @@ const FacialVerificationModalContent: React.FC<
   onClose,
   onVerificationSuccess,
   onBypassVerification,
+  onEnrollFaceNow,
 }) => {
   const { colors } = useTheme();
   const [permission, requestPermission] = useCameraPermissions();
@@ -500,8 +503,16 @@ const FacialVerificationModalContent: React.FC<
               your student identity before starting your exercise assessment.
             </Text>
             <Button
-              title="Grant Camera Access"
-              onPress={requestPermission}
+              title={
+                permission?.canAskAgain === false
+                  ? 'Open Device Settings'
+                  : 'Grant Camera Access'
+              }
+              onPress={
+                permission?.canAskAgain === false
+                  ? () => Linking.openSettings()
+                  : requestPermission
+              }
               variant="primary"
               style={{ marginTop: SPACING.md }}
             />
@@ -856,8 +867,40 @@ const FacialVerificationModalContent: React.FC<
                 </View>
               </View>
 
-              {/* Actions on Exhausted Attempts or Model Error */}
-              {snapshot.stage === 'exhausted' || modelError ? (
+              {/* Actions on Missing Baseline, Exhausted Attempts, or Model Error */}
+              {!hasBaseline ? (
+                <View style={styles.exhaustedActionContainer}>
+                  <Text
+                    style={[
+                      styles.exhaustedNotice,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    No enrolled facial biometric baseline was found for your account. Enroll your face now or request manual instructor review.
+                  </Text>
+                  {onEnrollFaceNow ? (
+                    <Button
+                      title="Enroll Face Now"
+                      variant="primary"
+                      onPress={() => {
+                        stopCameraAndWorker();
+                        onClose();
+                        onEnrollFaceNow();
+                      }}
+                      style={{ marginBottom: SPACING.sm }}
+                    />
+                  ) : null}
+                  <Button
+                    title="Request Teacher Review / Flag Identity"
+                    variant={onEnrollFaceNow ? 'outline' : 'primary'}
+                    onPress={() => {
+                      stopCameraAndWorker();
+                      onBypassVerification();
+                      onClose();
+                    }}
+                  />
+                </View>
+              ) : snapshot.stage === 'exhausted' || modelError ? (
                 <View style={styles.exhaustedActionContainer}>
                   <Text
                     style={[

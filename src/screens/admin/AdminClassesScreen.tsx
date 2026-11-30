@@ -11,12 +11,17 @@ import {
   KeyboardAvoidingView,
   Platform,
   Keyboard,
+  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { UserProfileRecord } from '../../types';
-import { normalizeStudentNumber } from '../../services/backendMappers';
+import {
+  normalizeStudentNumber,
+  validateAdminStudentNumberInput,
+} from '../../services/backendMappers';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
 
@@ -32,6 +37,7 @@ interface ClassItem {
 interface AdminClassesScreenProps {
   classes: ClassItem[];
   students?: UserProfileRecord[];
+  loading?: boolean;
   onCreateClass: (input: {
     code: string;
     name: string;
@@ -62,9 +68,11 @@ interface AdminClassesScreenProps {
 export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
   classes,
   students = [],
+  loading = false,
   onCreateClass,
   onUpdateClass,
   onUpdateStudentProfile,
+  onRefresh,
 }) => {
   const { colors } = useTheme();
   const [search, setSearch] = useState('');
@@ -93,9 +101,19 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
   const [editStudentSection, setEditStudentSection] = useState('');
   const [savingStudentEdit, setSavingStudentEdit] = useState(false);
 
+  const handleCloseCreateModal = () => {
+    if (submitting) return;
+    setCode('PE 1');
+    setName('Movement Enhancement');
+    setSection('');
+    setDepartment('Physical Education Department');
+    setFormError(null);
+    setIsModalOpen(false);
+  };
+
   const filtered = classes.filter((c) => {
     if (!search.trim()) return true;
-    const q = search.toLowerCase();
+    const q = search.trim().toLowerCase();
     return (
       c.section.toLowerCase().includes(q) ||
       c.name.toLowerCase().includes(q) ||
@@ -109,6 +127,7 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
     return students.filter(
       (s) =>
         s.role === 'student' &&
+        (s.approvalStatus || 'approved') === 'approved' &&
         (s.section || 'BSIT 1A - PE 1').trim().toLowerCase() === normalizedTarget
     );
   };
@@ -212,16 +231,26 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
     Keyboard.dismiss();
 
     const trimmedName = editStudentName.trim();
-    const normalizedNumber = normalizeStudentNumber(editStudentNumber);
+    const validation = validateAdminStudentNumberInput(editStudentNumber);
     const trimmedSection = editStudentSection.trim();
 
-    if (!trimmedName || !normalizedNumber || !trimmedSection) {
+    if (!trimmedName || !trimmedSection) {
       Alert.alert(
         'Missing Student Fields',
         'Please provide Full Name, 9-Digit Student Number (e.g. 202310668), and Assigned Section.'
       );
       return;
     }
+
+    if (!validation.valid) {
+      Alert.alert(
+        'Invalid Student Number',
+        validation.error || 'Student Number must be exactly 9 digits (e.g. 202310668).'
+      );
+      return;
+    }
+
+    const normalizedNumber = validation.normalized;
 
     Alert.alert(
       'Confirm Changes',
@@ -317,6 +346,15 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
     ? getEnrolledStudentsForSection(selectedClass.section)
     : [];
 
+  const selectableSections = Array.from(
+    new Set(
+      [
+        ...classes.map((c) => c.section),
+        ...(editStudentSection ? [editStudentSection] : []),
+      ].filter(Boolean)
+    )
+  );
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Search and Action Bar */}
@@ -329,31 +367,54 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
           },
         ]}
       >
-        <View
-          style={[
-            styles.searchBar,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <Feather
-            name="search"
-            size={16}
-            color={colors.textSecondary}
-            style={{ marginRight: 8 }}
-          />
-          <TextInput
-            placeholder="Search class sections, course codes..."
-            placeholderTextColor={colors.textMuted}
-            value={search}
-            onChangeText={setSearch}
-            style={[styles.searchInput, { color: colors.textPrimary }]}
-          />
-          {search ? (
-            <TouchableOpacity onPress={() => setSearch('')}>
-              <Feather name="x" size={16} color={colors.textSecondary} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.xs }}>
+          <View
+            style={[
+              styles.searchBar,
+              {
+                flex: 1,
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Feather
+              name="search"
+              size={16}
+              color={colors.textSecondary}
+              style={{ marginRight: 8 }}
+            />
+            <TextInput
+              placeholder="Search class sections, course codes..."
+              placeholderTextColor={colors.textMuted}
+              value={search}
+              onChangeText={setSearch}
+              style={[styles.searchInput, { color: colors.textPrimary }]}
+            />
+            {search ? (
+              <TouchableOpacity onPress={() => setSearch('')}>
+                <Feather name="x" size={16} color={colors.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          {onRefresh ? (
+            <TouchableOpacity
+              onPress={onRefresh}
+              disabled={loading}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 10,
+                borderRadius: RADIUS.md,
+                backgroundColor: colors.primarySoft,
+                borderWidth: 1,
+                borderColor: colors.primaryBorder,
+              }}
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Feather name="refresh-cw" size={15} color={colors.primary} />
+              )}
             </TouchableOpacity>
           ) : null}
         </View>
@@ -372,6 +433,16 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
       <ScrollView
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         {filtered.length === 0 ? (
           <View style={styles.emptyContainer}>
@@ -391,8 +462,7 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
         ) : (
           filtered.map((c) => {
             const enrolledStudents = getEnrolledStudentsForSection(c.section);
-            const studentDisplayCount =
-              students.length > 0 ? enrolledStudents.length : c.totalStudents;
+            const studentDisplayCount = enrolledStudents.length;
 
             return (
               <TouchableOpacity
@@ -692,13 +762,49 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
                             leftIcon="credit-card"
                             keyboardType="number-pad"
                           />
-                          <Input
-                            label="Assigned Section *"
-                            placeholder="e.g. BSIT 1A - PE 1"
-                            value={editStudentSection}
-                            onChangeText={setEditStudentSection}
-                            leftIcon="users"
-                          />
+                          <Text
+                            style={{
+                              fontSize: 13,
+                              fontWeight: '600',
+                              color: colors.textPrimary,
+                              marginBottom: 6,
+                            }}
+                          >
+                            Assigned Section *
+                          </Text>
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={{ gap: 8, paddingBottom: SPACING.sm }}
+                          >
+                            {selectableSections.map((sec) => {
+                              const isSelected = editStudentSection === sec;
+                              return (
+                                <TouchableOpacity
+                                  key={sec}
+                                  onPress={() => setEditStudentSection(sec)}
+                                  style={{
+                                    paddingHorizontal: 12,
+                                    paddingVertical: 7,
+                                    borderRadius: RADIUS.full,
+                                    borderWidth: 1,
+                                    backgroundColor: isSelected ? colors.primary : colors.surface,
+                                    borderColor: isSelected ? colors.primary : colors.border,
+                                  }}
+                                >
+                                  <Text
+                                    style={{
+                                      fontSize: 12,
+                                      fontWeight: '700',
+                                      color: isSelected ? '#FFFFFF' : colors.textPrimary,
+                                    }}
+                                  >
+                                    {sec}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </ScrollView>
                           <View style={styles.modalFooter}>
                             <Button
                               title="Cancel"
@@ -731,10 +837,7 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
         visible={isModalOpen}
         transparent
         animationType="slide"
-        onRequestClose={() => {
-          setFormError(null);
-          setIsModalOpen(false);
-        }}
+        onRequestClose={handleCloseCreateModal}
       >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
@@ -760,10 +863,8 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
                 </Text>
               </View>
               <TouchableOpacity
-                onPress={() => {
-                  setFormError(null);
-                  setIsModalOpen(false);
-                }}
+                onPress={handleCloseCreateModal}
+                disabled={submitting}
               >
                 <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -850,10 +951,8 @@ export const AdminClassesScreen: React.FC<AdminClassesScreenProps> = ({
                 <Button
                   title="Cancel"
                   variant="outline"
-                  onPress={() => {
-                    setFormError(null);
-                    setIsModalOpen(false);
-                  }}
+                  onPress={handleCloseCreateModal}
+                  disabled={submitting}
                   style={{ flex: 1, marginRight: SPACING.sm }}
                 />
                 <Button

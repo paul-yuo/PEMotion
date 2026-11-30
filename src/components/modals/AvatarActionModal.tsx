@@ -20,6 +20,8 @@ export interface AvatarActionModalProps {
   onRemovePhoto: () => void;
   hasExistingAvatar: boolean;
   loading?: boolean;
+  loadingLabel?: string;
+  activeAction?: 'upload' | 'remove';
 }
 
 export const AvatarActionModal: React.FC<AvatarActionModalProps> = ({
@@ -30,15 +32,22 @@ export const AvatarActionModal: React.FC<AvatarActionModalProps> = ({
   onRemovePhoto,
   hasExistingAvatar,
   loading = false,
+  loadingLabel,
+  activeAction = 'upload',
 }) => {
   const { colors } = useTheme();
+  const resolvedLoadingLabel =
+    loadingLabel ||
+    (activeAction === 'remove' ? 'Removing photo...' : 'Uploading photo...');
 
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!loading) onClose();
+      }}
     >
       <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
         <View
@@ -68,7 +77,7 @@ export const AvatarActionModal: React.FC<AvatarActionModalProps> = ({
                   { color: colors.textSecondary },
                 ]}
               >
-                Uploading photo...
+                {resolvedLoadingLabel}
               </Text>
             </View>
           ) : (

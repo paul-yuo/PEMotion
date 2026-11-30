@@ -49,6 +49,10 @@ import {
   executeActivityInsertWithFallback,
   executeSubmissionUpsertWithFallback,
   mergeCachedActivityRubrics,
+  computeAdminCompletionRatePercent,
+  resolveRubricForSubmission,
+  validateAdminStudentNumberInput,
+  buildTeacherClassAccessUpdatePatch,
 } from '../backendMappers.ts';
 import {
   createAuthStateChangeHandler,
@@ -688,7 +692,7 @@ console.log(
     exerciseType: 'Squat' as const,
     section: 'BSIT 1A - PE 1',
     targetDescription: '20 repetitions',
-    dueDate: '25 Oct 2026',
+    dueDate: '25 Oct 2099',
     status: 'Ongoing' as const,
   };
 
@@ -2670,8 +2674,207 @@ await (async () => {
     );
   }
 
+  // Test 34: Black-Box QA Hardening Invariants (Completion Rate, Class Revocation, Rubric Exact Match, Overdue Gate, 9-Digit Student Number)
+  {
+    // 34.1 Admin completion rate is 0% when 0 submissions exist (never hardcoded 88%)
+    assertEqual(
+      computeAdminCompletionRatePercent([]),
+      0,
+      'Test 34.1a: 0 submissions must compute 0% completion rate'
+    );
+    const sampleSubs: Submission[] = [
+      {
+        id: 's1',
+        activityId: 'a1',
+        studentName: 'Ana',
+        studentInitials: 'AS',
+        section: 'BSIT 1A - PE 1',
+        exercise: 'Squat',
+        submittedDate: '01 Nov 2026',
+        status: 'Graded',
+        preliminaryScore: 90,
+        finalGrade: 92,
+        completedRepsOrDuration: '15 repetitions',
+      },
+      {
+        id: 's2',
+        activityId: 'a2',
+        studentName: 'Ben',
+        studentInitials: 'BC',
+        section: 'BSIT 1A - PE 1',
+        exercise: 'Plank',
+        submittedDate: '02 Nov 2026',
+        status: 'Pending Review',
+        preliminaryScore: 85,
+        completedRepsOrDuration: '30 seconds',
+      },
+    ];
+    assertEqual(
+      computeAdminCompletionRatePercent(sampleSubs),
+      50,
+      'Test 34.1b: 1 graded out of 2 submissions must compute 50%'
+    );
+
+    // 34.2 Revoking teacher class access explicitly clears teacher_id: null on public.classes
+    const assignedClass = {
+      id: 'cls-1',
+      code: 'PE 1',
+      name: 'Movement Enhancement',
+      section: 'BSIT 1A - PE 1',
+      department: 'Physical Education Department',
+      totalStudents: 25,
+      teacherId: 'teacher-abc',
+      embeddedClassRequests: [],
+    };
+    const revokedReq = {
+      id: 'req-1',
+      teacherId: 'teacher-abc',
+      teacherName: 'Prof. Reyes',
+      teacherEmail: 'reyes@cvsu.edu.ph',
+      teacherInitials: 'PR',
+      section: 'BSIT 1A - PE 1',
+      status: 'rejected' as const,
+      requestedAt: '2026-10-01T00:00:00Z',
+    };
+    const revokePatch = buildTeacherClassAccessUpdatePatch(
+      assignedClass,
+      revokedReq,
+      'rejected'
+    );
+    assertEqual(
+      revokePatch.teacher_id,
+      null,
+      'Test 34.2a: Revoking assigned teacher must set teacher_id: null'
+    );
+    const parsedRevokeDesc = JSON.parse(revokePatch.description);
+    assertEqual(
+      parsedRevokeDesc.teacherId,
+      undefined,
+      'Test 34.2b: Revoking assigned teacher must remove teacherId from description JSON'
+    );
+
+    const approvePatch = buildTeacherClassAccessUpdatePatch(
+      { ...assignedClass, teacherId: undefined },
+      { ...revokedReq, status: 'approved' as const },
+      'approved'
+    );
+    assertEqual(
+      approvePatch.teacher_id,
+      'teacher-abc',
+      'Test 34.2c: Approving teacher must assign teacher_id'
+    );
+
+    // 34.3 Two-pass exact activityId rubric resolution beats exerciseType+section collision
+    const rubricA: ActivityRubric = {
+      completionWeight: 80,
+      formWeight: 20,
+      minFormThreshold: 50,
+      presetName: 'Endurance Challenge (80/20)',
+    };
+    const rubricB: ActivityRubric = {
+      completionWeight: 50,
+      formWeight: 50,
+      minFormThreshold: 70,
+      presetName: 'Technique Focus (50/50)',
+    };
+    const actList = [
+      {
+        id: 'act-squat-1',
+        title: 'Squat',
+        exerciseType: 'Squat' as const,
+        section: 'BSIT 1A - PE 1',
+        targetDescription: '15 repetitions',
+        dueDate: '25 Oct 2099',
+        status: 'Ongoing' as const,
+        rubric: rubricA,
+      },
+      {
+        id: 'act-squat-2',
+        title: 'Squat',
+        exerciseType: 'Squat' as const,
+        section: 'BSIT 1A - PE 1',
+        targetDescription: '25 repetitions',
+        dueDate: '30 Oct 2099',
+        status: 'Ongoing' as const,
+        rubric: rubricB,
+      },
+    ];
+    const resolvedForAct2 = resolveRubricForSubmission(
+      { ...sampleSubs[0], activityId: 'act-squat-2', exercise: 'Squat', section: 'BSIT 1A - PE 1' },
+      actList
+    );
+    assertEqual(
+      resolvedForAct2?.presetName,
+      'Technique Focus (50/50)',
+      'Test 34.3: resolveRubricForSubmission must match exact activityId before exerciseType+section'
+    );
+
+    // 34.4 Strictly overdue uncompleted activity is blocked by determineAssessmentEligibility
+    const overdueAct = {
+      id: 'act-overdue',
+      title: 'Push-up',
+      exerciseType: 'Push-up' as const,
+      section: 'BSIT 1A - PE 1',
+      targetDescription: '15 repetitions',
+      dueDate: '01 Jan 2025, 11:59 PM',
+      status: 'Ongoing' as const,
+    };
+    const overdueCheck = determineAssessmentEligibility(
+      overdueAct,
+      null,
+      'student',
+      new Date('2026-11-30T12:00:00Z')
+    );
+    assertEqual(
+      overdueCheck.canStart,
+      false,
+      'Test 34.4a: Overdue activity must block starting assessment'
+    );
+    assertEqual(
+      overdueCheck.reason,
+      'past_due',
+      'Test 34.4b: Overdue activity reason must be past_due'
+    );
+    assertEqual(
+      overdueCheck.buttonTitle,
+      'Past Due — Deadline Passed',
+      'Test 34.4c: Overdue activity button title must indicate past due'
+    );
+
+    // 34.5 Strict 9-digit student number validation before normalization
+    assertEqual(
+      validateAdminStudentNumberInput('202310668').valid,
+      true,
+      'Test 34.5a: 9-digit numeric student number is valid'
+    );
+    assertEqual(
+      validateAdminStudentNumberInput('2023-10668').normalized,
+      '202310668',
+      'Test 34.5b: Hyphenated 9-digit student number strips hyphen and is valid'
+    );
+    assertEqual(
+      validateAdminStudentNumberInput('12345').valid,
+      false,
+      'Test 34.5c: Short 5-digit student number must be rejected'
+    );
+    assertEqual(
+      validateAdminStudentNumberInput('').valid,
+      false,
+      'Test 34.5d: Empty student number must be rejected (never silently defaulted)'
+    );
+    assertEqual(
+      validateAdminStudentNumberInput('2023ABC68').valid,
+      false,
+      'Test 34.5e: Non-numeric student number must be rejected'
+    );
+
+    console.log(
+      '✓ Test 34 passed: Black-box QA hardening invariants verified (completion rate, revocation, rubric lookup, overdue gate, 9-digit validation)'
+    );
+  }
+
   console.log(
-    'ALL PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL, AUTH LIFECYCLE, SCHEMA FALLBACK & CLASS CREATION TESTS PASSED!'
+    'ALL 34 PHASE 3 & PHASE 4 BACKEND, SECURITY, SYNC, APPROVAL, AUTH LIFECYCLE, SCHEMA FALLBACK & QA HARDENING TESTS PASSED!'
   );
 })();
 

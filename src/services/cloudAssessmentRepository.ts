@@ -4,6 +4,7 @@ import {
   AdminClassInput,
   AdminClassModel,
   buildSubmissionUpsertPayloads,
+  buildTeacherClassAccessUpdatePatch,
   computeInitials,
   computeStudentNotificationCount,
   deduplicateActivityRows,
@@ -1022,6 +1023,88 @@ export const CloudAssessmentRepository = {
   },
 
   /**
+   * Public/unauthenticated-safe class section list for student registration.
+   * Queries `public.classes` (and optional `get_public_class_sections` RPC if RLS blocks anon),
+   * merges with locally persisted Admin classes (`@pemotion/admin_custom_classes_v1`) and
+   * canonical campus defaults.
+   */
+  async fetchPublicClassSections(): Promise<string[]> {
+    const canonicalDefaults = [
+      'BSIT 1A - PE 1',
+      'BSIT 1B - PE 1',
+      'BSCS 1A - PE 1',
+      'BSEMC 1A - PE 1',
+    ];
+    const collected: string[] = [];
+
+    try {
+      const localClasses = await this.getLocalCustomClasses();
+      for (const cls of localClasses) {
+        if (cls.section && cls.section.trim()) {
+          collected.push(cls.section.trim());
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    try {
+      assertSupabaseConfigured();
+      const { data, error } = await supabase
+        .from('classes')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (!error && Array.isArray(data) && data.length > 0) {
+        for (const row of data) {
+          const mapped = mapClassRowToAdminClassModel(
+            row as Record<string, unknown>
+          );
+          if (mapped.section && mapped.section.trim()) {
+            collected.push(mapped.section.trim());
+          }
+        }
+      } else {
+        // Optional SECURITY DEFINER RPC fallback when anon RLS blocks direct SELECT on classes
+        try {
+          const { data: rpcData, error: rpcError } = await supabase.rpc(
+            'get_public_class_sections'
+          );
+          if (!rpcError && Array.isArray(rpcData)) {
+            for (const item of rpcData) {
+              const sec =
+                typeof item === 'string'
+                  ? item
+                  : typeof (item as Record<string, unknown>)?.section === 'string'
+                  ? String((item as Record<string, unknown>).section)
+                  : '';
+              if (sec.trim()) {
+                collected.push(sec.trim());
+              }
+            }
+          }
+        } catch {
+          // Optional RPC not deployed
+        }
+      }
+    } catch {
+      // Offline or unconfigured — fall back to local + canonical defaults
+    }
+
+    const seenLower = new Set<string>();
+    const uniqueSections: string[] = [];
+    for (const sec of [...collected, ...canonicalDefaults]) {
+      const normalized = sec.trim().toLowerCase();
+      if (normalized && !seenLower.has(normalized)) {
+        seenLower.add(normalized);
+        uniqueSections.push(sec.trim());
+      }
+    }
+
+    return uniqueSections;
+  },
+
+  /**
    * Admin action: Creates a new class section in public.classes with validation,
    * duplicate section prevention, authorization verification, RPC support, and RLS fallback.
    */
@@ -1230,15 +1313,47 @@ export const CloudAssessmentRepository = {
       );
     }
 
+    // Fetch existing class metadata so renaming does NOT wipe teacherId or embedded classRequests
+    let existingTeacherId: string | undefined;
+    let existingClassRequests: TeacherClassAccessRequest[] = [];
+    const prevSection = (updates.previousSection || '').trim();
+    try {
+      const { data: existingRow } = await supabase
+        .from('classes')
+        .select('*')
+        .eq('id', classId)
+        .maybeSingle();
+      if (existingRow) {
+        const mappedExisting = mapClassRowToAdminClassModel(
+          existingRow as Record<string, unknown>
+        );
+        existingTeacherId = mappedExisting.teacherId;
+        existingClassRequests = (mappedExisting.embeddedClassRequests || []).map(
+          (req) =>
+            prevSection &&
+            req.section.trim().toLowerCase() === prevSection.toLowerCase()
+              ? { ...req, section }
+              : req
+        );
+      }
+    } catch {
+      // Non-fatal
+    }
+
     const descriptionJson = JSON.stringify({
       code,
       subjectName: name,
       section,
       department,
       totalStudents: 30,
+      ...(existingTeacherId ? { teacherId: existingTeacherId } : {}),
+      ...(existingClassRequests.length > 0
+        ? { classRequests: existingClassRequests }
+        : {}),
     });
 
     // Attempt 1: Try the SECURITY DEFINER RPC `admin_update_class_section`
+    let updatedModel: AdminClassModel | null = null;
     try {
       const { data: rpcData, error: rpcError } = await supabase.rpc(
         'admin_update_class_section',
@@ -1253,62 +1368,86 @@ export const CloudAssessmentRepository = {
       );
 
       if (!rpcError && rpcData) {
-        const rpcModel = mapClassRowToAdminClassModel(
+        updatedModel = mapClassRowToAdminClassModel(
           rpcData as Record<string, unknown>
         );
-        await this.upsertLocalCustomClass(rpcModel, updates.previousSection);
-        return rpcModel;
       }
     } catch {
       // Fall through to standard update if RPC is not deployed
     }
 
-    const { data, error } = await supabase
-      .from('classes')
-      .update({
-        code,
-        name,
-        section,
-        department,
-        description: descriptionJson,
-      })
-      .eq('id', classId)
-      .select('*')
-      .single();
+    if (!updatedModel) {
+      const { data, error } = await supabase
+        .from('classes')
+        .update({
+          code,
+          name,
+          section,
+          department,
+          description: descriptionJson,
+        })
+        .eq('id', classId)
+        .select('*')
+        .single();
 
-    let updatedModel: AdminClassModel | null = null;
+      if (!error && data) {
+        updatedModel = mapClassRowToAdminClassModel(
+          data as Record<string, unknown>
+        );
+      } else {
+        const errorMsg = (error?.message || '').toLowerCase();
+        const isLegacyColumnError =
+          errorMsg.includes('column') ||
+          errorMsg.includes('schema cache') ||
+          error?.code === 'PGRST204' ||
+          error?.code === '42703';
 
-    if (!error && data) {
-      updatedModel = mapClassRowToAdminClassModel(data as Record<string, unknown>);
-    } else {
-      const errorMsg = (error?.message || '').toLowerCase();
-      const isLegacyColumnError =
-        errorMsg.includes('column') ||
-        errorMsg.includes('schema cache') ||
-        error?.code === 'PGRST204' ||
-        error?.code === '42703';
+        if (isLegacyColumnError) {
+          const fallbackUpdate = await supabase
+            .from('classes')
+            .update({
+              name: section,
+              description: descriptionJson,
+            })
+            .eq('id', classId)
+            .select('*')
+            .single();
 
-      if (isLegacyColumnError) {
-        const fallbackUpdate = await supabase
-          .from('classes')
-          .update({
-            name: section,
-            description: descriptionJson,
-          })
-          .eq('id', classId)
-          .select('*')
-          .single();
-
-        if (!fallbackUpdate.error && fallbackUpdate.data) {
-          updatedModel = mapClassRowToAdminClassModel(
-            fallbackUpdate.data as Record<string, unknown>
-          );
+          if (!fallbackUpdate.error && fallbackUpdate.data) {
+            updatedModel = mapClassRowToAdminClassModel(
+              fallbackUpdate.data as Record<string, unknown>
+            );
+          } else if (
+            isRlsPolicyViolationError(
+              fallbackUpdate.error?.message,
+              fallbackUpdate.error?.code
+            ) ||
+            fallbackUpdate.error?.code === 'PGRST116'
+          ) {
+            updatedModel = {
+              id: classId,
+              code,
+              name,
+              section,
+              department,
+              totalStudents: 30,
+              ...(existingTeacherId ? { teacherId: existingTeacherId } : {}),
+              ...(existingClassRequests.length > 0
+                ? { embeddedClassRequests: existingClassRequests }
+                : {}),
+            };
+          } else {
+            throw new Error(
+              `Failed to update class: ${
+                fallbackUpdate.error?.message ||
+                error?.message ||
+                'Unknown database error'
+              }`
+            );
+          }
         } else if (
-          isRlsPolicyViolationError(
-            fallbackUpdate.error?.message,
-            fallbackUpdate.error?.code
-          ) ||
-          fallbackUpdate.error?.code === 'PGRST116'
+          isRlsPolicyViolationError(error?.message, error?.code) ||
+          error?.code === 'PGRST116'
         ) {
           updatedModel = {
             id: classId,
@@ -1317,36 +1456,21 @@ export const CloudAssessmentRepository = {
             section,
             department,
             totalStudents: 30,
+            ...(existingTeacherId ? { teacherId: existingTeacherId } : {}),
+            ...(existingClassRequests.length > 0
+              ? { embeddedClassRequests: existingClassRequests }
+              : {}),
           };
         } else {
           throw new Error(
-            `Failed to update class: ${
-              fallbackUpdate.error?.message || error?.message || 'Unknown database error'
-            }`
+            `Failed to update class: ${error?.message || 'Unknown database error'}`
           );
         }
-      } else if (
-        isRlsPolicyViolationError(error?.message, error?.code) ||
-        error?.code === 'PGRST116'
-      ) {
-        updatedModel = {
-          id: classId,
-          code,
-          name,
-          section,
-          department,
-          totalStudents: 30,
-        };
-      } else {
-        throw new Error(
-          `Failed to update class: ${error?.message || 'Unknown database error'}`
-        );
       }
     }
 
     await this.upsertLocalCustomClass(updatedModel, updates.previousSection);
 
-    const prevSection = (updates.previousSection || '').trim();
     if (prevSection && prevSection !== section) {
       try {
         await supabase
@@ -1363,6 +1487,36 @@ export const CloudAssessmentRepository = {
           .eq('section', prevSection);
       } catch {
         // Ignore cascade failure
+      }
+      try {
+        await supabase
+          .from('submissions')
+          .update({ section })
+          .eq('section', prevSection);
+      } catch {
+        // Ignore cascade failure
+      }
+      try {
+        await supabase
+          .from('teacher_class_requests')
+          .update({ section })
+          .eq('section', prevSection);
+      } catch {
+        // Ignore cascade failure
+      }
+      try {
+        const localReqs = await this.getLocalTeacherClassRequests();
+        const renamedReqs = localReqs.map((r) =>
+          r.section.trim().toLowerCase() === prevSection.toLowerCase()
+            ? { ...r, section }
+            : r
+        );
+        await AsyncStorage.setItem(
+          TEACHER_CLASS_REQUESTS_KEY,
+          JSON.stringify(renamedReqs)
+        );
+      } catch {
+        // Ignore local cascade failure
       }
     }
 
@@ -1691,35 +1845,15 @@ export const CloudAssessmentRepository = {
           const mappedClass = mapClassRowToAdminClassModel(
             targetRow as Record<string, unknown>
           );
-          const mergedEmbedded = mergeTeacherClassRequests(
-            mappedClass.embeddedClassRequests || [],
-            [updatedReq]
+          const classUpdatePatch = buildTeacherClassAccessUpdatePatch(
+            mappedClass,
+            updatedReq,
+            status
           );
-          const nextTeacherId =
-            status === 'approved'
-              ? updatedReq.teacherId
-              : mappedClass.teacherId === updatedReq.teacherId
-              ? undefined
-              : mappedClass.teacherId;
-
-          const updatedDesc = JSON.stringify({
-            code: mappedClass.code,
-            subjectName: mappedClass.name,
-            section: mappedClass.section,
-            department: mappedClass.department,
-            totalStudents: mappedClass.totalStudents,
-            teacherId: nextTeacherId,
-            classRequests: mergedEmbedded,
-          });
 
           await supabase
             .from('classes')
-            .update({
-              description: updatedDesc,
-              ...(status === 'approved' && updatedReq.teacherId
-                ? { teacher_id: updatedReq.teacherId }
-                : {}),
-            })
+            .update(classUpdatePatch)
             .eq('id', mappedClass.id);
         }
       }

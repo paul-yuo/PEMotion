@@ -25,6 +25,7 @@ import { AvatarService } from '../../services/avatarService';
 interface AdminProfileScreenProps {
   adminProfile: AdminProfile;
   isConfigured: boolean;
+  isOffline?: boolean;
   onLogout: () => void;
   onChangePassword?: (newPassword: string) => Promise<void>;
   onUpdateAvatar?: (avatarUrl: string | null) => void;
@@ -33,6 +34,7 @@ interface AdminProfileScreenProps {
 export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
   adminProfile,
   isConfigured,
+  isOffline = false,
   onLogout,
   onChangePassword,
   onUpdateAvatar,
@@ -40,10 +42,18 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
   const { colors, isDark } = useTheme();
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [avatarAction, setAvatarAction] = useState<'upload' | 'remove'>('upload');
   const [isPassModalOpen, setIsPassModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPass, setSavingPass] = useState(false);
+
+  const handleClosePassModal = () => {
+    if (savingPass) return;
+    setIsPassModalOpen(false);
+    setNewPassword('');
+    setConfirmPassword('');
+  };
 
   const handleSavePassword = async () => {
     if (!newPassword || newPassword.length < 6) {
@@ -74,6 +84,8 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
   };
 
   const handleTakePhoto = async () => {
+    setIsAvatarModalOpen(false);
+    setAvatarAction('upload');
     try {
       const imageResult = await AvatarService.captureFromCamera();
       if (!imageResult) return;
@@ -87,11 +99,12 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
     } finally {
       setIsUploadingAvatar(false);
-      setIsAvatarModalOpen(false);
     }
   };
 
   const handleChooseGallery = async () => {
+    setIsAvatarModalOpen(false);
+    setAvatarAction('upload');
     try {
       const imageResult = await AvatarService.pickFromGallery();
       if (!imageResult) return;
@@ -105,11 +118,11 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
     } finally {
       setIsUploadingAvatar(false);
-      setIsAvatarModalOpen(false);
     }
   };
 
   const handleRemovePhoto = async () => {
+    setIsAvatarModalOpen(false);
     Alert.alert(
       'Remove Photo',
       'Are you sure you want to remove your profile photo and revert to your initials?',
@@ -119,6 +132,7 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
           text: 'Remove',
           style: 'destructive',
           onPress: async () => {
+            setAvatarAction('remove');
             try {
               setIsUploadingAvatar(true);
               if (adminProfile.id) {
@@ -130,7 +144,6 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
               Alert.alert('Error', err instanceof Error ? err.message : 'Unable to remove photo.');
             } finally {
               setIsUploadingAvatar(false);
-              setIsAvatarModalOpen(false);
             }
           },
         },
@@ -158,6 +171,30 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
       ]
     );
   };
+
+  const backendStatusColor = !isConfigured
+    ? isDark
+      ? '#F87171'
+      : '#DC2626'
+    : isOffline
+    ? isDark
+      ? '#FBBF24'
+      : '#D97706'
+    : isDark
+    ? '#34D399'
+    : '#059669';
+
+  const backendStatusIcon: 'check-circle' | 'wifi-off' | 'alert-circle' = !isConfigured
+    ? 'alert-circle'
+    : isOffline
+    ? 'wifi-off'
+    : 'check-circle';
+
+  const backendStatusLabel = !isConfigured
+    ? 'Offline / Unconfigured'
+    : isOffline
+    ? 'Offline — Using Local Cache'
+    : 'Connected & Synchronized';
 
   return (
     <ScrollView
@@ -268,20 +305,15 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
       >
         <View style={styles.infoRow}>
           <Feather
-            name={isConfigured ? 'check-circle' : 'alert-circle'}
+            name={backendStatusIcon}
             size={16}
-            color={isConfigured ? (isDark ? '#34D399' : '#059669') : (isDark ? '#F87171' : '#DC2626')}
+            color={backendStatusColor}
             style={{ marginRight: 12 }}
           />
           <View style={{ flex: 1 }}>
             <Text style={[styles.infoLabel, { color: colors.textMuted }]}>Supabase Backend</Text>
-            <Text
-              style={[
-                styles.infoValue,
-                { color: isConfigured ? (isDark ? '#34D399' : '#059669') : (isDark ? '#F87171' : '#DC2626') },
-              ]}
-            >
-              {isConfigured ? 'Connected & Synchronized' : 'Offline / Unconfigured'}
+            <Text style={[styles.infoValue, { color: backendStatusColor }]}>
+              {backendStatusLabel}
             </Text>
           </View>
         </View>
@@ -327,7 +359,7 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
         visible={isPassModalOpen}
         transparent
         animationType="slide"
-        onRequestClose={() => setIsPassModalOpen(false)}
+        onRequestClose={handleClosePassModal}
       >
         <KeyboardAvoidingView
           style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
@@ -339,8 +371,9 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
                 Change Account Password
               </Text>
               <TouchableOpacity
-                onPress={() => setIsPassModalOpen(false)}
-                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}
+                onPress={handleClosePassModal}
+                disabled={savingPass}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle, opacity: savingPass ? 0.45 : 1 }]}
               >
                 <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -374,7 +407,8 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
                 <Button
                   title="Cancel"
                   variant="outline"
-                  onPress={() => setIsPassModalOpen(false)}
+                  onPress={handleClosePassModal}
+                  disabled={savingPass}
                   style={{ flex: 1, marginRight: SPACING.sm }}
                 />
                 <Button
@@ -398,6 +432,7 @@ export const AdminProfileScreen: React.FC<AdminProfileScreenProps> = ({
         onRemovePhoto={handleRemovePhoto}
         hasExistingAvatar={Boolean(adminProfile.avatarUrl)}
         loading={isUploadingAvatar}
+        activeAction={avatarAction}
       />
     </ScrollView>
   );

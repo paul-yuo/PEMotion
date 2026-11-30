@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Linking,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { COLORS, SPACING } from '../constants/theme';
@@ -34,7 +35,9 @@ import {
 import { CloudAssessmentRepository } from '../services/cloudAssessmentRepository';
 import {
   AdminClassModel,
-  computeStudentNotificationCount,
+  computeAdminCompletionRatePercent,
+  isTeacherAuthorizedForSection,
+  resolveRubricForSubmission,
 } from '../services/backendMappers';
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
@@ -78,6 +81,9 @@ function isNetworkFailure(err: unknown): boolean {
   );
 }
 
+const getSeenNotificationsKey = (userId: string) =>
+  `@pemotion/seen_notifications_v1:${userId}`;
+
 export const AppNavigator: React.FC = () => {
   const { colors, isDark } = useTheme();
 
@@ -92,12 +98,17 @@ export const AppNavigator: React.FC = () => {
     useState<UserRole>('student');
   const [isRecoveryFlow, setIsRecoveryFlow] = useState(false);
 
-  // Tab State
+  // Tab & Deep Navigation State
   const [studentTab, setStudentTab] = useState('home');
+  const [studentActivitiesFilter, setStudentActivitiesFilter] = useState<
+    string | undefined
+  >(undefined);
   const [teacherTab, setTeacherTab] = useState('home');
   const [adminTab, setAdminTab] = useState<
     'dashboard' | 'approvals' | 'faculty' | 'classes' | 'profile'
   >('dashboard');
+  const [adminApprovalsInitialCategory, setAdminApprovalsInitialCategory] =
+    useState<'accounts' | 'class_requests' | undefined>(undefined);
 
   // Admin & Teacher Class Access Data State
   const [adminProfilesList, setAdminProfilesList] = useState<UserProfileRecord[]>([]);
@@ -117,11 +128,18 @@ export const AppNavigator: React.FC = () => {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [isOfflineCached, setIsOfflineCached] = useState(false);
 
+  // Notification Seen State
+  const [seenNotificationIds, setSeenNotificationIds] = useState<Set<string>>(
+    new Set()
+  );
+
   // Modal States
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(
     null
   );
   const [isCreateActivityOpen, setIsCreateActivityOpen] = useState(false);
+  const [createActivityInitialSection, setCreateActivityInitialSection] =
+    useState<string | undefined>(undefined);
   const [selectedSubmission, setSelectedSubmission] =
     useState<Submission | null>(null);
   const [assessmentActivity, setAssessmentActivity] = useState<Activity | null>(
@@ -130,6 +148,8 @@ export const AppNavigator: React.FC = () => {
   const [verifyingActivity, setVerifyingActivity] = useState<Activity | null>(
     null
   );
+  const [pendingAssessmentActivity, setPendingAssessmentActivity] =
+    useState<Activity | null>(null);
   const [isEnrollmentGateOpen, setIsEnrollmentGateOpen] = useState(false);
   const [activeVerificationMetrics, setActiveVerificationMetrics] = useState<{
     status: 'verified' | 'failed' | 'bypassed_review';
@@ -271,7 +291,75 @@ export const AppNavigator: React.FC = () => {
     []
   );
 
-  // Auth Handler declared before startup useEffect so deep-link confirmation can call it cleanly
+  // Hydrate locally cached facial biometric embedding & retry cloud sync in background
+  const hydrateLocalBiometrics = useCallback(
+    async (profile: UserProfileRecord) => {
+      if (!profile.id || profile.role !== 'student') return;
+      if (profile.isFaceEnrolled && profile.faceEmbedding && profile.faceEmbedding.length > 0) {
+        return;
+      }
+      try {
+        const localEmb = await FacialVerificationEngine.getLocalEnrolledEmbedding(
+          profile.id
+        );
+        if (localEmb && localEmb.length > 0) {
+          setAuthenticatedProfile((prev) =>
+            prev && prev.id === profile.id
+              ? {
+                  ...prev,
+                  faceEmbedding: localEmb,
+                  isFaceEnrolled: true,
+                }
+              : prev
+          );
+          AuthService.updateFaceBiometrics(profile.id, localEmb).catch(() => {
+            // Will retry on next session if offline
+          });
+        }
+      } catch {
+        // Non-fatal
+      }
+    },
+    []
+  );
+
+  // Load persisted seen notification IDs when authenticated user changes
+  useEffect(() => {
+    let active = true;
+    const userId = authenticatedProfile?.id;
+    if (!userId) {
+      return;
+    }
+    AsyncStorage.getItem(getSeenNotificationsKey(userId))
+      .then((raw) => {
+        if (!active) return;
+        if (!raw) {
+          setSeenNotificationIds(new Set());
+          return;
+        }
+        const parsed = JSON.parse(raw);
+        setSeenNotificationIds(
+          Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set()
+        );
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, [authenticatedProfile?.id]);
+
+  // Refresh public class sections whenever navigating to RegisterScreen
+  useEffect(() => {
+    if (authScreen === 'register') {
+      CloudAssessmentRepository.fetchPublicClassSections()
+        .then(setAvailableClasses)
+        .catch(() => {});
+    }
+  }, [authScreen]);
+
+  // Auth Handler (declared before startup effect so deep-link callback references a stable function)
   const handleAuthenticated = useCallback(
     (profile: UserProfileRecord) => {
       const access = evaluateAccountAccess(profile);
@@ -280,6 +368,7 @@ export const AppNavigator: React.FC = () => {
         return;
       }
       setAuthenticatedProfile(profile);
+      hydrateLocalBiometrics(profile);
       setLoginRolePreference(profile.role);
       if (profile.role === 'student') {
         setStudentTab('home');
@@ -290,13 +379,22 @@ export const AppNavigator: React.FC = () => {
       }
       syncWorkspaceWithCloud(profile);
     },
-    [syncWorkspaceWithCloud]
+    [hydrateLocalBiometrics, syncWorkspaceWithCloud]
   );
 
   // Restore Supabase session & attach AppState listener on startup
   useEffect(() => {
     let mounted = true;
     setupSupabaseAuthAppStateListener();
+
+    // Preload public class sections for RegisterScreen picker
+    CloudAssessmentRepository.fetchPublicClassSections()
+      .then((sections) => {
+        if (mounted && sections.length > 0) {
+          setAvailableClasses(sections);
+        }
+      })
+      .catch(() => {});
 
     const configStatus = checkSupabaseConfig();
     if (!configStatus.isConfigured) {
@@ -308,6 +406,7 @@ export const AppNavigator: React.FC = () => {
         if (!mounted) return;
         if (profile && evaluateAccountAccess(profile).allowed) {
           setAuthenticatedProfile(profile);
+          hydrateLocalBiometrics(profile);
           syncWorkspaceWithCloud(profile);
         } else {
           setAuthenticatedProfile(null);
@@ -337,17 +436,18 @@ export const AppNavigator: React.FC = () => {
         setAdminFacultyList([]);
         setAdminClassesList([]);
         setTeacherClassRequests([]);
-        setAvailableClasses([]);
         setSelectedActivity(null);
         setSelectedSubmission(null);
         setAssessmentActivity(null);
         setVerifyingActivity(null);
+        setPendingAssessmentActivity(null);
         setIsCreateActivityOpen(false);
         setIsEnrollmentGateOpen(false);
         setIsNotificationsOpen(false);
         setActiveVerificationMetrics({ status: 'verified' });
         setPendingSyncCount(0);
         setSyncError(null);
+        setSeenNotificationIds(new Set());
         return;
       }
 
@@ -509,7 +609,7 @@ export const AppNavigator: React.FC = () => {
       unsubscribe();
       linkingSub.remove();
     };
-  }, [syncWorkspaceWithCloud, handleAuthenticated]);
+  }, [syncWorkspaceWithCloud, hydrateLocalBiometrics, handleAuthenticated]);
 
   const handleLoginSubmit = async (params: {
     email: string;
@@ -650,8 +750,16 @@ export const AppNavigator: React.FC = () => {
       department
     );
     if (authenticatedProfile) {
-      const refreshedFaculty = await CloudAssessmentRepository.fetchFaculty();
-      setAdminFacultyList(refreshedFaculty);
+      const [facultyRes, profilesRes] = await Promise.allSettled([
+        CloudAssessmentRepository.fetchFaculty(),
+        AuthService.fetchProfilesForApproval(),
+      ]);
+      if (facultyRes.status === 'fulfilled') {
+        setAdminFacultyList(facultyRes.value);
+      }
+      if (profilesRes.status === 'fulfilled') {
+        setAdminProfilesList(profilesRes.value);
+      }
     }
   };
 
@@ -720,6 +828,16 @@ export const AppNavigator: React.FC = () => {
       setStudentActivities((prev) =>
         prev.map((a) =>
           a.section.trim() === prevSec ? { ...a, section: updated.section } : a
+        )
+      );
+      setSubmissions((prev) =>
+        prev.map((s) =>
+          s.section.trim() === prevSec ? { ...s, section: updated.section } : s
+        )
+      );
+      setTeacherClassRequests((prev) =>
+        prev.map((r) =>
+          r.section.trim() === prevSec ? { ...r, section: updated.section } : r
         )
       );
     }
@@ -791,7 +909,6 @@ export const AppNavigator: React.FC = () => {
       setAdminFacultyList([]);
       setAdminClassesList([]);
       setTeacherClassRequests([]);
-      setAvailableClasses([]);
       setSelectedActivity(null);
       setSelectedSubmission(null);
       setAssessmentActivity(null);
@@ -802,6 +919,7 @@ export const AppNavigator: React.FC = () => {
       setActiveVerificationMetrics({ status: 'verified' });
       setPendingSyncCount(0);
       setSyncError(null);
+      setPendingAssessmentActivity(null);
       setAuthScreen('login');
     }
   };
@@ -810,11 +928,26 @@ export const AppNavigator: React.FC = () => {
     setIsNotificationsOpen(true);
   };
 
+  const checkTeacherSectionPermission = (section: string): boolean => {
+    if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
+      return false;
+    }
+    if (adminClassesList.length === 0 && teacherClassRequests.length === 0) {
+      return true;
+    }
+    return isTeacherAuthorizedForSection(
+      section,
+      authenticatedProfile,
+      adminClassesList,
+      teacherClassRequests
+    );
+  };
+
   // Teacher Activity Management Handlers
-  const handleCreateActivity = async (newAct: Activity) => {
+  const handleCreateActivity = async (newAct: Activity): Promise<boolean> => {
     if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
       Alert.alert('Access Denied', 'Only instructors can create activities.');
-      return;
+      return false;
     }
 
     try {
@@ -849,6 +982,7 @@ export const AppNavigator: React.FC = () => {
         'Activity Published',
         `"${created.title}" has been saved to Supabase and assigned to ${created.section}.`
       );
+      return true;
     } catch (err) {
       Alert.alert(
         'Failed to Create Activity',
@@ -856,11 +990,19 @@ export const AppNavigator: React.FC = () => {
           ? err.message
           : 'Could not save activity to Supabase.'
       );
+      return false;
     }
   };
 
   const handleToggleActivityStatus = async (activity: Activity) => {
     if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
+      return;
+    }
+    if (!checkTeacherSectionPermission(activity.section)) {
+      Alert.alert(
+        'Section Access Required',
+        `You are no longer assigned to "${activity.section}" and cannot modify its activities.`
+      );
       return;
     }
     const nextStatus = activity.status === 'Closed' ? 'Ongoing' : 'Closed';
@@ -869,9 +1011,25 @@ export const AppNavigator: React.FC = () => {
         activity.id,
         nextStatus
       );
-      setTeacherActivities((prev) =>
-        prev.map((a) => (a.id === activity.id ? updatedAct : a))
-      );
+      const mergedAct: Activity = {
+        ...activity,
+        ...updatedAct,
+        submittedCount: activity.submittedCount,
+        totalStudents: activity.totalStudents,
+        rubric: updatedAct.rubric || activity.rubric,
+      };
+      setTeacherActivities((prev) => {
+        const updatedList = prev.map((a) =>
+          a.id === activity.id ? mergedAct : a
+        );
+        CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
+          studentActivities,
+          teacherActivities: updatedList,
+          submissions,
+          cachedAtIso: new Date().toISOString(),
+        });
+        return updatedList;
+      });
       Alert.alert(
         'Activity Updated',
         `"${activity.title}" is now marked as ${nextStatus}.`
@@ -890,9 +1048,25 @@ export const AppNavigator: React.FC = () => {
     if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
       return;
     }
+    if (!checkTeacherSectionPermission(activity.section)) {
+      Alert.alert(
+        'Section Access Required',
+        `You are no longer assigned to "${activity.section}" and cannot delete its activities.`
+      );
+      return;
+    }
     try {
       await CloudAssessmentRepository.deleteActivity(activity.id);
-      setTeacherActivities((prev) => prev.filter((a) => a.id !== activity.id));
+      setTeacherActivities((prev) => {
+        const updatedList = prev.filter((a) => a.id !== activity.id);
+        CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
+          studentActivities,
+          teacherActivities: updatedList,
+          submissions,
+          cachedAtIso: new Date().toISOString(),
+        });
+        return updatedList;
+      });
       setStudentActivities((prev) => prev.filter((a) => a.id !== activity.id));
       Alert.alert(
         'Activity Deleted',
@@ -957,6 +1131,7 @@ export const AppNavigator: React.FC = () => {
           {
             text: 'Enroll Now',
             onPress: () => {
+              setPendingAssessmentActivity(activity);
               setIsEnrollmentGateOpen(true);
             },
           },
@@ -996,11 +1171,11 @@ export const AppNavigator: React.FC = () => {
     repsOrDuration: string,
     score: number,
     sessionMetrics: ExerciseSessionMetrics
-  ) => {
-    if (!authenticatedProfile) return;
+  ): Promise<boolean> => {
+    if (!authenticatedProfile) return false;
 
     const act = studentActivities.find((a) => a.id === activityId);
-    if (!act) return;
+    if (!act) return false;
 
     const clientSubmissionUuid =
       CloudAssessmentRepository.generateClientUuid();
@@ -1039,6 +1214,7 @@ export const AppNavigator: React.FC = () => {
         'Assessment Synced to Cloud',
         `Completed: ${repsOrDuration}\nPreliminary Score: ${score}/100 (Form Accuracy: ${sessionMetrics.formAccuracyPercent}%)\n\nSaved to Supabase and submitted for instructor grading.`
       );
+      return true;
     } catch (err) {
       if (isNetworkFailure(err)) {
         const queuedSub =
@@ -1079,6 +1255,7 @@ export const AppNavigator: React.FC = () => {
           'Saved to Offline Sync Queue',
           `Completed: ${repsOrDuration}\nPreliminary Score: ${score}/100\n\nNetwork connection was unavailable. Your assessment is safely queued on this device and will upload automatically when you reconnect.`
         );
+        return true;
       } else {
         Alert.alert(
           'Submission Error',
@@ -1086,6 +1263,7 @@ export const AppNavigator: React.FC = () => {
             ? err.message
             : 'Could not save your exercise submission to Supabase.'
         );
+        return false;
       }
     }
   };
@@ -1097,41 +1275,38 @@ export const AppNavigator: React.FC = () => {
     feedback: string
   ) => {
     if (!authenticatedProfile || authenticatedProfile.role !== 'teacher') {
-      Alert.alert('Access Denied', 'Only instructors can approve final grades.');
-      return;
+      throw new Error('Only instructors can approve final grades.');
     }
 
-    try {
-      const graded = await CloudAssessmentRepository.gradeSubmission(
-        authenticatedProfile,
-        submissionId,
-        finalGrade,
-        feedback
-      );
-
-      const updatedSubmissions = submissions.map((sub) =>
-        sub.id === submissionId ? graded : sub
-      );
-      setSubmissions(updatedSubmissions);
-      await CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
-        studentActivities,
-        teacherActivities,
-        submissions: updatedSubmissions,
-        cachedAtIso: new Date().toISOString(),
-      });
-
-      Alert.alert(
-        'Grade Approved',
-        `Official final grade of ${finalGrade}/100 saved to Supabase.`
-      );
-    } catch (err) {
-      Alert.alert(
-        'Grading Error',
-        err instanceof Error
-          ? err.message
-          : 'Could not save final grade to Supabase.'
+    const targetSub = submissions.find((s) => s.id === submissionId);
+    if (targetSub && !checkTeacherSectionPermission(targetSub.section)) {
+      throw new Error(
+        `You are no longer assigned to "${targetSub.section}" and cannot grade its submissions.`
       );
     }
+
+    const graded = await CloudAssessmentRepository.gradeSubmission(
+      authenticatedProfile,
+      submissionId,
+      finalGrade,
+      feedback
+    );
+
+    const updatedSubmissions = submissions.map((sub) =>
+      sub.id === submissionId ? graded : sub
+    );
+    setSubmissions(updatedSubmissions);
+    await CloudAssessmentRepository.writeUserCache(authenticatedProfile.id, {
+      studentActivities,
+      teacherActivities,
+      submissions: updatedSubmissions,
+      cachedAtIso: new Date().toISOString(),
+    });
+
+    Alert.alert(
+      'Grade Approved',
+      `Official final grade of ${finalGrade}/100 saved to Supabase.`
+    );
   };
 
   // Render Startup Session Restore Screen
@@ -1221,7 +1396,55 @@ export const AppNavigator: React.FC = () => {
     }
   };
 
-  // Notification Counts & Categorized Subsets
+  // Approved sections for Teacher role
+  const allKnownSections = Array.from(
+    new Set([
+      ...availableClasses,
+      ...adminClassesList.map((c) => c.section),
+      ...teacherClassRequests.map((r) => r.section),
+    ].filter(Boolean))
+  );
+
+  const approvedTeacherSections =
+    activeRole === 'teacher'
+      ? allKnownSections.filter((sec) =>
+          isTeacherAuthorizedForSection(
+            sec,
+            authenticatedProfile,
+            adminClassesList,
+            teacherClassRequests
+          )
+        )
+      : [];
+
+  const hasTeacherSectionMetadata =
+    adminClassesList.length > 0 || teacherClassRequests.length > 0;
+
+  const scopedTeacherActivities =
+    activeRole === 'teacher' && hasTeacherSectionMetadata
+      ? teacherActivities.filter((a) =>
+          isTeacherAuthorizedForSection(
+            a.section,
+            authenticatedProfile,
+            adminClassesList,
+            teacherClassRequests
+          )
+        )
+      : teacherActivities;
+
+  const scopedTeacherSubmissions =
+    activeRole === 'teacher' && hasTeacherSectionMetadata
+      ? submissions.filter((s) =>
+          isTeacherAuthorizedForSection(
+            s.section,
+            authenticatedProfile,
+            adminClassesList,
+            teacherClassRequests
+          )
+        )
+      : submissions;
+
+  // Notification Counts & Categorized Subsets (with persisted seen tracking)
   const studentPendingActivities = studentActivities.filter(
     (a) => !a.isCompletedByStudent && a.status !== 'Closed'
   );
@@ -1231,15 +1454,21 @@ export const AppNavigator: React.FC = () => {
   );
 
   const studentGradedSubmissions = submissions.filter(
-    (s) => s.status === 'Graded'
+    (s) =>
+      s.status === 'Graded' &&
+      (!authenticatedProfile.id || s.studentId === authenticatedProfile.id)
   );
 
-  const studentNotificationCount = computeStudentNotificationCount(
-    studentPendingActivities,
-    studentGradedSubmissions
-  );
+  const studentNotificationItemIds = [
+    ...studentPendingActivities.map((a) => `stu-act:${a.id}`),
+    ...studentGradedSubmissions.map((s) => `stu-grade:${s.id}:${s.finalGrade ?? s.preliminaryScore}`),
+  ];
 
-  const teacherPendingReviews = submissions.filter(
+  const studentNotificationCount = studentNotificationItemIds.filter(
+    (id) => !seenNotificationIds.has(id)
+  ).length;
+
+  const teacherPendingReviews = scopedTeacherSubmissions.filter(
     (s) => s.status === 'Pending Review'
   );
 
@@ -1251,8 +1480,38 @@ export const AppNavigator: React.FC = () => {
           authenticatedProfile.email.trim().toLowerCase())
   );
 
-  const teacherNotificationCount =
-    teacherPendingReviews.length + myTeacherClassRequests.length;
+  const teacherNotificationItemIds = [
+    ...teacherPendingReviews.map((s) => `tch-sub:${s.id}`),
+    ...myTeacherClassRequests.map((r) => `tch-req:${r.id}:${r.status}`),
+  ];
+
+  const teacherNotificationCount = teacherNotificationItemIds.filter(
+    (id) => !seenNotificationIds.has(id)
+  ).length;
+
+  const activeNotificationItemIds =
+    activeRole === 'student'
+      ? studentNotificationItemIds
+      : activeRole === 'teacher'
+      ? teacherNotificationItemIds
+      : [];
+
+  const handleMarkAllNotificationsRead = () => {
+    if (!authenticatedProfile?.id || activeNotificationItemIds.length === 0) {
+      return;
+    }
+    const nextSeen = new Set([
+      ...Array.from(seenNotificationIds),
+      ...activeNotificationItemIds,
+    ]);
+    setSeenNotificationIds(nextSeen);
+    AsyncStorage.setItem(
+      getSeenNotificationsKey(authenticatedProfile.id),
+      JSON.stringify(Array.from(nextSeen))
+    ).catch(() => {
+      // Non-fatal
+    });
+  };
 
   const pendingAdminClassRequestsCount = teacherClassRequests.filter(
     (req) => req.status === 'pending'
@@ -1265,6 +1524,9 @@ export const AppNavigator: React.FC = () => {
         return (
           <StudentActivitiesScreen
             activities={studentActivities}
+            loading={isSyncing}
+            initialFilter={studentActivitiesFilter}
+            onFilterConsumed={() => setStudentActivitiesFilter(undefined)}
             onSelectActivity={(act) => setSelectedActivity(act)}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
           />
@@ -1275,6 +1537,7 @@ export const AppNavigator: React.FC = () => {
             submissions={submissions}
             studentId={authenticatedProfile.id}
             studentName={authenticatedProfile.fullName}
+            loading={isSyncing}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
           />
         );
@@ -1301,7 +1564,10 @@ export const AppNavigator: React.FC = () => {
             notificationCount={studentNotificationCount}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
             onSelectActivity={(act) => setSelectedActivity(act)}
-            onNavigateTab={setStudentTab}
+            onNavigateTab={(tab, filter) => {
+              if (filter) setStudentActivitiesFilter(filter);
+              setStudentTab(tab);
+            }}
             onOpenNotifications={handleOpenNotifications}
           />
         );
@@ -1314,8 +1580,13 @@ export const AppNavigator: React.FC = () => {
       case 'activities':
         return (
           <TeacherActivitiesScreen
-            activities={teacherActivities}
-            onCreateActivityPress={() => setIsCreateActivityOpen(true)}
+            activities={scopedTeacherActivities}
+            loading={isSyncing}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+            onCreateActivityPress={() => {
+              setCreateActivityInitialSection(undefined);
+              setIsCreateActivityOpen(true);
+            }}
             onSelectActivity={(act) => setSelectedActivity(act)}
             onToggleActivityStatus={handleToggleActivityStatus}
             onDeleteActivity={handleDeleteActivity}
@@ -1324,8 +1595,10 @@ export const AppNavigator: React.FC = () => {
       case 'submissions':
         return (
           <TeacherSubmissionsScreen
-            submissions={submissions}
-            activities={teacherActivities}
+            submissions={scopedTeacherSubmissions}
+            activities={scopedTeacherActivities}
+            approvedSections={approvedTeacherSections}
+            loading={isSyncing}
             onReviewSubmission={(sub) => setSelectedSubmission(sub)}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
           />
@@ -1344,14 +1617,19 @@ export const AppNavigator: React.FC = () => {
         return (
           <TeacherDashboardScreen
             profile={teacherProfileView}
-            activities={teacherActivities}
-            submissions={submissions}
+            activities={scopedTeacherActivities}
+            submissions={scopedTeacherSubmissions}
+            approvedClassCount={approvedTeacherSections.length}
             loading={isSyncing}
             errorMessage={syncError}
             isOfflineCached={isOfflineCached}
             notificationCount={teacherNotificationCount}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
-            onCreateActivityPress={() => setIsCreateActivityOpen(true)}
+            onCreateActivityPress={() => {
+              setCreateActivityInitialSection(undefined);
+              setIsCreateActivityOpen(true);
+            }}
+            onSelectActivity={(act) => setSelectedActivity(act)}
             onReviewSubmission={(sub) => setSelectedSubmission(sub)}
             onNavigateTab={setTeacherTab}
             onOpenNotifications={handleOpenNotifications}
@@ -1363,11 +1641,13 @@ export const AppNavigator: React.FC = () => {
   // Render Authenticated Administrator Screens
   const renderAdminScreen = () => {
     const adminProfileView = toAdminProfileView(authenticatedProfile);
+    const pendingAccountApprovalsCount = adminProfilesList.filter(
+      (p) => p.approvalStatus === 'pending'
+    ).length;
     const pendingCount =
-      adminProfilesList.filter((p) => p.approvalStatus === 'pending').length +
-      pendingAdminClassRequestsCount;
-    const studentProfiles = adminProfilesList.filter(
-      (p) => p.role === 'student'
+      pendingAccountApprovalsCount + pendingAdminClassRequestsCount;
+    const approvedStudentProfiles = adminProfilesList.filter(
+      (p) => p.role === 'student' && (p.approvalStatus || 'approved') === 'approved'
     );
     const facultyMergedMap = new Map<string, UserProfileRecord>();
     for (const t of adminProfilesList.filter((p) => p.role === 'teacher')) {
@@ -1398,6 +1678,10 @@ export const AppNavigator: React.FC = () => {
           <AdminApprovalsScreen
             profiles={adminProfilesList}
             classRequests={teacherClassRequests}
+            currentAdminId={authenticatedProfile.id}
+            initialCategory={adminApprovalsInitialCategory}
+            onCategoryConsumed={() => setAdminApprovalsInitialCategory(undefined)}
+            loading={isSyncing}
             onUpdateApproval={handleUpdateApproval}
             onUpdateClassRequest={handleUpdateClassRequest}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
@@ -1407,6 +1691,7 @@ export const AppNavigator: React.FC = () => {
         return (
           <AdminFacultyScreen
             facultyList={effectiveFacultyList}
+            loading={isSyncing}
             onAuthorizeFaculty={handleAuthorizeFaculty}
             onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
           />
@@ -1415,7 +1700,8 @@ export const AppNavigator: React.FC = () => {
         return (
           <AdminClassesScreen
             classes={adminClassesList}
-            students={studentProfiles}
+            students={approvedStudentProfiles}
+            loading={isSyncing}
             onCreateClass={handleCreateAdminClass}
             onUpdateClass={handleUpdateAdminClass}
             onUpdateStudentProfile={handleUpdateStudentProfile}
@@ -1427,6 +1713,7 @@ export const AppNavigator: React.FC = () => {
           <AdminProfileScreen
             adminProfile={adminProfileView}
             isConfigured={checkSupabaseConfig().isConfigured}
+            isOffline={isOfflineCached}
             onLogout={handleLogout}
             onChangePassword={(newPass) => AuthService.updatePassword(newPass)}
             onUpdateAvatar={handleUpdateAvatar}
@@ -1438,20 +1725,21 @@ export const AppNavigator: React.FC = () => {
           <AdminDashboardScreen
             adminProfile={adminProfileView}
             pendingApprovalsCount={pendingCount}
-            totalStudentsCount={studentProfiles.length}
+            pendingAccountApprovalsCount={pendingAccountApprovalsCount}
+            pendingClassRequestsCount={pendingAdminClassRequestsCount}
+            totalStudentsCount={approvedStudentProfiles.length}
             totalFacultyCount={effectiveFacultyList.length}
             totalClassesCount={adminClassesList.length}
             totalSubmissionsCount={submissions.length}
-            completionRatePercent={
-              submissions.length > 0
-                ? Math.round(
-                    (submissions.filter((s) => s.status === 'Graded').length /
-                      submissions.length) *
-                      100
-                  )
-                : 88
-            }
-            onNavigateTab={setAdminTab}
+            completionRatePercent={computeAdminCompletionRatePercent(submissions)}
+            loading={isSyncing}
+            errorMessage={syncError}
+            isOfflineCached={isOfflineCached}
+            onRefresh={() => syncWorkspaceWithCloud(authenticatedProfile)}
+            onNavigateTab={(tab, category) => {
+              if (category) setAdminApprovalsInitialCategory(category);
+              setAdminTab(tab);
+            }}
           />
         );
     }
@@ -1515,7 +1803,8 @@ export const AppNavigator: React.FC = () => {
             ? submissions.find(
                 (s) =>
                   s.activityId === selectedActivity.id &&
-                  (!s.studentId || s.studentId === authenticatedProfile.id)
+                  (!authenticatedProfile.id ||
+                    s.studentId === authenticatedProfile.id)
               ) || null
             : null
         }
@@ -1527,27 +1816,25 @@ export const AppNavigator: React.FC = () => {
       <CreateActivityModal
         visible={isCreateActivityOpen}
         availableClasses={availableClasses}
+        initialSection={createActivityInitialSection}
         teacherProfile={authenticatedProfile}
         adminClasses={adminClassesList}
         teacherClassRequests={myTeacherClassRequests}
         onRequestClassAccess={handleRequestClassAccess}
-        onClose={() => setIsCreateActivityOpen(false)}
+        onClose={() => {
+          setIsCreateActivityOpen(false);
+          setCreateActivityInitialSection(undefined);
+        }}
         onCreateActivity={handleCreateActivity}
       />
 
       <ReviewSubmissionModal
         visible={!!selectedSubmission}
         submission={selectedSubmission}
-        rubric={
-          selectedSubmission
-            ? teacherActivities.find(
-                (a) =>
-                  a.id === selectedSubmission.activityId ||
-                  (a.exerciseType === selectedSubmission.exercise &&
-                    a.section === selectedSubmission.section)
-              )?.rubric
-            : undefined
-        }
+        rubric={resolveRubricForSubmission(
+          selectedSubmission,
+          scopedTeacherActivities
+        )}
         onClose={() => setSelectedSubmission(null)}
         onApproveGrade={handleApproveGrade}
       />
@@ -1574,19 +1861,34 @@ export const AppNavigator: React.FC = () => {
         onClose={() => setVerifyingActivity(null)}
         onVerificationSuccess={handleVerificationSuccess}
         onBypassVerification={handleBypassVerification}
+        onEnrollFaceNow={() => {
+          if (verifyingActivity) {
+            setPendingAssessmentActivity(verifyingActivity);
+          }
+          setIsEnrollmentGateOpen(true);
+        }}
       />
 
       <FacialEnrollmentModal
         visible={isEnrollmentGateOpen}
         userId={authenticatedProfile?.id || ''}
         userName={authenticatedProfile?.fullName || 'Student'}
-        onClose={() => setIsEnrollmentGateOpen(false)}
+        onClose={() => {
+          setIsEnrollmentGateOpen(false);
+          setPendingAssessmentActivity(null);
+        }}
         onEnrollmentSuccess={(embedding) => {
           handleUpdateFaceBiometrics(embedding);
-          Alert.alert(
-            'Biometrics Enrolled',
-            'Your facial biometric baseline has been enrolled. You can now start your exercise assessment.'
-          );
+          const nextActivity = pendingAssessmentActivity;
+          setPendingAssessmentActivity(null);
+          if (nextActivity) {
+            setVerifyingActivity(nextActivity);
+          } else {
+            Alert.alert(
+              'Biometrics Enrolled',
+              'Your facial biometric baseline has been enrolled. You can now start your exercise assessment.'
+            );
+          }
         }}
       />
 
@@ -1598,10 +1900,22 @@ export const AppNavigator: React.FC = () => {
         gradedSubmissions={studentGradedSubmissions}
         pendingReviews={teacherPendingReviews}
         teacherClassRequests={myTeacherClassRequests}
+        unreadCount={
+          activeRole === 'student'
+            ? studentNotificationCount
+            : activeRole === 'teacher'
+            ? teacherNotificationCount
+            : 0
+        }
+        onMarkAllRead={handleMarkAllNotificationsRead}
         onClose={() => setIsNotificationsOpen(false)}
         onSelectActivity={(act) => {
           setIsNotificationsOpen(false);
           setSelectedActivity(act);
+        }}
+        onReviewSubmission={(sub) => {
+          setIsNotificationsOpen(false);
+          setSelectedSubmission(sub);
         }}
         onNavigateTab={(tab) => {
           setIsNotificationsOpen(false);
@@ -1609,8 +1923,9 @@ export const AppNavigator: React.FC = () => {
           else if (activeRole === 'teacher') setTeacherTab(tab);
           else if (activeRole === 'admin') setAdminTab(tab as any);
         }}
-        onOpenCreateActivity={() => {
+        onOpenCreateActivity={(section) => {
           setIsNotificationsOpen(false);
+          setCreateActivityInitialSection(section);
           setIsCreateActivityOpen(true);
         }}
       />

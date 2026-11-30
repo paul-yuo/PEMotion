@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -22,6 +22,7 @@ import { UserAvatar } from '../../components/common/UserAvatar';
 import { AvatarActionModal } from '../../components/modals/AvatarActionModal';
 import { FacialEnrollmentModal } from '../../components/modals/FacialEnrollmentModal';
 import { AvatarService } from '../../services/avatarService';
+import { FacialVerificationEngine } from '../../utils/facialVerificationEngine';
 
 interface StudentProfileScreenProps {
   profile: StudentProfile;
@@ -42,12 +43,46 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isBiometricModalOpen, setIsBiometricModalOpen] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [avatarAction, setAvatarAction] = useState<'upload' | 'remove'>('upload');
+  const [localFaceEnrolled, setLocalFaceEnrolled] = useState(false);
   const [isPassModalOpen, setIsPassModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPass, setSavingPass] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    if (!profile.id) return;
+    FacialVerificationEngine.getLocalEnrolledEmbedding(profile.id)
+      .then((emb) => {
+        if (active && emb && emb.length > 0) {
+          setLocalFaceEnrolled(true);
+        }
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile.id]);
+
+  const isFaceEnrolled = Boolean(
+    profile.isFaceEnrolled ||
+      (profile.faceEmbedding && profile.faceEmbedding.length > 0) ||
+      localFaceEnrolled
+  );
+
+  const handleClosePassModal = () => {
+    if (savingPass) return;
+    setIsPassModalOpen(false);
+    setNewPassword('');
+    setConfirmPassword('');
+  };
+
   const handleTakePhoto = async () => {
+    setIsAvatarModalOpen(false);
+    setAvatarAction('upload');
     try {
       const imageResult = await AvatarService.captureFromCamera();
       if (!imageResult) return;
@@ -61,11 +96,12 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
     } finally {
       setIsUploadingAvatar(false);
-      setIsAvatarModalOpen(false);
     }
   };
 
   const handleChooseGallery = async () => {
+    setIsAvatarModalOpen(false);
+    setAvatarAction('upload');
     try {
       const imageResult = await AvatarService.pickFromGallery();
       if (!imageResult) return;
@@ -79,11 +115,11 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
     } finally {
       setIsUploadingAvatar(false);
-      setIsAvatarModalOpen(false);
     }
   };
 
   const handleRemovePhoto = async () => {
+    setIsAvatarModalOpen(false);
     Alert.alert(
       'Remove Photo',
       'Are you sure you want to remove your profile photo and revert to your initials?',
@@ -93,6 +129,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
           text: 'Remove',
           style: 'destructive',
           onPress: async () => {
+            setAvatarAction('remove');
             try {
               setIsUploadingAvatar(true);
               if (profile.id) {
@@ -104,7 +141,6 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
               Alert.alert('Error', err instanceof Error ? err.message : 'Unable to remove photo.');
             } finally {
               setIsUploadingAvatar(false);
-              setIsAvatarModalOpen(false);
             }
           },
         },
@@ -208,27 +244,19 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <View style={{ flex: 1, paddingRight: SPACING.sm }}>
               <Text style={[styles.infoFieldValue, { color: colors.textPrimary }]}>
-                {profile.isFaceEnrolled || (profile.faceEmbedding && profile.faceEmbedding.length > 0)
+                {isFaceEnrolled
                   ? 'Biometrics: Enrolled ✓'
                   : 'Facial Biometrics: Not Enrolled'}
               </Text>
               <Text style={[styles.infoFieldLabel, { color: colors.textSecondary, marginTop: 4, lineHeight: 16 }]}>
-                {profile.isFaceEnrolled || (profile.faceEmbedding && profile.faceEmbedding.length > 0)
+                {isFaceEnrolled
                   ? 'Your 1:1 facial biometric feature vector is enrolled for verified exercise submissions.'
                   : 'Enroll your facial biometrics to unlock and verify exercise camera assessments.'}
               </Text>
             </View>
             <Button
-              title={
-                profile.isFaceEnrolled || (profile.faceEmbedding && profile.faceEmbedding.length > 0)
-                  ? 'Re-enroll'
-                  : 'Enroll'
-              }
-              variant={
-                profile.isFaceEnrolled || (profile.faceEmbedding && profile.faceEmbedding.length > 0)
-                  ? 'outline'
-                  : 'primary'
-              }
+              title={isFaceEnrolled ? 'Re-enroll' : 'Enroll'}
+              variant={isFaceEnrolled ? 'outline' : 'primary'}
               onPress={() => setIsBiometricModalOpen(true)}
               style={{ minWidth: 90 }}
             />
@@ -273,7 +301,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
         visible={isPassModalOpen}
         transparent
         animationType="slide"
-        onRequestClose={() => setIsPassModalOpen(false)}
+        onRequestClose={handleClosePassModal}
       >
         <KeyboardAvoidingView
           style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
@@ -285,8 +313,9 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
                 Change Account Password
               </Text>
               <TouchableOpacity
-                onPress={() => setIsPassModalOpen(false)}
-                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}
+                onPress={handleClosePassModal}
+                disabled={savingPass}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle, opacity: savingPass ? 0.45 : 1 }]}
               >
                 <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -320,7 +349,8 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
                 <Button
                   title="Cancel"
                   variant="outline"
-                  onPress={() => setIsPassModalOpen(false)}
+                  onPress={handleClosePassModal}
+                  disabled={savingPass}
                   style={{ flex: 1, marginRight: SPACING.sm }}
                 />
                 <Button
@@ -344,6 +374,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
         onRemovePhoto={handleRemovePhoto}
         hasExistingAvatar={Boolean(profile.avatarUrl)}
         loading={isUploadingAvatar}
+        activeAction={avatarAction}
       />
 
       <FacialEnrollmentModal
@@ -352,6 +383,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
         userName={profile.name}
         onClose={() => setIsBiometricModalOpen(false)}
         onEnrollmentSuccess={(embedding) => {
+          setLocalFaceEnrolled(true);
           onUpdateFaceBiometrics?.(embedding);
         }}
       />

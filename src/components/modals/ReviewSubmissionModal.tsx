@@ -55,20 +55,24 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
       'Good form and cadence. Keep your movements controlled throughout the set.'
   );
   const [saving, setSaving] = useState(false);
+  const [prevSubmissionId, setPrevSubmissionId] = useState<string | undefined>(
+    submission?.id
+  );
 
-  useEffect(() => {
-    if (submission) {
-      setFinalGrade(
-        submission.finalGrade !== undefined
-          ? String(submission.finalGrade)
-          : String(submission.preliminaryScore)
-      );
-      setFeedback(
-        submission.teacherFeedback ||
-          'Good form and cadence. Keep your movements controlled throughout the set.'
-      );
-    }
-  }, [submission]);
+  if (submission && submission.id !== prevSubmissionId) {
+    setPrevSubmissionId(submission.id);
+    setFinalGrade(
+      submission.finalGrade !== undefined
+        ? String(submission.finalGrade)
+        : String(submission.preliminaryScore)
+    );
+    setFeedback(
+      submission.teacherFeedback ||
+        'Good form and cadence. Keep your movements controlled throughout the set.'
+    );
+  } else if (!submission && prevSubmissionId !== undefined) {
+    setPrevSubmissionId(undefined);
+  }
 
   if (!submission) return null;
 
@@ -101,17 +105,44 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
     try {
       await onApproveGrade(submission.id, parsed, feedback.trim());
       onClose();
+    } catch (err) {
+      Alert.alert(
+        'Grade Update Failed',
+        err instanceof Error
+          ? err.message
+          : 'Could not save the approved grade. Please try again.'
+      );
     } finally {
       setSaving(false);
     }
   };
+
+  const facialStatus =
+    submission.facialVerificationStatus ||
+    submission.sessionMetrics?.facialVerificationStatus;
+  const facialConfidence =
+    submission.facialMatchConfidence ??
+    submission.sessionMetrics?.facialMatchConfidence;
+  const isLegacySeedRecord = submission.dataSource === 'historical_seed';
+  const isBiometricFlagged =
+    !isLegacySeedRecord &&
+    (facialStatus === 'failed' || facialStatus === 'bypassed_review');
+  const biometricAuditLabel = isLegacySeedRecord
+    ? 'Legacy / Seed Record (No Live Biometric Scan)'
+    : isBiometricFlagged
+    ? '⚠️ Verification Flagged: Review Required'
+    : typeof facialConfidence === 'number' && Number.isFinite(facialConfidence)
+    ? `🛡️ Biometrically Verified • ${Math.round(facialConfidence)}% Match`
+    : '🛡️ Biometrically Verified';
 
   return (
     <Modal
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!saving) onClose();
+      }}
     >
       <KeyboardAvoidingView
         style={[styles.overlay, { backgroundColor: colors.overlay }]}
@@ -130,11 +161,11 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                   },
                 ]}
               >
-                <Text style={[styles.avatarText, { color: colors.primaryDark }]}>
+                <Text style={[styles.avatarText, { color: colors.primary }]}>
                   {submission.studentInitials}
                 </Text>
               </View>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={[styles.studentName, { color: colors.textPrimary }]}>
                   {submission.studentName}
                 </Text>
@@ -144,10 +175,13 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
               </View>
             </View>
             <TouchableOpacity
-              onPress={onClose}
+              onPress={() => {
+                if (!saving) onClose();
+              }}
+              disabled={saving}
               style={[
                 styles.closeBtn,
-                { backgroundColor: colors.surfaceSubtle },
+                { backgroundColor: colors.surfaceSubtle, opacity: saving ? 0.45 : 1 },
               ]}
             >
               <Feather name="x" size={20} color={colors.textSecondary} />
@@ -167,7 +201,13 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                   style={[
                     styles.sourceTag,
                     isLivePose
-                      ? styles.sourceTagLive
+                      ? [
+                          styles.sourceTagLive,
+                          {
+                            backgroundColor: colors.primarySoft,
+                            borderColor: colors.primaryBorder,
+                          },
+                        ]
                       : [
                           styles.sourceTagSeed,
                           {
@@ -181,7 +221,7 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                     style={[
                       styles.sourceTagText,
                       isLivePose
-                        ? styles.sourceTagTextLive
+                        ? [styles.sourceTagTextLive, { color: colors.primary }]
                         : [
                             styles.sourceTagTextSeed,
                             { color: colors.textSecondary },
@@ -202,46 +242,32 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
               style={[
                 styles.biometricAuditRow,
                 {
-                  backgroundColor:
-                    (submission.facialVerificationStatus ||
-                      submission.sessionMetrics?.facialVerificationStatus) ===
-                      'failed' ||
-                    (submission.facialVerificationStatus ||
-                      submission.sessionMetrics?.facialVerificationStatus) ===
-                      'bypassed_review'
-                      ? colors.warningLight
-                      : colors.primarySoft,
-                  borderColor:
-                    (submission.facialVerificationStatus ||
-                      submission.sessionMetrics?.facialVerificationStatus) ===
-                      'failed' ||
-                    (submission.facialVerificationStatus ||
-                      submission.sessionMetrics?.facialVerificationStatus) ===
-                      'bypassed_review'
-                      ? colors.warningBorder
-                      : colors.primaryBorder,
+                  backgroundColor: isLegacySeedRecord
+                    ? colors.surfaceSubtle
+                    : isBiometricFlagged
+                    ? colors.warningLight
+                    : colors.primarySoft,
+                  borderColor: isLegacySeedRecord
+                    ? colors.border
+                    : isBiometricFlagged
+                    ? colors.warningBorder
+                    : colors.primaryBorder,
                 },
               ]}
             >
               <Feather
                 name={
-                  (submission.facialVerificationStatus ||
-                    submission.sessionMetrics?.facialVerificationStatus) ===
-                    'failed' ||
-                  (submission.facialVerificationStatus ||
-                    submission.sessionMetrics?.facialVerificationStatus) ===
-                    'bypassed_review'
+                  isLegacySeedRecord
+                    ? 'database'
+                    : isBiometricFlagged
                     ? 'alert-triangle'
                     : 'shield'
                 }
                 size={14}
                 color={
-                  (submission.facialVerificationStatus ||
-                    submission.sessionMetrics?.facialVerificationStatus) ===
-                    'failed' ||
-                  (submission.facialVerificationStatus ||
-                    submission.sessionMetrics?.facialVerificationStatus) ===
-                    'bypassed_review'
+                  isLegacySeedRecord
+                    ? colors.textSecondary
+                    : isBiometricFlagged
                     ? colors.warning
                     : colors.primary
                 }
@@ -251,30 +277,15 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
                 style={[
                   styles.biometricAuditText,
                   {
-                    color:
-                      (submission.facialVerificationStatus ||
-                        submission.sessionMetrics?.facialVerificationStatus) ===
-                        'failed' ||
-                      (submission.facialVerificationStatus ||
-                        submission.sessionMetrics?.facialVerificationStatus) ===
-                        'bypassed_review'
-                        ? colors.warning
-                        : colors.primary,
+                    color: isLegacySeedRecord
+                      ? colors.textSecondary
+                      : isBiometricFlagged
+                      ? colors.warning
+                      : colors.primary,
                   },
                 ]}
               >
-                {(submission.facialVerificationStatus ||
-                  submission.sessionMetrics?.facialVerificationStatus) ===
-                  'failed' ||
-                (submission.facialVerificationStatus ||
-                  submission.sessionMetrics?.facialVerificationStatus) ===
-                  'bypassed_review'
-                  ? '⚠️ Verification Flagged: Review Required'
-                  : `🛡️ Biometrically Verified • ${
-                      submission.facialMatchConfidence ??
-                      submission.sessionMetrics?.facialMatchConfidence ??
-                      95
-                    }% Match`}
+                {biometricAuditLabel}
               </Text>
             </View>
 
@@ -541,14 +552,22 @@ export const ReviewSubmissionModal: React.FC<ReviewSubmissionModalProps> = ({
               </View>
             </View>
 
-            <View style={styles.noticeBox}>
+            <View
+              style={[
+                styles.noticeBox,
+                {
+                  backgroundColor: colors.infoLight,
+                  borderColor: colors.infoBorder,
+                },
+              ]}
+            >
               <Feather
                 name="shield"
                 size={15}
-                color={COLORS.info}
+                color={colors.info}
                 style={{ marginRight: 6 }}
               />
-              <Text style={styles.noticeText}>
+              <Text style={[styles.noticeText, { color: colors.info }]}>
                 Automated scores are guidance. Instructors retain final
                 authority to adjust grades and give qualitative feedback.
               </Text>

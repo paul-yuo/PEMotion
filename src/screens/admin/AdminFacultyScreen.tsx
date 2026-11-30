@@ -10,6 +10,8 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
+  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
@@ -21,15 +23,18 @@ import { UserAvatar } from '../../components/common/UserAvatar';
 
 interface AdminFacultyScreenProps {
   facultyList: UserProfileRecord[];
+  loading?: boolean;
   onAuthorizeFaculty: (email: string, instructorId?: string, department?: string) => Promise<void>;
   onRefresh?: () => void;
 }
 
 export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
   facultyList,
+  loading = false,
   onAuthorizeFaculty,
+  onRefresh,
 }) => {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [newEmail, setNewEmail] = useState('');
@@ -37,9 +42,17 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
   const [newDepartment, setNewDepartment] = useState('Physical Education Department');
   const [submitting, setSubmitting] = useState(false);
 
+  const handleCloseModal = () => {
+    if (submitting) return;
+    setIsModalOpen(false);
+    setNewEmail('');
+    setNewInstructorId('');
+    setNewDepartment('Physical Education Department');
+  };
+
   const filtered = facultyList.filter((f) => {
     if (!search.trim()) return true;
-    const q = search.toLowerCase();
+    const q = search.trim().toLowerCase();
     return (
       f.fullName.toLowerCase().includes(q) ||
       f.email.toLowerCase().includes(q) ||
@@ -86,6 +99,7 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
       );
       setNewEmail('');
       setNewInstructorId('');
+      setNewDepartment('Physical Education Department');
       setIsModalOpen(false);
     } catch (err) {
       Alert.alert(
@@ -109,31 +123,54 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
           },
         ]}
       >
-        <View
-          style={[
-            styles.searchBar,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <Feather
-            name="search"
-            size={16}
-            color={colors.textSecondary}
-            style={{ marginRight: 8 }}
-          />
-          <TextInput
-            placeholder="Search faculty by name, email, ID..."
-            placeholderTextColor={colors.textMuted}
-            value={search}
-            onChangeText={setSearch}
-            style={[styles.searchInput, { color: colors.textPrimary }]}
-          />
-          {search ? (
-            <TouchableOpacity onPress={() => setSearch('')}>
-              <Feather name="x" size={16} color={colors.textSecondary} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.xs }}>
+          <View
+            style={[
+              styles.searchBar,
+              {
+                flex: 1,
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Feather
+              name="search"
+              size={16}
+              color={colors.textSecondary}
+              style={{ marginRight: 8 }}
+            />
+            <TextInput
+              placeholder="Search faculty by name, email, ID..."
+              placeholderTextColor={colors.textMuted}
+              value={search}
+              onChangeText={setSearch}
+              style={[styles.searchInput, { color: colors.textPrimary }]}
+            />
+            {search ? (
+              <TouchableOpacity onPress={() => setSearch('')}>
+                <Feather name="x" size={16} color={colors.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          {onRefresh ? (
+            <TouchableOpacity
+              onPress={onRefresh}
+              disabled={loading}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 10,
+                borderRadius: RADIUS.md,
+                backgroundColor: colors.primarySoft,
+                borderWidth: 1,
+                borderColor: colors.primaryBorder,
+              }}
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Feather name="refresh-cw" size={15} color={colors.primary} />
+              )}
             </TouchableOpacity>
           ) : null}
         </View>
@@ -152,6 +189,16 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
       <ScrollView
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         {filtered.length === 0 ? (
           <View style={styles.emptyContainer}>
@@ -169,46 +216,51 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
             </Text>
           </View>
         ) : (
-          filtered.map((f) => (
-            <View
-              key={f.id}
-              style={[
-                styles.facultyCard,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.borderLight,
-                },
-              ]}
-            >
-              <UserAvatar uri={f.avatarUrl} initials={f.initials} size={44} />
-              <View style={{ flex: 1, marginLeft: SPACING.sm }}>
-                <Text style={[styles.facultyName, { color: colors.textPrimary }]}>
-                  {f.fullName}
-                </Text>
-                <Text style={[styles.facultyEmail, { color: colors.textSecondary }]}>
-                  {f.email}
-                </Text>
-                <View style={styles.metaRow}>
-                  <View
-                    style={[
-                      styles.metaBadge,
-                      {
-                        backgroundColor: colors.primarySoft,
-                        borderColor: colors.primaryBorder,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.metaBadgeText, { color: colors.primary }]}>
-                      {f.instructorId || 'FAC-2026-019'}
+          filtered.map((f) => {
+            const displayInstructorId =
+              f.instructorId ||
+              (f.id ? `FAC-${f.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase()}` : 'Unassigned ID');
+            return (
+              <View
+                key={f.id}
+                style={[
+                  styles.facultyCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.borderLight,
+                  },
+                ]}
+              >
+                <UserAvatar uri={f.avatarUrl} initials={f.initials} size={44} />
+                <View style={{ flex: 1, marginLeft: SPACING.sm }}>
+                  <Text style={[styles.facultyName, { color: colors.textPrimary }]}>
+                    {f.fullName}
+                  </Text>
+                  <Text style={[styles.facultyEmail, { color: colors.textSecondary }]}>
+                    {f.email}
+                  </Text>
+                  <View style={styles.metaRow}>
+                    <View
+                      style={[
+                        styles.metaBadge,
+                        {
+                          backgroundColor: colors.primarySoft,
+                          borderColor: colors.primaryBorder,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.metaBadgeText, { color: colors.primary }]}>
+                        {displayInstructorId}
+                      </Text>
+                    </View>
+                    <Text style={[styles.metaDept, { color: colors.textMuted }]}>
+                      {f.department || 'PE Department'}
                     </Text>
                   </View>
-                  <Text style={[styles.metaDept, { color: colors.textMuted }]}>
-                    {f.department || 'PE Department'}
-                  </Text>
                 </View>
               </View>
-            </View>
-          ))
+            );
+          })
         )}
       </ScrollView>
 
@@ -217,7 +269,7 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
         visible={isModalOpen}
         transparent
         animationType="slide"
-        onRequestClose={() => setIsModalOpen(false)}
+        onRequestClose={handleCloseModal}
       >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
@@ -242,7 +294,7 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
                   Pre-authorizes email for instructor role assignment
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => setIsModalOpen(false)}>
+              <TouchableOpacity onPress={handleCloseModal} disabled={submitting}>
                 <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
@@ -285,7 +337,8 @@ export const AdminFacultyScreen: React.FC<AdminFacultyScreenProps> = ({
                 <Button
                   title="Cancel"
                   variant="outline"
-                  onPress={() => setIsModalOpen(false)}
+                  onPress={handleCloseModal}
+                  disabled={submitting}
                   style={{ flex: 1, marginRight: SPACING.sm }}
                 />
                 <Button

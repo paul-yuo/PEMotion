@@ -28,6 +28,8 @@ export const Input: React.FC<InputProps> = ({
   error,
   onFocus,
   onBlur,
+  style,
+  multiline = false,
   ...restProps
 }) => {
   const { colors } = useTheme();
@@ -42,6 +44,7 @@ export const Input: React.FC<InputProps> = ({
       <View
         style={[
           styles.inputContainer,
+          multiline && styles.multilineContainer,
           {
             backgroundColor: colors.surfaceSubtle,
             borderColor: colors.border,
@@ -58,19 +61,23 @@ export const Input: React.FC<InputProps> = ({
             name={leftIcon}
             size={18}
             color={isFocused ? colors.primary : colors.textMuted}
-            style={styles.leftIcon}
+            style={[styles.leftIcon, multiline && styles.leftIconMultiline]}
           />
         ) : null}
 
         <TextInput
-          style={[
-            styles.input,
-            { color: colors.textPrimary },
-            leftIcon ? { paddingLeft: 0 } : null,
-          ]}
           placeholderTextColor={colors.textMuted}
           secureTextEntry={isPassword && !showPassword}
+          multiline={multiline}
+          textAlignVertical={multiline ? 'top' : 'center'}
           {...restProps}
+          style={[
+            styles.input,
+            multiline && styles.multilineInput,
+            { color: colors.textPrimary },
+            leftIcon ? { paddingLeft: 0 } : null,
+            style,
+          ]}
           onFocus={(e) => {
             setIsFocused(true);
             onFocus?.(e);
@@ -119,8 +126,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     height: 48,
   },
+  multilineContainer: {
+    height: undefined,
+    minHeight: 96,
+    alignItems: 'flex-start',
+    paddingVertical: SPACING.sm,
+  },
   leftIcon: {
     marginRight: SPACING.sm,
+  },
+  leftIconMultiline: {
+    marginTop: 2,
   },
   rightIcon: {
     padding: SPACING.xs,
@@ -129,6 +145,12 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     height: '100%',
+  },
+  multilineInput: {
+    height: undefined,
+    minHeight: 76,
+    paddingTop: 0,
+    paddingBottom: 0,
   },
   errorText: {
     fontSize: 12,

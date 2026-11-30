@@ -5,6 +5,8 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
@@ -16,32 +18,125 @@ import { PressableScale } from '../../components/common/ScreenTransition';
 interface AdminDashboardScreenProps {
   adminProfile: AdminProfile;
   pendingApprovalsCount: number;
+  pendingAccountApprovalsCount?: number;
+  pendingClassRequestsCount?: number;
   totalStudentsCount: number;
   totalFacultyCount: number;
   totalClassesCount: number;
   totalSubmissionsCount: number;
   completionRatePercent?: number;
-  onNavigateTab: (tab: 'dashboard' | 'approvals' | 'faculty' | 'classes' | 'profile') => void;
+  loading?: boolean;
+  errorMessage?: string | null;
+  isOfflineCached?: boolean;
+  onRefresh?: () => void;
+  onNavigateTab: (
+    tab: 'dashboard' | 'approvals' | 'faculty' | 'classes' | 'profile',
+    initialApprovalsCategory?: 'accounts' | 'class_requests'
+  ) => void;
 }
 
 export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   adminProfile,
   pendingApprovalsCount,
+  pendingAccountApprovalsCount,
+  pendingClassRequestsCount = 0,
   totalStudentsCount,
   totalFacultyCount,
   totalClassesCount,
   totalSubmissionsCount,
-  completionRatePercent = 88,
+  completionRatePercent = 0,
+  loading = false,
+  errorMessage = null,
+  isOfflineCached = false,
+  onRefresh,
   onNavigateTab,
 }) => {
   const { colors, isDark } = useTheme();
+  const accountPending =
+    pendingAccountApprovalsCount !== undefined
+      ? pendingAccountApprovalsCount
+      : Math.max(0, pendingApprovalsCount - pendingClassRequestsCount);
+  const targetApprovalsCategory: 'accounts' | 'class_requests' =
+    accountPending === 0 && pendingClassRequestsCount > 0
+      ? 'class_requests'
+      : 'accounts';
+
+  const pendingBannerTitle =
+    accountPending > 0 && pendingClassRequestsCount > 0
+      ? `${pendingApprovalsCount} Approval${pendingApprovalsCount > 1 ? 's' : ''} Pending`
+      : pendingClassRequestsCount > 0 && accountPending === 0
+      ? `${pendingClassRequestsCount} Teacher Class Request${pendingClassRequestsCount > 1 ? 's' : ''} Pending`
+      : `${pendingApprovalsCount} Registration${pendingApprovalsCount > 1 ? 's' : ''} Pending`;
+
+  const pendingBannerSubtitle =
+    accountPending > 0 && pendingClassRequestsCount > 0
+      ? `${accountPending} account registration${accountPending > 1 ? 's' : ''} • ${pendingClassRequestsCount} teacher class request${pendingClassRequestsCount > 1 ? 's' : ''}`
+      : pendingClassRequestsCount > 0 && accountPending === 0
+      ? 'Faculty instructors are requesting permission to manage class sections'
+      : 'New accounts require administrator verification';
 
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
+      refreshControl={
+        onRefresh ? (
+          <RefreshControl
+            refreshing={loading}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        ) : undefined
+      }
     >
+      {/* Sync Error / Offline Cache Banner */}
+      {errorMessage ? (
+        <View
+          style={[
+            styles.pendingAlert,
+            {
+              backgroundColor: colors.errorLight,
+              borderColor: colors.errorBorder,
+            },
+          ]}
+        >
+          <Feather
+            name="wifi-off"
+            size={18}
+            color={colors.error}
+            style={{ marginRight: SPACING.sm }}
+          />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.pendingAlertTitle, { color: colors.error }]}>
+              {isOfflineCached ? 'Offline Mode (Cached Data)' : 'Sync Error'}
+            </Text>
+            <Text style={[styles.pendingAlertSub, { color: colors.textSecondary }]}>
+              {errorMessage}
+            </Text>
+          </View>
+          {onRefresh ? (
+            <TouchableOpacity
+              onPress={onRefresh}
+              disabled={loading}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: RADIUS.sm,
+                borderWidth: 1,
+                borderColor: colors.errorBorder,
+                backgroundColor: colors.surface,
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.error }}>
+                {loading ? '...' : 'Retry'}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
+
       {/* Header Banner */}
       <View
         style={[
@@ -106,7 +201,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               borderColor: isDark ? 'rgba(245, 158, 11, 0.35)' : '#FCD34D',
             },
           ]}
-          onPress={() => onNavigateTab('approvals')}
+          onPress={() => onNavigateTab('approvals', targetApprovalsCategory)}
         >
           <View style={styles.pendingAlertLeft}>
             <View
@@ -117,7 +212,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                 },
               ]}
             >
-              <Feather name="user-check" size={20} color="#D97706" />
+              <Feather
+                name={targetApprovalsCategory === 'class_requests' ? 'book-open' : 'user-check'}
+                size={20}
+                color="#D97706"
+              />
             </View>
             <View style={{ flex: 1 }}>
               <Text
@@ -126,7 +225,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   { color: isDark ? '#FBBF24' : '#92400E' },
                 ]}
               >
-                {pendingApprovalsCount} Registration{pendingApprovalsCount > 1 ? 's' : ''} Pending
+                {pendingBannerTitle}
               </Text>
               <Text
                 style={[
@@ -134,7 +233,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   { color: isDark ? '#F59E0B' : '#B45309' },
                 ]}
               >
-                New student accounts require administrator verification
+                {pendingBannerSubtitle}
               </Text>
             </View>
           </View>
@@ -143,9 +242,46 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       ) : null}
 
       {/* Institutional System Metrics Grid */}
-      <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>
-        Institutional System Metrics
-      </Text>
+      <View
+        style={{
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: SPACING.sm,
+          marginTop: SPACING.xs,
+        }}
+      >
+        <Text style={[styles.sectionHeading, { color: colors.textPrimary, marginBottom: 0, marginTop: 0 }]}>
+          Institutional System Metrics
+        </Text>
+        {onRefresh ? (
+          <TouchableOpacity
+            onPress={onRefresh}
+            disabled={loading}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: RADIUS.sm,
+              backgroundColor: colors.primarySoft,
+              borderWidth: 1,
+              borderColor: colors.primaryBorder,
+            }}
+          >
+            {loading ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <>
+                <Feather name="refresh-cw" size={12} color={colors.primary} />
+                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary, marginLeft: 4 }}>
+                  Refresh
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        ) : null}
+      </View>
       <View style={styles.metricsGrid}>
         {/* Metric 1: Students Enrolled -> Classes Roster */}
         <PressableScale

@@ -134,8 +134,9 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
                     if (errorMessage) setErrorMessage(null);
                   }}
                   leftIcon="lock"
-                  secureTextEntry
+                  isPassword
                   autoCapitalize="none"
+                  returnKeyType="next"
                 />
 
                 <Input
@@ -147,8 +148,10 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
                     if (errorMessage) setErrorMessage(null);
                   }}
                   leftIcon="lock"
-                  secureTextEntry
+                  isPassword
                   autoCapitalize="none"
+                  returnKeyType="done"
+                  onSubmitEditing={handleSubmit}
                 />
 
                 <Button

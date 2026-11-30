@@ -6,6 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
@@ -20,11 +21,13 @@ interface TeacherDashboardScreenProps {
   profile: TeacherProfile;
   activities: Activity[];
   submissions: Submission[];
+  approvedClassCount?: number;
   loading?: boolean;
   errorMessage?: string | null;
   isOfflineCached?: boolean;
   onRefresh?: () => void;
   onCreateActivityPress: () => void;
+  onSelectActivity?: (activity: Activity) => void;
   onReviewSubmission: (submission: Submission) => void;
   onNavigateTab: (tabKey: string) => void;
   onOpenNotifications: () => void;
@@ -35,12 +38,14 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
   profile,
   activities,
   submissions,
+  approvedClassCount,
   loading = false,
   errorMessage = null,
   isOfflineCached = false,
   notificationCount,
   onRefresh,
   onCreateActivityPress,
+  onSelectActivity,
   onReviewSubmission,
   onNavigateTab,
   onOpenNotifications,
@@ -49,6 +54,10 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
   const pendingSubmissions = submissions.filter(
     (s) => s.status === 'Pending Review'
   );
+  const classCount =
+    approvedClassCount !== undefined
+      ? approvedClassCount
+      : new Set(activities.map((a) => a.section).filter(Boolean)).size;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -70,29 +79,55 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         {/* Error / Offline Cache Banner */}
         {errorMessage ? (
-          <View style={styles.errorBanner}>
+          <View
+            style={[
+              styles.errorBanner,
+              {
+                backgroundColor: colors.errorLight,
+                borderColor: colors.errorBorder,
+              },
+            ]}
+          >
             <Feather
               name="wifi-off"
               size={16}
-              color={COLORS.error}
+              color={colors.error}
               style={{ marginRight: SPACING.sm }}
             />
             <View style={{ flex: 1 }}>
-              <Text style={styles.errorBannerTitle}>
+              <Text style={[styles.errorBannerTitle, { color: colors.error }]}>
                 {isOfflineCached ? 'Offline Mode (Cached Data)' : 'Sync Error'}
               </Text>
-              <Text style={styles.errorBannerText}>{errorMessage}</Text>
+              <Text style={[styles.errorBannerText, { color: colors.textSecondary }]}>
+                {errorMessage}
+              </Text>
             </View>
             {onRefresh ? (
               <TouchableOpacity
-                style={styles.retryChip}
+                style={[
+                  styles.retryChip,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.errorBorder,
+                  },
+                ]}
                 onPress={onRefresh}
                 disabled={loading}
               >
-                <Text style={styles.retryChipText}>
+                <Text style={[styles.retryChipText, { color: colors.error }]}>
                   {loading ? '...' : 'Retry'}
                 </Text>
               </TouchableOpacity>
@@ -120,7 +155,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
               ) : (
                 <>
                   <Feather name="refresh-cw" size={12} color={colors.primary} />
-                  <Text style={[styles.refreshBtnText, { color: colors.primaryDark }]}>Refresh</Text>
+                  <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
                 </>
               )}
             </TouchableOpacity>
@@ -152,7 +187,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
             style={[styles.overviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
           >
             <Text style={[styles.overviewNumber, { color: colors.textPrimary }]}>
-              {Math.max(1, new Set(activities.map((a) => a.section)).size || 2)}
+              {classCount}
             </Text>
             <Text style={[styles.overviewLabel, { color: colors.textSecondary }]}>Classes</Text>
           </PressableScale>
@@ -178,7 +213,7 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
           <Card style={styles.emptyCard}>
             <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No activities created yet</Text>
             <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-              Tap "+ Create Activity" above to assign an exercise assessment to your class.
+              Tap &quot;+ Create Activity&quot; above to assign an exercise assessment to your class.
             </Text>
           </Card>
         ) : (
@@ -186,7 +221,11 @@ export const TeacherDashboardScreen: React.FC<TeacherDashboardScreenProps> = ({
             <Card
               key={activity.id}
               style={styles.activityCard}
-              onPress={() => onNavigateTab('activities')}
+              onPress={() =>
+                onSelectActivity
+                  ? onSelectActivity(activity)
+                  : onNavigateTab('activities')
+              }
             >
               <View style={styles.activityTop}>
                 <View>

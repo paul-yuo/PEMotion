@@ -38,12 +38,22 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
   const { colors } = useTheme();
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [avatarAction, setAvatarAction] = useState<'upload' | 'remove'>('upload');
   const [isPassModalOpen, setIsPassModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPass, setSavingPass] = useState(false);
 
+  const handleClosePassModal = () => {
+    if (savingPass) return;
+    setIsPassModalOpen(false);
+    setNewPassword('');
+    setConfirmPassword('');
+  };
+
   const handleTakePhoto = async () => {
+    setIsAvatarModalOpen(false);
+    setAvatarAction('upload');
     try {
       const imageResult = await AvatarService.captureFromCamera();
       if (!imageResult) return;
@@ -57,11 +67,12 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
     } finally {
       setIsUploadingAvatar(false);
-      setIsAvatarModalOpen(false);
     }
   };
 
   const handleChooseGallery = async () => {
+    setIsAvatarModalOpen(false);
+    setAvatarAction('upload');
     try {
       const imageResult = await AvatarService.pickFromGallery();
       if (!imageResult) return;
@@ -75,11 +86,11 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
       Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload photo.');
     } finally {
       setIsUploadingAvatar(false);
-      setIsAvatarModalOpen(false);
     }
   };
 
   const handleRemovePhoto = async () => {
+    setIsAvatarModalOpen(false);
     Alert.alert(
       'Remove Photo',
       'Are you sure you want to remove your profile photo and revert to your initials?',
@@ -89,6 +100,7 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
           text: 'Remove',
           style: 'destructive',
           onPress: async () => {
+            setAvatarAction('remove');
             try {
               setIsUploadingAvatar(true);
               if (profile.id) {
@@ -100,7 +112,6 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
               Alert.alert('Error', err instanceof Error ? err.message : 'Unable to remove photo.');
             } finally {
               setIsUploadingAvatar(false);
-              setIsAvatarModalOpen(false);
             }
           },
         },
@@ -238,7 +249,7 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
         visible={isPassModalOpen}
         transparent
         animationType="slide"
-        onRequestClose={() => setIsPassModalOpen(false)}
+        onRequestClose={handleClosePassModal}
       >
         <KeyboardAvoidingView
           style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
@@ -250,8 +261,9 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
                 Change Account Password
               </Text>
               <TouchableOpacity
-                onPress={() => setIsPassModalOpen(false)}
-                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}
+                onPress={handleClosePassModal}
+                disabled={savingPass}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle, opacity: savingPass ? 0.45 : 1 }]}
               >
                 <Feather name="x" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -285,7 +297,8 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
                 <Button
                   title="Cancel"
                   variant="outline"
-                  onPress={() => setIsPassModalOpen(false)}
+                  onPress={handleClosePassModal}
+                  disabled={savingPass}
                   style={{ flex: 1, marginRight: SPACING.sm }}
                 />
                 <Button
@@ -309,6 +322,7 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
         onRemovePhoto={handleRemovePhoto}
         hasExistingAvatar={Boolean(profile.avatarUrl)}
         loading={isUploadingAvatar}
+        activeAction={avatarAction}
       />
     </View>
   );

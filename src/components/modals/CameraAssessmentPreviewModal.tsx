@@ -10,6 +10,7 @@ import {
   LayoutChangeEvent,
   AppState,
   AppStateStatus,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
@@ -53,7 +54,7 @@ interface CameraAssessmentPreviewModalProps {
     repsOrDuration: string,
     score: number,
     sessionMetrics: ExerciseSessionMetrics
-  ) => void;
+  ) => void | Promise<boolean | void>;
 }
 
 type ModelStatus = 'loading' | 'ready' | 'error';
@@ -91,6 +92,7 @@ export const CameraAssessmentPreviewModal: React.FC<
   const [modelDelegate, setModelDelegate] = useState<string>('GPU');
   const [modelErrorMessage, setModelErrorMessage] = useState<string | null>(null);
   const [isAssessmentActive, setIsAssessmentActive] = useState(false);
+  const [isSubmittingAssessment, setIsSubmittingAssessment] = useState(false);
   const [elapsedSessionSeconds, setElapsedSessionSeconds] = useState(0);
 
   const [landmarks, setLandmarks] = useState<PoseLandmark[]>([]);
@@ -1137,9 +1139,11 @@ export const CameraAssessmentPreviewModal: React.FC<
     }
   };
 
-  const handleCloseModal = () => {
+  const performCloseModal = () => {
     stopCaptureLoop(true);
     setIsAssessmentActive(false);
+    setModelErrorMessage(null);
+    setIsSubmittingAssessment(false);
     if (webViewRef.current) {
       webViewRef.current.injectJavaScript(
         'window.cleanupPoseLandmarker && window.cleanupPoseLandmarker(); true;'
@@ -1148,7 +1152,33 @@ export const CameraAssessmentPreviewModal: React.FC<
     onClose();
   };
 
-  const handleFinishAssessment = () => {
+  const handleCloseModal = () => {
+    if (isSubmittingAssessment) return;
+    const recordedProgress = isTimedHold
+      ? snapshot?.holdSeconds ?? 0
+      : snapshot?.repCount ?? 0;
+
+    if (recordedProgress > 0) {
+      Alert.alert(
+        'Discard Progress?',
+        'You have recorded exercise progress that has not been submitted yet. Are you sure you want to exit and discard it?',
+        [
+          { text: 'Keep Recording', style: 'cancel' },
+          {
+            text: 'Discard & Exit',
+            style: 'destructive',
+            onPress: performCloseModal,
+          },
+        ]
+      );
+      return;
+    }
+
+    performCloseModal();
+  };
+
+  const handleFinishAssessment = async () => {
+    if (isSubmittingAssessment) return;
     stopCaptureLoop();
     setIsAssessmentActive(false);
 
@@ -1162,35 +1192,43 @@ export const CameraAssessmentPreviewModal: React.FC<
       ? summary.metrics.validHoldSeconds
       : summary.metrics.completedReps;
 
-    if (achieved <= 0) {
+    if (isTimedHold ? achieved < 1.0 : achieved <= 0) {
       Alert.alert(
         'No Valid Exercise Movement Recorded',
         isTimedHold
-          ? `MediaPipe Pose Landmarker did not detect any valid ${activity.exerciseType.toLowerCase()} hold duration yet. Perform the ${activity.exerciseType.toLowerCase()} in view of the camera before submitting, or cancel.`
+          ? `Hold the ${activity.exerciseType.toLowerCase()} with valid form for at least 1 full second before submitting.`
           : `MediaPipe Pose Landmarker recorded 0 completed ${activity.exerciseType} repetitions. Perform at least 1 valid repetition in view of the camera before submitting.`
       );
       return;
     }
 
-    stopCaptureLoop(true);
-    if (webViewRef.current) {
-      webViewRef.current.injectJavaScript(
-        'window.cleanupPoseLandmarker && window.cleanupPoseLandmarker(); true;'
+    setIsSubmittingAssessment(true);
+    try {
+      const result = await onCompleteAssessment(
+        activity.id,
+        summary.completedSummaryText,
+        summary.preliminaryScore,
+        {
+          ...summary.metrics,
+          facialVerificationStatus,
+          facialMatchConfidence,
+          facialVerifiedAt: facialVerifiedAt || new Date().toISOString(),
+        }
       );
-    }
-
-    onCompleteAssessment(
-      activity.id,
-      summary.completedSummaryText,
-      summary.preliminaryScore,
-      {
-        ...summary.metrics,
-        facialVerificationStatus,
-        facialMatchConfidence,
-        facialVerifiedAt: facialVerifiedAt || new Date().toISOString(),
+      if (result === false) {
+        return;
       }
-    );
-    onClose();
+      performCloseModal();
+    } catch (err) {
+      Alert.alert(
+        'Submission Error',
+        err instanceof Error
+          ? err.message
+          : 'Could not submit your assessment. Please retry.'
+      );
+    } finally {
+      setIsSubmittingAssessment(false);
+    }
   };
 
   const handleViewfinderLayout = (e: LayoutChangeEvent) => {
@@ -1378,9 +1416,17 @@ export const CameraAssessmentPreviewModal: React.FC<
                 PEMotion requires live camera access to detect your body landmarks with MediaPipe Pose Landmarker and count valid exercise repetitions.
               </Text>
               <Button
-                title="Grant Camera Permission"
+                title={
+                  permission.canAskAgain === false
+                    ? 'Open Device Settings'
+                    : 'Grant Camera Permission'
+                }
                 variant="primary"
-                onPress={requestPermission}
+                onPress={
+                  permission.canAskAgain === false
+                    ? () => Linking.openSettings()
+                    : requestPermission
+                }
                 style={{ marginTop: SPACING.md }}
               />
             </View>
@@ -1667,7 +1713,7 @@ export const CameraAssessmentPreviewModal: React.FC<
                   : 'primary'
               }
               onPress={handleStartOrPauseSession}
-              disabled={!permission?.granted || modelStatus === 'loading'}
+              disabled={!permission?.granted || modelStatus === 'loading' || isSubmittingAssessment}
               style={{ flex: 1.3, marginRight: SPACING.sm }}
             />
 
@@ -1675,14 +1721,19 @@ export const CameraAssessmentPreviewModal: React.FC<
               title="Reset"
               variant="outline"
               onPress={handleResetSession}
+              disabled={isSubmittingAssessment}
               style={{ flex: 0.7, marginRight: SPACING.sm }}
             />
 
             <Button
-              title="Submit"
+              title={isSubmittingAssessment ? 'Submitting...' : 'Submit'}
               variant="secondary"
               onPress={handleFinishAssessment}
-              disabled={currentCount <= 0}
+              loading={isSubmittingAssessment}
+              disabled={
+                isSubmittingAssessment ||
+                (isTimedHold ? currentCount < 1 : currentCount <= 0)
+              }
               style={{ flex: 1 }}
             />
           </View>

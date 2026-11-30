@@ -1,23 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Activity, Submission } from '../../types';
+import { Activity, isTimedHoldExercise, Submission } from '../../types';
 import { calculateRubricBreakdown } from '../../utils/poseAssessmentEngine';
 import { FilterTabs } from '../../components/common/FilterTabs';
 import { Card } from '../../components/common/Card';
 import { Badge } from '../../components/common/Badge';
+import { Input } from '../../components/common/Input';
 
 interface TeacherSubmissionsScreenProps {
   submissions: Submission[];
   activities?: Activity[];
+  approvedSections?: string[];
+  loading?: boolean;
   onReviewSubmission: (submission: Submission) => void;
   onRefresh?: () => void;
 }
@@ -25,21 +30,39 @@ interface TeacherSubmissionsScreenProps {
 export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> = ({
   submissions,
   activities = [],
+  approvedSections = [],
+  loading = false,
   onReviewSubmission,
   onRefresh,
 }) => {
   const { colors } = useTheme();
   const [activeFilter, setActiveFilter] = useState('All');
+  const [searchQuery, setSearchQuery] = useState('');
 
   // Derive unique sections from available submissions dynamically
   const availableSections = Array.from(
     new Set(submissions.map((s) => s.section).filter(Boolean))
   );
   const [selectedSection, setSelectedSection] = useState<string>('All');
+  const effectiveSelectedSection =
+    selectedSection !== 'All' && !availableSections.includes(selectedSection)
+      ? 'All'
+      : selectedSection;
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredSubmissions = submissions.filter((sub) => {
-    if (selectedSection !== 'All' && sub.section !== selectedSection) {
+    if (
+      effectiveSelectedSection !== 'All' &&
+      sub.section !== effectiveSelectedSection
+    ) {
       return false;
+    }
+    if (normalizedQuery.length > 0) {
+      const matchesSearch =
+        sub.studentName.toLowerCase().includes(normalizedQuery) ||
+        sub.exercise.toLowerCase().includes(normalizedQuery) ||
+        sub.section.toLowerCase().includes(normalizedQuery);
+      if (!matchesSearch) return false;
     }
     if (activeFilter === 'All') return true;
     if (activeFilter === 'Pending Review') return sub.status === 'Pending Review';
@@ -62,12 +85,28 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
               },
             ]}
             onPress={onRefresh}
+            disabled={loading}
           >
-            <Feather name="refresh-cw" size={14} color={colors.primary} />
-            <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
+            {loading ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <>
+                <Feather name="refresh-cw" size={14} color={colors.primary} />
+                <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
+              </>
+            )}
           </TouchableOpacity>
         ) : null}
       </View>
+
+      {/* Search Bar */}
+      <Input
+        placeholder="Search student, exercise, or section"
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        leftIcon="search"
+        containerStyle={{ marginBottom: SPACING.sm }}
+      />
 
       {/* Dynamic Section Filter Pill / Multi-Section Selector */}
       {availableSections.length > 1 ? (
@@ -117,7 +156,7 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
             style={{ marginRight: 6 }}
           />
           <Text style={[styles.sectionPillText, { color: colors.primary }]}>
-            {availableSections[0] || 'BSIT 1A - PE 1'}
+            {availableSections[0] || approvedSections[0] || 'No Assigned Section'}
           </Text>
         </View>
       )}
@@ -133,6 +172,16 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         <Text style={[styles.listHeading, { color: colors.textPrimary }]}>Recent submissions</Text>
 
@@ -146,16 +195,19 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
           </View>
         ) : (
           filteredSubmissions.map((sub) => {
-            const matchedActivity = activities.find(
-              (a) =>
-                a.id === sub.activityId ||
-                (a.exerciseType === sub.exercise && a.section === sub.section)
-            );
+            const matchedActivity =
+              activities.find((a) => a.id === sub.activityId) ??
+              activities.find(
+                (a) => a.exerciseType === sub.exercise && a.section === sub.section
+              );
             const breakdown = calculateRubricBreakdown(
               sub.sessionMetrics,
               sub.preliminaryScore,
               matchedActivity?.rubric
             );
+            const completionMetricLabel = isTimedHoldExercise(sub.exercise)
+              ? 'Hold Duration'
+              : 'Repetitions';
 
             return (
               <Card key={sub.id} style={styles.subCard}>
@@ -164,8 +216,8 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
                     <View style={[styles.avatar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border }]}>
                       <Text style={[styles.avatarText, { color: colors.primary }]}>{sub.studentInitials}</Text>
                     </View>
-                    <View>
-                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
                         <Text style={[styles.studentName, { color: colors.textPrimary }]}>{sub.studentName}</Text>
                         <View
                           style={[
@@ -193,7 +245,7 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
                         {sub.exercise} • {sub.completedRepsOrDuration}
                       </Text>
                       <Text style={[styles.submissionDate, { color: colors.textMuted }]}>
-                        Submitted {sub.submittedDate}
+                        {sub.section} • Submitted {sub.submittedDate}
                       </Text>
                     </View>
                   </View>
@@ -219,7 +271,7 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
                 {/* CoGrader Rubric Breakdown Strip */}
                 <View style={[styles.rubricStrip, { borderColor: colors.borderLight }]}>
                   <Text style={[styles.rubricStripText, { color: colors.textSecondary }]}>
-                    Repetitions: <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>Earned {breakdown.completionEarnedPts}/{breakdown.completionMaxPts} pts</Text>
+                    {completionMetricLabel}: <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>Earned {breakdown.completionEarnedPts}/{breakdown.completionMaxPts} pts</Text>
                     {'  •  '}
                     Form Accuracy: <Text style={{ color: breakdown.belowMinFormThreshold ? colors.error : colors.textPrimary, fontWeight: '700' }}>Earned {breakdown.formEarnedPts}/{breakdown.formMaxPts} pts</Text>
                     {breakdown.cadenceMaxPts > 0
@@ -246,7 +298,7 @@ export const TeacherSubmissionsScreen: React.FC<TeacherSubmissionsScreenProps> =
           <View style={{ flex: 1 }}>
             <Text style={[styles.guidanceTitle, { color: colors.primary }]}>Review before assigning a final grade</Text>
             <Text style={[styles.guidanceBody, { color: colors.textSecondary }]}>
-              Preliminary scores are automated. Check each student's form and add your feedback.
+              Preliminary scores are automated. Check each student&apos;s form and add your feedback.
             </Text>
           </View>
         </View>

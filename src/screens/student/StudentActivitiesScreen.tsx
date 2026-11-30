@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
@@ -18,29 +20,52 @@ import { Badge } from '../../components/common/Badge';
 
 interface StudentActivitiesScreenProps {
   activities: Activity[];
+  loading?: boolean;
+  initialFilter?: string;
+  onFilterConsumed?: () => void;
   onSelectActivity: (activity: Activity) => void;
   onRefresh?: () => void;
 }
 
 export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = ({
   activities,
+  loading = false,
+  initialFilter,
+  onFilterConsumed,
   onSelectActivity,
   onRefresh,
 }) => {
   const { colors, isDark } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState('All');
+  const [activeFilter, setActiveFilter] = useState(initialFilter || 'All');
+  const [prevInitialFilter, setPrevInitialFilter] = useState(initialFilter);
 
+  if (initialFilter && initialFilter !== prevInitialFilter) {
+    setPrevInitialFilter(initialFilter);
+    setActiveFilter(initialFilter);
+  } else if (!initialFilter && prevInitialFilter) {
+    setPrevInitialFilter(undefined);
+  }
+
+  useEffect(() => {
+    if (initialFilter) {
+      onFilterConsumed?.();
+    }
+  }, [initialFilter, onFilterConsumed]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredActivities = activities.filter((activity) => {
     const matchesSearch =
-      activity.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      activity.targetDescription.toLowerCase().includes(searchQuery.toLowerCase());
+      normalizedQuery.length === 0 ||
+      activity.title.toLowerCase().includes(normalizedQuery) ||
+      activity.targetDescription.toLowerCase().includes(normalizedQuery);
 
     if (!matchesSearch) return false;
 
     if (activeFilter === 'All') return true;
     if (activeFilter === 'Pending') return !activity.isCompletedByStudent && activity.status !== 'Closed';
     if (activeFilter === 'Completed') return Boolean(activity.isCompletedByStudent || activity.status === 'Completed');
+    if (activeFilter === 'Closed') return !activity.isCompletedByStudent && activity.status === 'Closed';
     return true;
   });
 
@@ -59,9 +84,16 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
               },
             ]}
             onPress={onRefresh}
+            disabled={loading}
           >
-            <Feather name="refresh-cw" size={14} color={colors.primaryDark} />
-            <Text style={[styles.refreshBtnText, { color: colors.primaryDark }]}>Refresh</Text>
+            {loading ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <>
+                <Feather name="refresh-cw" size={14} color={colors.primary} />
+                <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
+              </>
+            )}
           </TouchableOpacity>
         ) : null}
       </View>
@@ -77,7 +109,7 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
 
       {/* Filter Tabs */}
       <FilterTabs
-        tabs={['All', 'Pending', 'Completed']}
+        tabs={['All', 'Pending', 'Completed', 'Closed']}
         activeTab={activeFilter}
         onSelectTab={setActiveFilter}
       />
@@ -86,6 +118,16 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         {filteredActivities.length === 0 ? (
           <View style={styles.emptyContainer}>
@@ -99,7 +141,11 @@ export const StudentActivitiesScreen: React.FC<StudentActivitiesScreenProps> = (
           filteredActivities.map((activity) => {
             const rem = evaluateDeadlineReminder(activity);
             return (
-              <Card key={activity.id} style={styles.activityCard}>
+              <Card
+                key={activity.id}
+                style={styles.activityCard}
+                onPress={() => onSelectActivity(activity)}
+              >
                 <View style={styles.cardHeader}>
                   <View style={{ flex: 1, marginRight: 8 }}>
                     <Text style={[styles.activityTitle, { color: colors.textPrimary }]}>{activity.title}</Text>

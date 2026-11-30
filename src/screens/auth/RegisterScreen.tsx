@@ -18,6 +18,7 @@ import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
 import { AnimatedWaveBackground } from '../../components/auth/AnimatedWaveBackground';
 import { PasswordStrengthMeter } from '../../components/auth/PasswordStrengthMeter';
+import { evaluatePasswordStrength } from '../../utils/passwordStrength';
 import {
   formatFullName,
   PENDING_APPROVAL_REGISTRATION_MESSAGE,
@@ -25,9 +26,12 @@ import {
 
 const DEFAULT_SECTIONS = [
   'BSIT 1A - PE 1',
-  'BSCS 1B - PE 1',
-  'BSIT 2A - PE 2',
+  'BSIT 1B - PE 1',
+  'BSCS 1A - PE 1',
+  'BSEMC 1A - PE 1',
 ];
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface RegisterScreenProps {
   isSupabaseConfigured?: boolean;
@@ -72,6 +76,15 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [prevSectionsKey, setPrevSectionsKey] = useState(sectionOptions.join('|'));
+
+  const currentSectionsKey = sectionOptions.join('|');
+  if (currentSectionsKey !== prevSectionsKey) {
+    setPrevSectionsKey(currentSectionsKey);
+    if (sectionOptions.length > 0 && !sectionOptions.includes(selectedSection)) {
+      setSelectedSection(sectionOptions[0]);
+    }
+  }
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -121,12 +134,17 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       setErrorMsg('Please enter your Student or Employee ID Number.');
       return;
     }
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    if (!trimmedEmail || !EMAIL_PATTERN.test(trimmedEmail)) {
       setErrorMsg('Please enter a valid campus email address.');
       return;
     }
-    if (!password || password.length < 6) {
-      setErrorMsg('Password must be at least 6 characters long.');
+    const strength = evaluatePasswordStrength(password);
+    const allCriteriaMet = strength.criteria.every((c) => c.met);
+    if (!allCriteriaMet) {
+      setErrorMsg(
+        strength.suggestion ||
+          'Password must be at least 8 characters and include uppercase, lowercase, a number, and a special character.'
+      );
       return;
     }
     if (password !== confirmPassword) {
@@ -150,6 +168,16 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         requestedRole: 'student',
       });
 
+      // Clear all sensitive form inputs immediately before displaying the confirmation modal
+      setFirstName('');
+      setMiddleName('');
+      setLastName('');
+      setIdNumber('');
+      setEmail('');
+      setPassword('');
+      setConfirmPassword('');
+      setErrorMsg(null);
+
       const confirmationMessage =
         result.roleNotice || PENDING_APPROVAL_REGISTRATION_MESSAGE;
 
@@ -157,13 +185,15 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         Alert.alert(
           'Registration Submitted — Pending Approval',
           `${confirmationMessage}\n\nA verification link has also been sent to ${trimmedEmail}.`,
-          [{ text: 'Back to Login', onPress: onNavigateLogin }]
+          [{ text: 'Back to Login', onPress: onNavigateLogin }],
+          { cancelable: false }
         );
       } else {
         Alert.alert(
           'Registration Submitted — Pending Approval',
           confirmationMessage,
-          [{ text: 'Back to Login', onPress: onNavigateLogin }]
+          [{ text: 'Back to Login', onPress: onNavigateLogin }],
+          { cancelable: false }
         );
       }
     } catch (err) {

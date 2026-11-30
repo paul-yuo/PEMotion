@@ -1,4 +1,5 @@
 import { isTimedHoldExercise } from '../types/index.ts';
+import { parseActivityDeadline } from '../utils/deadlineReminder.ts';
 import type {
   Activity,
   ActivityRubric,
@@ -512,6 +513,7 @@ export interface AssessmentEligibility {
   reason:
     | 'available'
     | 'activity_closed'
+    | 'past_due'
     | 'already_graded'
     | 'pending_review'
     | 'teacher_preview'
@@ -523,16 +525,18 @@ export interface AssessmentEligibility {
 
 /**
  * Pure business rule evaluator decoupling canonical activity availability from student completion state:
- *  1. Ongoing activity + no submission -> permits assessment.
+ *  1. Ongoing activity + no submission + not past deadline -> permits assessment.
  *  2. Closed activity -> blocks assessment regardless of student state.
  *  3. Student submission exists + Graded -> blocks assessment (immutable grade).
  *  4. Student submission exists + Pending Review -> blocks resubmission while under review.
- *  5. Teacher role -> preview only (teachers do not take student assessments).
+ *  5. Past-due uncompleted activity -> blocks assessment ("Past Due — Deadline Passed").
+ *  6. Teacher/Admin role -> preview only (cannot take student assessments).
  */
 export function determineAssessmentEligibility(
   activity: Activity | null,
   studentSubmission?: Submission | null,
-  userRole: UserRole = 'student'
+  userRole: UserRole = 'student',
+  now: Date = new Date()
 ): AssessmentEligibility {
   if (!activity) {
     return {
@@ -598,7 +602,19 @@ export function determineAssessmentEligibility(
     }
   }
 
-  // 3. Ongoing activity with no submission permits assessment
+  // 3. Past-due deadline check for uncompleted activities
+  const parsedDeadline = parseActivityDeadline(activity.dueDate);
+  if (parsedDeadline && now.getTime() > parsedDeadline.getTime()) {
+    return {
+      canStart: false,
+      reason: 'past_due',
+      buttonTitle: 'Past Due — Deadline Passed',
+      buttonDisabled: true,
+      statusNotice: `The submission deadline (${activity.dueDate}) has passed. Contact your instructor if you need an extension.`,
+    };
+  }
+
+  // 4. Ongoing activity with no submission and before deadline permits assessment
   return {
     canStart: true,
     reason: 'available',
@@ -1925,6 +1941,134 @@ export async function executeSubmissionUpsertWithFallback(
     usedFallback: true,
   };
 }
+
+/**
+ * Strictly validates an admin-entered student number BEFORE normalization.
+ * Strips hyphens and spaces, then requires exactly 9 numeric digits (e.g. '202310668').
+ */
+export function validateAdminStudentNumberInput(raw: string): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const cleaned = String(raw || '').trim().replace(/[-\s]/g, '');
+  if (!/^\d{9}$/.test(cleaned)) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Student Number must be exactly 9 numeric digits (e.g. 202310668).',
+    };
+  }
+  return {
+    valid: true,
+    normalized: cleaned,
+  };
+}
+
+/**
+ * Computes institutional completion/grading rate percentage for the Admin Dashboard.
+ * Returns 0 when there are no submissions (never a fabricated default like 88%).
+ */
+export function computeAdminCompletionRatePercent(
+  submissions: Submission[]
+): number {
+  if (!submissions || submissions.length === 0) {
+    return 0;
+  }
+  const gradedCount = submissions.filter((s) => s.status === 'Graded').length;
+  return Math.round((gradedCount / submissions.length) * 100);
+}
+
+/**
+ * Two-pass rubric resolution for a submission:
+ *  1. Exact match on `activity.id === submission.activityId` first.
+ *  2. Fallback to matching `exerciseType === submission.exercise && section === submission.section`.
+ */
+export function resolveRubricForSubmission(
+  submission: Submission | null | undefined,
+  activities: Activity[]
+): ActivityRubric | undefined {
+  if (!submission || !activities || activities.length === 0) {
+    return undefined;
+  }
+  const exactMatch = activities.find((a) => a.id === submission.activityId);
+  if (exactMatch?.rubric) {
+    return exactMatch.rubric;
+  }
+  const fallbackMatch = activities.find(
+    (a) =>
+      a.exerciseType === submission.exercise && a.section === submission.section
+  );
+  return fallbackMatch?.rubric;
+}
+
+/**
+ * Checks whether a teacher is currently authorized to manage a given class section.
+ */
+export function isTeacherAuthorizedForSection(
+  section: string,
+  teacherProfile: UserProfileRecord | null | undefined,
+  adminClasses: AdminClassModel[],
+  teacherClassRequests: TeacherClassAccessRequest[]
+): boolean {
+  return resolveTeacherSectionAccess(
+    section,
+    teacherProfile,
+    adminClasses,
+    teacherClassRequests
+  ).canSelect;
+}
+
+/**
+ * Computes the Supabase `public.classes` update payload when an Admin approves or revokes
+ * a teacher's class section access request.
+ * Ensures revoking (`status === 'rejected'`) explicitly clears `teacher_id: null` when the
+ * revoked teacher is currently assigned to that class.
+ */
+export function buildTeacherClassAccessUpdatePatch(
+  mappedClass: AdminClassModel,
+  updatedReq: TeacherClassAccessRequest,
+  status: ApprovalStatus
+): {
+  description: string;
+  teacher_id?: string | null;
+} {
+  const mergedEmbedded = mergeTeacherClassRequests(
+    mappedClass.embeddedClassRequests || [],
+    [updatedReq]
+  );
+  const isRevokingAssignedTeacher =
+    status === 'rejected' &&
+    Boolean(mappedClass.teacherId) &&
+    mappedClass.teacherId === updatedReq.teacherId;
+
+  const nextTeacherId =
+    status === 'approved'
+      ? updatedReq.teacherId
+      : isRevokingAssignedTeacher
+      ? undefined
+      : mappedClass.teacherId;
+
+  const description = JSON.stringify({
+    code: mappedClass.code,
+    subjectName: mappedClass.name,
+    section: mappedClass.section,
+    department: mappedClass.department,
+    totalStudents: mappedClass.totalStudents,
+    ...(nextTeacherId ? { teacherId: nextTeacherId } : {}),
+    classRequests: mergedEmbedded,
+  });
+
+  if (status === 'approved' && updatedReq.teacherId) {
+    return { description, teacher_id: updatedReq.teacherId };
+  }
+  if (isRevokingAssignedTeacher) {
+    return { description, teacher_id: null };
+  }
+  return { description };
+}
+
+
 
 
 

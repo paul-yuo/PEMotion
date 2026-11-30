@@ -36,12 +36,14 @@ import { Input } from '../common/Input';
 interface CreateActivityModalProps {
   visible: boolean;
   availableClasses?: string[];
+  initialSection?: string;
+  enrolledStudentCountsBySection?: Record<string, number>;
   teacherProfile?: UserProfileRecord | null;
   adminClasses?: AdminClassModel[];
   teacherClassRequests?: TeacherClassAccessRequest[];
   onRequestClassAccess?: (section: string) => Promise<unknown> | void;
   onClose: () => void;
-  onCreateActivity: (newActivity: Activity) => void;
+  onCreateActivity: (newActivity: Activity) => void | Promise<boolean | void>;
 }
 
 const EXERCISES: ExerciseType[] = ALL_EXERCISE_TYPES;
@@ -130,6 +132,8 @@ const RUBRIC_PRESETS: Array<{
 export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   visible,
   availableClasses,
+  initialSection,
+  enrolledStudentCountsBySection,
   teacherProfile,
   adminClasses = [],
   teacherClassRequests = [],
@@ -160,17 +164,32 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
 
   const [selectedExercise, setSelectedExercise] = useState<ExerciseType>('Squat');
   const [selectedSection, setSelectedSection] = useState(
-    () => approvedSections[0] || ''
+    () =>
+      (initialSection && approvedSections.includes(initialSection)
+        ? initialSection
+        : approvedSections[0]) || ''
   );
   const [isSectionPickerOpen, setIsSectionPickerOpen] = useState(false);
   const [requestingSection, setRequestingSection] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [prevSyncKey, setPrevSyncKey] = useState(
+    `${visible ? '1' : '0'}:${initialSection || ''}:${approvedSections.join('|')}`
+  );
 
-  useEffect(() => {
-    if (selectedSection && approvedSections.includes(selectedSection)) {
-      return;
+  const currentSyncKey = `${visible ? '1' : '0'}:${initialSection || ''}:${approvedSections.join('|')}`;
+  if (currentSyncKey !== prevSyncKey) {
+    setPrevSyncKey(currentSyncKey);
+    if (visible && initialSection && approvedSections.includes(initialSection)) {
+      if (selectedSection !== initialSection) {
+        setSelectedSection(initialSection);
+      }
+    } else if (!selectedSection || !approvedSections.includes(selectedSection)) {
+      const next = approvedSections[0] || '';
+      if (selectedSection !== next) {
+        setSelectedSection(next);
+      }
     }
-    setSelectedSection(approvedSections[0] || '');
-  }, [approvedSections, selectedSection]);
+  }
 
   const handleRequestClassSection = async (section: string) => {
     if (!onRequestClassAccess) return;
@@ -193,8 +212,8 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
     }
   };
 
-  // Strict numeric reps / duration
-  const [targetNumber, setTargetNumber] = useState('20');
+  // Strict numeric reps / duration (unified 15-rep default for repetition exercises)
+  const [targetNumber, setTargetNumber] = useState('15');
 
   // Interactive Date & Exact Time Field State (Part A)
   const [dateInputText, setDateInputText] = useState(() => getFutureDateIso(7));
@@ -229,6 +248,39 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
   const [importStatusMsg, setImportStatusMsg] = useState<string | null>(null);
 
   const [instructions, setInstructions] = useState('');
+
+  const resetForm = () => {
+    const defaultIso = getFutureDateIso(7);
+    const defaultDeadline = validateAndFormatDeadline(defaultIso, '11:59', 'PM');
+    setSelectedExercise('Squat');
+    setTargetNumber('15');
+    setDateInputText(defaultIso);
+    setTimeInputText('11:59');
+    setTimePeriod('PM');
+    setDueDate(
+      defaultDeadline.formattedDueDate ||
+        `${formatIsoToDisplayDate(defaultIso)}, 11:59 PM`
+    );
+    setDateError(null);
+    setTimeError(null);
+    setRubricTab('presets');
+    setActivePreset('Balanced (70/30)');
+    setCompletionWeight(70);
+    setFormWeight(30);
+    setCadenceWeight(0);
+    setMinFormThreshold(60);
+    setRubricImportText(
+      'Completion: 60%, Form: 30%, Cadence: 10%, Min Form: 70%'
+    );
+    setImportStatusMsg(null);
+    setInstructions('');
+  };
+
+  const handleCloseModal = () => {
+    if (isSubmitting) return;
+    resetForm();
+    onClose();
+  };
 
   const weightsSum = completionWeight + formWeight + cadenceWeight;
   const isWeightsValid = weightsSum === 100;
@@ -367,7 +419,8 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
     );
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (isSubmitting) return;
     const sectionAccess = resolveTeacherSectionAccess(
       selectedSection,
       teacherProfile,
@@ -415,10 +468,28 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       return;
     }
 
-    if (!isWeightsValid) {
+    // Auto-parse rubric import text on submit if user edited it without tapping Parse & Apply
+    let finalCompletionWeight = completionWeight;
+    let finalFormWeight = formWeight;
+    let finalCadenceWeight = cadenceWeight;
+    let finalMinFormThreshold = minFormThreshold;
+    let finalPresetName = activePreset;
+
+    if (rubricTab === 'import' && !importStatusMsg && rubricImportText.trim()) {
+      const parsed = parseRubricText(rubricImportText);
+      finalCompletionWeight = parsed.completionWeight;
+      finalFormWeight = parsed.formWeight;
+      finalCadenceWeight = parsed.cadenceWeight;
+      finalMinFormThreshold = parsed.minFormThreshold;
+      finalPresetName = 'Imported CoGrader Rubric';
+    }
+
+    const finalWeightsSum =
+      finalCompletionWeight + finalFormWeight + finalCadenceWeight;
+    if (finalWeightsSum !== 100) {
       Alert.alert(
         'Rubric Weights Must Sum to 100%',
-        `Your current rubric weights sum to ${weightsSum}%. Please adjust Completion, Form, and Cadence weights so their total equals 100%.`
+        `Your current rubric weights sum to ${finalWeightsSum}%. Please adjust Completion, Form, and Cadence weights so their total equals 100%.`
       );
       return;
     }
@@ -433,37 +504,46 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
         name: isTimedHold
           ? 'Valid Hold Duration'
           : 'Repetition Completion',
-        weight: completionWeight,
+        weight: finalCompletionWeight,
         description: `Target: ${targetDesc}`,
       },
       {
         id: 'form',
         name: 'Form & Posture Accuracy',
-        weight: formWeight,
-        description: `Minimum biomechanical form gate: ${minFormThreshold}%`,
+        weight: finalFormWeight,
+        description: `Minimum biomechanical form gate: ${finalMinFormThreshold}%`,
       },
     ];
 
-    if (cadenceWeight > 0) {
+    if (finalCadenceWeight > 0) {
       criteria.push({
         id: 'cadence',
         name: 'Cadence & Rhythm Consistency',
-        weight: cadenceWeight,
+        weight: finalCadenceWeight,
         description: 'Steady repetition tempo and controlled movement pacing',
       });
     }
 
     const rubric: ActivityRubric = {
-      completionWeight,
-      formWeight,
-      ...(cadenceWeight > 0 ? { cadenceWeight } : {}),
-      minFormThreshold,
-      presetName: activePreset,
+      completionWeight: finalCompletionWeight,
+      formWeight: finalFormWeight,
+      ...(finalCadenceWeight > 0 ? { cadenceWeight: finalCadenceWeight } : {}),
+      minFormThreshold: finalMinFormThreshold,
+      presetName: finalPresetName,
       criteria,
       ...(rubricTab === 'import' && rubricImportText.trim()
         ? { rubricText: rubricImportText.trim() }
         : {}),
     };
+
+    const matchedClass = adminClasses.find(
+      (c) =>
+        c.section.trim().toLowerCase() === selectedSection.trim().toLowerCase()
+    );
+    const enrolledCount =
+      enrolledStudentCountsBySection?.[selectedSection] ??
+      matchedClass?.totalStudents ??
+      30;
 
     const activity: Activity = {
       id: `act-${Date.now()}`,
@@ -477,14 +557,30 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       dueDate: deadlineCheck.formattedDueDate,
       status: 'Ongoing',
       submittedCount: 0,
-      totalStudents: 30,
+      totalStudents: Math.max(1, enrolledCount),
       instructions:
         instructions.trim() ||
         'Follow the posture guidelines and maintain steady form.',
     };
 
-    onCreateActivity(activity);
-    onClose();
+    setIsSubmitting(true);
+    try {
+      const result = await onCreateActivity(activity);
+      if (result === false) {
+        return;
+      }
+      resetForm();
+      onClose();
+    } catch (err) {
+      Alert.alert(
+        'Activity Creation Failed',
+        err instanceof Error
+          ? err.message
+          : 'Could not publish this activity. Please check your connection and try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -492,7 +588,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={handleCloseModal}
     >
       <KeyboardAvoidingView
         style={[styles.overlay, { backgroundColor: colors.overlay }]}
@@ -501,7 +597,7 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
         <View style={[styles.modalContainer, { backgroundColor: colors.surface }]}>
           {/* Header */}
           <View style={styles.header}>
-            <View>
+            <View style={{ flex: 1, marginRight: SPACING.sm }}>
               <Text style={[styles.title, { color: colors.textPrimary }]}>
                 Create PE Activity
               </Text>
@@ -510,10 +606,11 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
               </Text>
             </View>
             <TouchableOpacity
-              onPress={onClose}
+              onPress={handleCloseModal}
+              disabled={isSubmitting}
               style={[
                 styles.closeBtn,
-                { backgroundColor: colors.surfaceSubtle },
+                { backgroundColor: colors.surfaceSubtle, opacity: isSubmitting ? 0.45 : 1 },
               ]}
             >
               <Feather name="x" size={20} color={colors.textSecondary} />
@@ -1095,13 +1192,16 @@ export const CreateActivityModal: React.FC<CreateActivityModalProps> = ({
             <Button
               title="Cancel"
               variant="outline"
-              onPress={onClose}
+              onPress={handleCloseModal}
+              disabled={isSubmitting}
               style={{ flex: 1, marginRight: SPACING.sm }}
             />
             <Button
-              title="Publish Activity"
+              title={isSubmitting ? 'Publishing...' : 'Publish Activity'}
               variant="secondary"
               onPress={handleSubmit}
+              loading={isSubmitting}
+              disabled={isSubmitting}
               style={{ flex: 1.4 }}
             />
           </View>

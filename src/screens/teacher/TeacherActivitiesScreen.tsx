@@ -6,6 +6,8 @@ import {
   ScrollView,
   TouchableOpacity,
   Alert,
+  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
@@ -19,6 +21,8 @@ import { Badge } from '../../components/common/Badge';
 
 interface TeacherActivitiesScreenProps {
   activities: Activity[];
+  loading?: boolean;
+  onRefresh?: () => void;
   onCreateActivityPress: () => void;
   onSelectActivity: (activity: Activity) => void;
   onToggleActivityStatus?: (activity: Activity) => void;
@@ -27,6 +31,8 @@ interface TeacherActivitiesScreenProps {
 
 export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = ({
   activities,
+  loading = false,
+  onRefresh,
   onCreateActivityPress,
   onSelectActivity,
   onToggleActivityStatus,
@@ -36,15 +42,19 @@ export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = (
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredActivities = activities.filter((activity) => {
     const matchesSearch =
-      activity.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      activity.section.toLowerCase().includes(searchQuery.toLowerCase());
+      normalizedQuery.length === 0 ||
+      activity.title.toLowerCase().includes(normalizedQuery) ||
+      activity.section.toLowerCase().includes(normalizedQuery);
 
     if (!matchesSearch) return false;
 
     if (activeFilter === 'All') return true;
-    if (activeFilter === 'Ongoing') return activity.status === 'Ongoing';
+    if (activeFilter === 'Ongoing') {
+      return activity.status === 'Ongoing' || activity.status === 'Pending';
+    }
     if (activeFilter === 'Closed') return activity.status === 'Closed';
     return true;
   });
@@ -71,7 +81,20 @@ export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = (
               {
                 text: 'Delete Activity',
                 style: 'destructive' as const,
-                onPress: () => onDeleteActivity(activity),
+                onPress: () => {
+                  Alert.alert(
+                    'Delete Activity?',
+                    `This will permanently delete "${activity.title}" (${activity.section}). This action cannot be undone.`,
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Delete',
+                        style: 'destructive',
+                        onPress: () => onDeleteActivity(activity),
+                      },
+                    ]
+                  );
+                },
               },
             ]
           : []),
@@ -81,8 +104,32 @@ export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = (
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Title */}
-      <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>Manage Activities</Text>
+      {/* Title Row */}
+      <View style={styles.headerRow}>
+        <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>Manage Activities</Text>
+        {onRefresh ? (
+          <TouchableOpacity
+            style={[
+              styles.refreshBtn,
+              {
+                backgroundColor: colors.primarySoft,
+                borderColor: colors.primaryBorder,
+              },
+            ]}
+            onPress={onRefresh}
+            disabled={loading}
+          >
+            {loading ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <>
+                <Feather name="refresh-cw" size={14} color={colors.primary} />
+                <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        ) : null}
+      </View>
 
       {/* Search Bar */}
       <Input
@@ -112,6 +159,16 @@ export const TeacherActivitiesScreen: React.FC<TeacherActivitiesScreenProps> = (
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         {filteredActivities.length === 0 ? (
           <View style={styles.emptyContainer}>
@@ -188,11 +245,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingTop: 16,
   },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: SPACING.md,
+  },
   screenTitle: {
     fontSize: 22,
     fontWeight: '700',
     color: COLORS.textPrimary,
-    marginBottom: SPACING.md,
+  },
+  refreshBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  refreshBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginLeft: 5,
   },
   searchContainer: {
     marginBottom: SPACING.sm,

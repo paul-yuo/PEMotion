@@ -52,7 +52,7 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
         <View style={[styles.modalContainer, { backgroundColor: colors.surface }]}>
           {/* Header */}
           <View style={styles.header}>
-            <View>
+            <View style={{ flex: 1, marginRight: SPACING.sm }}>
               <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginBottom: 4 }}>
                 <Badge status={activity.status} />
                 {studentSubmission ? (
@@ -112,6 +112,41 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
               {activity.instructions ||
                 'Ensure your full body is visible in the camera frame before starting. Follow the audio and visual feedback to maintain proper form.'}
             </Text>
+
+            {/* Grading Rubric Breakdown */}
+            {activity.rubric ? (
+              <View
+                style={[
+                  styles.infoBox,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                    marginBottom: SPACING.md,
+                  },
+                ]}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                  <Feather name="sliders" size={14} color={colors.primary} style={{ marginRight: 6 }} />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: colors.textPrimary }}>
+                    Grading Rubric ({activity.rubric.presetName || 'Custom'})
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 12, color: colors.textSecondary, lineHeight: 18 }}>
+                  Completion: {activity.rubric.completionWeight}% • Form Accuracy: {activity.rubric.formWeight}%
+                  {activity.rubric.cadenceWeight ? ` • Cadence: ${activity.rubric.cadenceWeight}%` : ''}
+                  {'\n'}Minimum Form Threshold: {activity.rubric.minFormThreshold}%
+                </Text>
+                {activity.rubric.criteria && activity.rubric.criteria.length > 0 ? (
+                  <View style={{ marginTop: 6, gap: 4 }}>
+                    {activity.rubric.criteria.map((c) => (
+                      <Text key={c.id} style={{ fontSize: 11, color: colors.textMuted }}>
+                        • {c.name} ({c.weight}%): {c.description}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
 
             {/* Assessment Tips Box */}
             <View

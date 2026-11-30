@@ -108,12 +108,34 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
             ) : null}
 
             {sent ? (
-              <View style={styles.successBox}>
-                <Feather name="check-circle" size={20} color={COLORS.success} />
-                <Text style={styles.successText}>
-                  Password reset email requested for {email.trim()}. Please check your campus inbox.
-                </Text>
-              </View>
+              <>
+                <View style={styles.successBox}>
+                  <Feather name="check-circle" size={20} color={COLORS.success} />
+                  <Text style={styles.successText}>
+                    Password reset email requested for {email.trim()}. Please check your campus inbox.
+                  </Text>
+                </View>
+
+                <Button
+                  title="Resend Reset Link"
+                  onPress={handleSendReset}
+                  loading={loading}
+                  disabled={!isSupabaseConfigured}
+                  variant="primary"
+                  style={styles.actionButton}
+                />
+
+                <Button
+                  title="Change Email Address"
+                  onPress={() => {
+                    setSent(false);
+                    setErrorMsg(null);
+                  }}
+                  disabled={loading}
+                  variant="outline"
+                  style={styles.actionButton}
+                />
+              </>
             ) : (
               <>
                 <Input
@@ -127,6 +149,8 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
                   leftIcon="mail"
                   autoCapitalize="none"
                   keyboardType="email-address"
+                  returnKeyType="send"
+                  onSubmitEditing={handleSendReset}
                 />
 
                 <Button

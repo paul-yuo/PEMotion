@@ -6,6 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -286,15 +287,33 @@ const FacialEnrollmentModalContent: React.FC<FacialEnrollmentModalProps> = ({
       const meanEmbedding = template.frontEmbedding;
 
       try {
-        await FacialVerificationEngine.saveEnrolledTemplateLocally(userId, template);
+        let localSaved = false;
+        let cloudSaved = false;
+        let lastErr: unknown = null;
+
+        try {
+          await FacialVerificationEngine.saveEnrolledTemplateLocally(userId, template);
+          localSaved = true;
+        } catch (localErr) {
+          lastErr = localErr;
+          console.warn('Local face template persistence failed:', localErr);
+        }
 
         try {
           await AuthService.updateFaceBiometrics(userId, meanEmbedding);
+          cloudSaved = true;
         } catch (cloudErr) {
+          lastErr = cloudErr;
           console.warn(
             'Cloud face embedding sync postponed; local biometric template cached.',
             cloudErr
           );
+        }
+
+        if (!localSaved && !cloudSaved) {
+          throw lastErr instanceof Error
+            ? lastErr
+            : new Error('Unable to save biometric template locally or to cloud. Please retry.');
         }
 
         setIsComplete(true);
@@ -514,8 +533,16 @@ const FacialEnrollmentModalContent: React.FC<FacialEnrollmentModalProps> = ({
               are stored).
             </Text>
             <Button
-              title="Grant Camera Access"
-              onPress={requestPermission}
+              title={
+                permission?.canAskAgain === false
+                  ? 'Open Device Settings'
+                  : 'Grant Camera Access'
+              }
+              onPress={
+                permission?.canAskAgain === false
+                  ? () => Linking.openSettings()
+                  : requestPermission
+              }
               variant="primary"
               style={{ marginTop: SPACING.md }}
             />

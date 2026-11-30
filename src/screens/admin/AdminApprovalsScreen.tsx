@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   Alert,
   TextInput,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { RADIUS, SHADOWS, SPACING } from '../../constants/theme';
@@ -21,6 +22,9 @@ import {
 interface AdminApprovalsScreenProps {
   profiles: UserProfileRecord[];
   classRequests?: TeacherClassAccessRequest[];
+  currentAdminId?: string;
+  initialCategory?: 'accounts' | 'class_requests';
+  onCategoryConsumed?: () => void;
   loading?: boolean;
   onRefresh?: () => void;
   onUpdateApproval: (profileId: string, status: ApprovalStatus) => Promise<void>;
@@ -35,17 +39,36 @@ type ApprovalCategory = 'accounts' | 'class_requests';
 export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
   profiles,
   classRequests = [],
+  currentAdminId,
+  initialCategory,
+  onCategoryConsumed,
   loading = false,
   onRefresh,
   onUpdateApproval,
   onUpdateClassRequest,
 }) => {
   const { colors, isDark } = useTheme();
-  const [approvalCategory, setApprovalCategory] =
-    useState<ApprovalCategory>('accounts');
+  const [approvalCategory, setApprovalCategory] = useState<ApprovalCategory>(
+    initialCategory || 'accounts'
+  );
   const [selectedTab, setSelectedTab] = useState<ApprovalStatus>('pending');
+  const [prevInitialCategory, setPrevInitialCategory] = useState(initialCategory);
   const [searchQuery, setSearchQuery] = useState('');
   const [processingId, setProcessingId] = useState<string | null>(null);
+
+  if (initialCategory && initialCategory !== prevInitialCategory) {
+    setPrevInitialCategory(initialCategory);
+    setApprovalCategory(initialCategory);
+    setSelectedTab('pending');
+  } else if (!initialCategory && prevInitialCategory) {
+    setPrevInitialCategory(undefined);
+  }
+
+  useEffect(() => {
+    if (initialCategory) {
+      onCategoryConsumed?.();
+    }
+  }, [initialCategory, onCategoryConsumed]);
 
   // List 1: Account Registrations counts
   const pendingAccountsCount = profiles.filter(
@@ -293,35 +316,59 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
           </TouchableOpacity>
         </View>
 
-        <View
-          style={[
-            styles.searchBar,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <Feather
-            name="search"
-            size={16}
-            color={colors.textSecondary}
-            style={{ marginRight: 8 }}
-          />
-          <TextInput
-            placeholder={
-              approvalCategory === 'accounts'
-                ? 'Search registered accounts by name, email, ID...'
-                : 'Search teacher class requests by teacher or section...'
-            }
-            placeholderTextColor={colors.textMuted}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            style={[styles.searchInput, { color: colors.textPrimary }]}
-          />
-          {searchQuery ? (
-            <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <Feather name="x" size={16} color={colors.textSecondary} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, marginBottom: SPACING.sm }}>
+          <View
+            style={[
+              styles.searchBar,
+              {
+                flex: 1,
+                marginBottom: 0,
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Feather
+              name="search"
+              size={16}
+              color={colors.textSecondary}
+              style={{ marginRight: 8 }}
+            />
+            <TextInput
+              placeholder={
+                approvalCategory === 'accounts'
+                  ? 'Search registered accounts by name, email, ID...'
+                  : 'Search teacher class requests by teacher or section...'
+              }
+              placeholderTextColor={colors.textMuted}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              style={[styles.searchInput, { color: colors.textPrimary }]}
+            />
+            {searchQuery ? (
+              <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <Feather name="x" size={16} color={colors.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          {onRefresh ? (
+            <TouchableOpacity
+              onPress={onRefresh}
+              disabled={loading}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 10,
+                borderRadius: RADIUS.md,
+                backgroundColor: colors.primarySoft,
+                borderWidth: 1,
+                borderColor: colors.primaryBorder,
+              }}
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Feather name="refresh-cw" size={15} color={colors.primary} />
+              )}
             </TouchableOpacity>
           ) : null}
         </View>
@@ -412,6 +459,16 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
       <ScrollView
         contentContainerStyle={styles.scrollList}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         {loading ? (
           <View style={styles.emptyContainer}>
@@ -599,7 +656,10 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
                           { color: colors.textPrimary },
                         ]}
                       >
-                        {req.instructorId || 'FAC-2026-019'}
+                        {req.instructorId ||
+                          (req.teacherId
+                            ? `FAC-${req.teacherId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase()}`
+                            : 'Unassigned ID')}
                       </Text>
                     </View>
 
@@ -905,16 +965,18 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
 
                   <View style={styles.detailRow}>
                     <Feather
-                      name="users"
+                      name={p.role === 'student' ? 'users' : 'briefcase'}
                       size={13}
                       color={colors.textSecondary}
                       style={{ marginRight: 6 }}
                     />
                     <Text style={[styles.detailLabel, { color: colors.textSecondary }]}>
-                      Section:{' '}
+                      {p.role === 'student' ? 'Section: ' : 'Department: '}
                     </Text>
                     <Text style={[styles.detailValue, { color: colors.textPrimary }]}>
-                      {p.section || 'BSIT 1A - PE 1'}
+                      {p.role === 'student'
+                        ? p.section || 'BSIT 1A - PE 1'
+                        : p.department || 'Physical Education Department'}
                     </Text>
                   </View>
 
@@ -1026,6 +1088,26 @@ export const AdminApprovalsScreen: React.FC<AdminApprovalsScreenProps> = ({
                       Re-Approve Account
                     </Text>
                   </TouchableOpacity>
+                ) : currentAdminId && p.id === currentAdminId ? (
+                  <View
+                    style={[
+                      styles.reApproveBtn,
+                      {
+                        backgroundColor: colors.primarySoft,
+                        borderColor: colors.primaryBorder,
+                      },
+                    ]}
+                  >
+                    <Feather
+                      name="shield"
+                      size={14}
+                      color={colors.primary}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={[styles.reApproveBtnText, { color: colors.primary }]}>
+                      Current Session (Active Admin)
+                    </Text>
+                  </View>
                 ) : (
                   <TouchableOpacity
                     style={[

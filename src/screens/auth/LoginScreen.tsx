@@ -174,6 +174,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               leftIcon="mail"
               autoCapitalize="none"
               keyboardType="email-address"
+              returnKeyType="next"
             />
 
             <Input
@@ -186,11 +187,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               }}
               leftIcon="lock"
               isPassword
+              returnKeyType="go"
+              onSubmitEditing={handleLoginPress}
             />
 
             <TouchableOpacity
-              style={styles.forgotPassButton}
+              style={[styles.forgotPassButton, loading && { opacity: 0.45 }]}
               onPress={onNavigateForgotPassword}
+              disabled={loading}
               activeOpacity={0.7}
             >
               <Text style={[styles.forgotPassText, { color: colors.primary }]}>Forgot Password?</Text>
@@ -209,8 +213,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </Text>
 
             <View style={styles.registerPrompt}>
-              <Text style={[styles.promptText, { color: colors.textSecondary }]}>Don't have an account yet? </Text>
-              <TouchableOpacity onPress={onNavigateRegister}>
+              <Text style={[styles.promptText, { color: colors.textSecondary }]}>Don&apos;t have an account yet? </Text>
+              <TouchableOpacity
+                onPress={onNavigateRegister}
+                disabled={loading}
+                style={loading ? { opacity: 0.45 } : undefined}
+              >
                 <Text style={[styles.registerLink, { color: colors.primary }]}>Register</Text>
               </TouchableOpacity>
             </View>

@@ -6,6 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS, RADIUS, SPACING } from '../../constants/theme';
@@ -30,7 +31,7 @@ interface StudentDashboardScreenProps {
   notificationCount?: number;
   onRefresh?: () => void;
   onSelectActivity: (activity: Activity) => void;
-  onNavigateTab: (tabKey: string) => void;
+  onNavigateTab: (tabKey: string, initialFilter?: string) => void;
   onOpenNotifications: () => void;
 }
 
@@ -55,6 +56,9 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
   const pendingCount = activities.filter(
     (a) => !a.isCompletedByStudent && a.status !== 'Closed'
   ).length;
+  const closedUncompletedCount = activities.filter(
+    (a) => !a.isCompletedByStudent && a.status === 'Closed'
+  ).length;
   const deadlineReminders = getStudentDeadlineReminders(activities);
 
   return (
@@ -75,6 +79,16 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         {/* Sync Error / Offline Cache Banner */}
         {errorMessage ? (
@@ -200,17 +214,17 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
               ) : (
                 <>
                   <Feather name="refresh-cw" size={12} color={colors.primary} />
-                  <Text style={[styles.refreshBtnText, { color: colors.primaryDark }]}>Refresh</Text>
+                  <Text style={[styles.refreshBtnText, { color: colors.primary }]}>Refresh</Text>
                 </>
               )}
             </TouchableOpacity>
           ) : null}
         </View>
 
-        <View style={styles.progressRow}>
+        <View style={[styles.progressRow, closedUncompletedCount > 0 ? { marginBottom: SPACING.xs } : undefined]}>
           <PressableScale
             scaleTo={0.985}
-            onPress={() => onNavigateTab('activities')}
+            onPress={() => onNavigateTab('activities', 'All')}
             style={[
               styles.progressCard,
               {
@@ -238,7 +252,7 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
           </PressableScale>
           <PressableScale
             scaleTo={0.985}
-            onPress={() => onNavigateTab('activities')}
+            onPress={() => onNavigateTab('activities', 'Pending')}
             style={[
               styles.progressCard,
               {
@@ -251,6 +265,17 @@ export const StudentDashboardScreen: React.FC<StudentDashboardScreenProps> = ({
             <Text style={[styles.progressLabel, { color: colors.textSecondary }]}>Pending</Text>
           </PressableScale>
         </View>
+        {closedUncompletedCount > 0 ? (
+          <TouchableOpacity
+            onPress={() => onNavigateTab('activities', 'Closed')}
+            activeOpacity={0.7}
+            style={{ marginBottom: SPACING.md, alignSelf: 'flex-end' }}
+          >
+            <Text style={{ fontSize: 11, color: colors.textMuted, fontWeight: '600' }}>
+              Includes {closedUncompletedCount} closed {closedUncompletedCount === 1 ? 'activity' : 'activities'} (tap to view)
+            </Text>
+          </TouchableOpacity>
+        ) : null}
 
         {/* Your Activities Section */}
         <View style={styles.sectionHeaderRow}>

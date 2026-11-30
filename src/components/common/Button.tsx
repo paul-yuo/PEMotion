@@ -36,7 +36,7 @@ export const Button: React.FC<ButtonProps> = ({
   icon,
 }) => {
   const { colors } = useTheme();
-  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const [scaleAnim] = React.useState(() => new Animated.Value(1));
   const isDisabled = disabled || loading;
 
   const handlePressIn = () => {
@@ -119,6 +119,19 @@ export const Button: React.FC<ButtonProps> = ({
     }
   };
 
+  const getSpinnerColor = (): string => {
+    switch (variant) {
+      case 'secondary':
+      case 'outline':
+        return colors.primary;
+      case 'danger':
+        return colors.error;
+      case 'primary':
+      default:
+        return colors.textInverse;
+    }
+  };
+
   return (
     <TouchableOpacity
       style={[
@@ -143,10 +156,7 @@ export const Button: React.FC<ButtonProps> = ({
         ]}
       >
         {loading ? (
-          <ActivityIndicator
-            size="small"
-            color={variant === 'outline' ? colors.primary : colors.textInverse}
-          />
+          <ActivityIndicator size="small" color={getSpinnerColor()} />
         ) : (
           <>
             {icon}
